@@ -72,6 +72,10 @@ def load_not1mm():
     return fl.FlDigi_Comm, cat.RigctldCAT
 
 
+# Seconds to wait for gtty to open its XML-RPC port. Generous: only a start that fails waits it out.
+STARTUP_TIMEOUT = float(os.environ.get("GTTY_STARTUP_TIMEOUT", "120"))
+
+
 def free_port():
     with socket.socket() as s:
         s.bind(("127.0.0.1", 0))
@@ -168,13 +172,23 @@ class Station:
                    XDG_DATA_HOME=str(self.tmp / "data"))
         self.log = open(self.tmp / "gtty.log", "w")
         self.gtty = subprocess.Popen([gtty_bin], env=env, stdout=self.log, stderr=subprocess.STDOUT)
-        if not wait_for(lambda: port_open(self.rpc_port), 20):
-            self.stop()
-            raise RuntimeError("gtty did not open its XML-RPC port")
+        # gtty listens only once its first frame is painted (issue #77). On a fresh machine that
+        # first start also fills the font and shader caches, under software GL: Debian's riscv64
+        # runner needed more than 20 s for it, while the next start took a second or two.
+        if not wait_for(lambda: self.gtty.poll() is not None or port_open(self.rpc_port), STARTUP_TIMEOUT):
+            self.fail_start(f"gtty did not open its XML-RPC port within {STARTUP_TIMEOUT:g} s")
+        if self.gtty.poll() is not None:
+            self.fail_start(f"gtty exited with status {self.gtty.returncode} while starting")
         self.url = f"http://127.0.0.1:{self.rpc_port}"
-        if not wait_for(self.answers, 30):            # slow CPUs: the first frame can take seconds (issue #77)
-            self.stop()
-            raise RuntimeError("gtty opened its XML-RPC port but does not answer")
+        if not wait_for(self.answers, 30):
+            self.fail_start("gtty opened its XML-RPC port but does not answer")
+
+    def fail_start(self, why):
+        """Stop everything and raise, with what gtty printed: the only clue on a remote runner."""
+        self.log.flush()
+        out = (self.tmp / "gtty.log").read_text(errors="replace").strip()
+        self.stop()
+        raise RuntimeError(why + ("\n--- gtty output ---\n" + out[-4000:] if out else " (gtty printed nothing)"))
 
     def answers(self):
         try:
