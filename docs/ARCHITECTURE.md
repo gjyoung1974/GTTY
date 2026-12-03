@@ -174,6 +174,43 @@ absolute level within one shift reports (ties go to the lower channel). The GUI
 merges text per channel, extracts callsigns, shows the RF frequency (dial ±
 tone, by sideband) and tunes the main decoders to a clicked entry.
 
+### PSK31 (src/core/modem/psk_demod.cpp)
+
+`Receiver::setMode(RxMode::Psk31)` rests the RTTY bank, the voter and the skimmer
+and runs one `Psk31Demod`, whose text goes to the primary slot:
+
+1. Complex mixer at the carrier plus the AFC offset.
+2. Hann-windowed sinc low-pass (80 Hz) decimating 12 kHz to 500 Hz, 16 samples per symbol.
+3. Pulse filter: a raised cosine 1.5 symbols long. The transmitted pulse is two symbols
+   long; the shorter filter smears less between symbols.
+4. Symbol timing from the envelope, which peaks at the symbol instants and dips wherever
+   the phase reverses. The envelope is averaged by clock phase; the phase of its
+   fundamental over the symbol period is where the peak sits, and the clock is steered
+   by 4 % of that per symbol until the peak is at its wrap.
+5. Differential detection: `d = z[k] * conj(z[k-1])`, bit = `Re(d) > 0` (no reversal is 1).
+   Bits go into a shift register; "00" ends a character, looked up in the Varicode table
+   (`varicode.cpp`).
+6. AFC: the phase of `d`, folded to +-90 degrees, is the frequency error (+-7.8 Hz
+   unambiguous); 5 % of it is applied per symbol, only while the quality is above 0.2.
+7. Quality = `|mean(exp(j * 2 * arg d))|^2`: 1 when every step sits on 0 or 180 degrees,
+   near 0 for noise, and not affected by a frequency offset. The squelch gates on it.
+
+Measured in `tests/test_psk31.cpp` on simulated signals: error-free at -5 dB SNR (3 kHz
+noise bandwidth), 2 character errors in 261 at -9 dB, offsets of +-6 Hz pulled in.
+
+Transmit (`src/core/modem/psk_modulator.cpp`): `Transmitter::setMode()` routes text to a
+`PskModulator` as the audio TX source, whatever the RTTY keying method. Each symbol is
+held, or reversed through a cosine (amplitude `cos(pi t / T)`), so the envelope is the
+sum of raised-cosine pulses two symbols long and the signal stays 31 Hz wide: -58 dB of
+the power lies beyond 100 Hz from the carrier in `tests/test_psk31.cpp`. The carrier
+ramps up over one symbol, then come the preamble reversals, the queued characters in
+Varicode with "00" between them, reversals while idle, and on stop a postamble of steady
+carrier and a ramp down.
+
+Click to tune (`src/core/dsp/signal_center.h`): the power-weighted centre of what stands
+3 dB above the noise within 40 Hz of the click, refined three times within 25 Hz. The
+strongest bin will not do, since an idling signal is two lines with nothing at the carrier.
+
 ## Roadmap
 
 1. **Comparative benchmark** against MMTTY and 2Tone on shared off-air

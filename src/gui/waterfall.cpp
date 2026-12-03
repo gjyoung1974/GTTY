@@ -1,5 +1,7 @@
 #include "waterfall.h"
 
+#include "core/dsp/signal_center.h"
+
 #include <algorithm>
 #include <cmath>
 #include <cstring>
@@ -88,6 +90,16 @@ void Waterfall::setNominalTones(double markHz, double spaceHz) {
   nomMark_ = markHz; nomSpace_ = spaceHz;
 }
 
+void Waterfall::setCarrierMode(bool on) {
+  if (on == carrierMode_) return;
+  carrierMode_ = on;
+  gtk_widget_queue_draw(area_);
+}
+
+double Waterfall::signalCenterNear(double hz) const {
+  return gtty::signalCenterNear(avgPower_, binHz_, hz, std::pow(10.f, floorDb_ / 10.f));
+}
+
 void Waterfall::resized(GtkDrawingArea*, int w, int h, gpointer p) {
   auto* self = static_cast<Waterfall*>(p);
   self->ensureSurface(w, std::max(1, h - kSpectrumHeight));
@@ -140,6 +152,8 @@ void Waterfall::addSpectrum(const std::vector<float>& db, double binHz) {
   lastSpectrumUs_ = now;
   if (dt > 0 && dt < 2) rowsPerSec_ = rowsPerSec_ > 0 ? 0.9 * rowsPerSec_ + 0.1 / dt : 1 / dt;
   if (!txHold_.update(transmitting_, now / 1e6)) {
+    if (avgPower_.size() != db.size()) avgPower_.assign(db.size(), 0.f);
+    for (size_t k = 0; k < db.size(); ++k) avgPower_[k] += 0.1f * (std::pow(10.f, db[k] / 10.f) - avgPower_[k]);
     float fl = noise_.update(db.data() + b0, b1 - b0, binHz, dt);
     floorDb_ = 0.95f * floorDb_ + 0.05f * fl;
     float peak = *std::max_element(db.begin() + b0, db.begin() + b1);
@@ -300,7 +314,8 @@ void Waterfall::draw(GtkDrawingArea*, cairo_t* cr, int w, int h, gpointer p) {
   cursor(self->nomMark_, 1, 1, 1, true);
   cursor(self->nomSpace_, 1, 1, 1, true);
   cursor(self->mark_, 1, 0.3, 0.3, false);
-  cursor(self->space_, 0.3, 0.6, 1, false);
+  if (self->carrierMode_) cursor(self->space_, 1, 0.3, 0.3, false);
+  else cursor(self->space_, 0.3, 0.6, 1, false);
   cairo_set_dash(cr, nullptr, 0, 0);
   // Time stamps and dial changes, clipped to the waterfall.
   if (!self->marks_.empty()) {
@@ -348,7 +363,7 @@ void Waterfall::draw(GtkDrawingArea*, cairo_t* cr, int w, int h, gpointer p) {
   // Radio frequency of the mark, at the foot of the spectrum beside the mark cursor,
   // on the side away from the space cursor.
   if (self->radioFrequency) {
-    double rf = self->radioFrequency(self->mark_);
+    double rf = self->radioFrequency(self->carrierMode_ ? (self->mark_ + self->space_) / 2.0 : self->mark_);
     if (rf > 0) {
       std::string text = formatRf(rf);
       cairo_select_font_face(cr, "Sans", CAIRO_FONT_SLANT_NORMAL, CAIRO_FONT_WEIGHT_BOLD);
@@ -519,7 +534,8 @@ void Waterfall::dragEnd(GtkGestureDrag*, double dx, double, gpointer p) {
       self->onLabelClick(hz, call);
       return;
     }
-    if (self->onClickTune) self->onClickTune(self->xToHz(self->dragStartX_, w));
+    if (self->onClick) self->onClick(self->xToHz(self->dragStartX_, w));
+    else if (self->onClickTune) self->onClickTune(self->xToHz(self->dragStartX_, w));
   }
 }
 

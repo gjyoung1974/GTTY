@@ -17,10 +17,10 @@ Transmitter::~Transmitter() {
 }
 
 bool Transmitter::monitorActive() const {
-  return cfg_.method != TxConfig::Method::Afsk && cfg_.monitorLevel > 0.f && engine_ && engine_->outputOpen();
+  return method() != TxConfig::Method::Afsk && cfg_.monitorLevel > 0.f && engine_ && engine_->outputOpen();
 }
 
-bool Transmitter::keyedCwId() const { return cfg_.method != TxConfig::Method::Afsk; }
+bool Transmitter::keyedCwId() const { return method() != TxConfig::Method::Afsk; }
 
 bool Transmitter::configure(const TxConfig& cfg, const RttyParams& params, std::string& err) {
   if (txOn_) abortTx();
@@ -29,6 +29,7 @@ bool Transmitter::configure(const TxConfig& cfg, const RttyParams& params, std::
   mod_.setParams(params_);
   mod_.setAmplitude(cfg_.method == TxConfig::Method::Afsk ? cfg_.afskLevel : cfg_.monitorLevel);
   mod_.setIdleMode(cfg_.diddle ? RttyModulator::Idle::Diddle : RttyModulator::Idle::Mark);
+  psk_.setAmplitude(cfg_.afskLevel);
   encoder_.setVariant(params_.variant);
   encoder_.setUnshiftOnSpace(params_.unshiftOnSpace);
   echoDecoder_.setVariant(params_.variant);
@@ -54,8 +55,28 @@ void Transmitter::setParams(const RttyParams& p) {
   keyer_.setParams(p);
 }
 
+void Transmitter::setMode(ModemMode m) {
+  if (m == mode_) return;
+  if (txOn_) abortTx();
+  mode_ = m;
+}
+
+void Transmitter::setPskCarrier(double hz) {
+  pskCarrier_ = hz;
+  psk_.setCarrier(hz);
+}
+
+void Transmitter::attachAudio() {
+  if (!engine_) return;
+  const double fs = engine_->outputRate() > 0 ? engine_->outputRate() : 48000.0;
+  mod_.setSampleRate(fs);
+  psk_.setSampleRate(fs);
+  engine_->setTxSource(this);
+}
+
 size_t Transmitter::pending() const {
-  switch (cfg_.method) {
+  if (psk()) return psk_.pending() + (psk_.sendingChar() ? 1 : 0);
+  switch (method()) {
     case TxConfig::Method::Afsk: return mod_.pending() + (mod_.busy() ? 1 : 0);
     case TxConfig::Method::CatText: { std::lock_guard<std::mutex> lk(catMu_); return catPending_.size(); }
     default: return keyer_.pending() + (keyer_.busy() ? 1 : 0);
@@ -64,7 +85,16 @@ size_t Transmitter::pending() const {
 
 void Transmitter::sendText(const std::string& text) {
   lastTxActivity_ = std::chrono::steady_clock::now();
-  if (cfg_.method == TxConfig::Method::CatText) {
+  if (psk()) {
+    // Varicode carries ASCII as typed. A line end goes out as CR LF, as fldigi sends it.
+    for (unsigned char c : text) {
+      if (c == '\r') continue;
+      if (c == '\n') psk_.queueChar('\r');
+      if (psk_.queueChar(c)) sentText_ = true;
+    }
+    return;
+  }
+  if (method() == TxConfig::Method::CatText) {
     if (monitorActive()) for (uint8_t c : encoder_.encode(text)) mod_.queueCode(c);
     std::lock_guard<std::mutex> lk(catMu_);
     for (char c : text) catPending_.push_back(c == '\n' ? '\r' : static_cast<char>(toupper(static_cast<unsigned char>(c))));
@@ -74,8 +104,8 @@ void Transmitter::sendText(const std::string& text) {
   auto codes = encoder_.encode(text);
   bool monitor = monitorActive();
   for (uint8_t c : codes) {
-    if (cfg_.method == TxConfig::Method::Afsk || monitor) mod_.queueCode(c);
-    if (cfg_.method != TxConfig::Method::Afsk) keyer_.sendCode(c);
+    if (method() == TxConfig::Method::Afsk || monitor) mod_.queueCode(c);
+    if (method() != TxConfig::Method::Afsk) keyer_.sendCode(c);
   }
   if (!codes.empty()) sentText_ = true;
 }
@@ -95,35 +125,44 @@ void Transmitter::setPtt(bool on) {
 
 void Transmitter::startTx() {
   if (tuning_) abortTx();
-  if (txOn_) { stopping_ = false; return; }
+  if (txOn_) {
+    stopping_ = false;
+    if (psk()) psk_.setIdleMode(PskModulator::Idle::Reversals);   // a stop had set it to run out
+    return;
+  }
   stopping_ = false;
   sentText_ = false;
   cwRequested_ = false;
   cwActive_ = false;
   encoder_.reset();
   echoDecoder_.reset();
-  if (rig_ && rig_->isOpen() && !cfg_.txMode.empty()) {
+  activeTxMode_ = rigTxMode();
+  if (rig_ && rig_->isOpen() && !activeTxMode_.empty()) {
     savedMode_ = rig_->state().mode;
-    if (savedMode_ != cfg_.txMode) rig_->setMode(cfg_.txMode);
+    if (savedMode_ != activeTxMode_) rig_->setMode(activeTxMode_);
   }
   setPtt(true);
   txStart_ = std::chrono::steady_clock::now();
   lastTxActivity_ = txStart_;
+  if (psk()) {
+    psk_.setCarrier(pskCarrier_);
+    psk_.setPreamble(cfg_.pskPreamble);
+    psk_.setIdleMode(PskModulator::Idle::Reversals);
+    psk_.restart();
+    attachAudio();
+    txOn_ = true;
+    return;
+  }
   // Preamble LTRS so the far end's decoder locks before the text.
   bool monitor = monitorActive();
-  if (cfg_.method != TxConfig::Method::CatText) {
+  if (method() != TxConfig::Method::CatText) {
     for (int i = 0; i < cfg_.ltrsPreamble; ++i) {
-      if (cfg_.method == TxConfig::Method::Afsk || monitor) mod_.queueCode(baudot::LTRS);
-      if (cfg_.method != TxConfig::Method::Afsk) keyer_.sendCode(baudot::LTRS);
+      if (method() == TxConfig::Method::Afsk || monitor) mod_.queueCode(baudot::LTRS);
+      if (method() != TxConfig::Method::Afsk) keyer_.sendCode(baudot::LTRS);
     }
   }
-  if (cfg_.method == TxConfig::Method::Afsk || monitor) {
-    if (engine_) {
-      mod_.setSampleRate(engine_->outputRate() > 0 ? engine_->outputRate() : 48000.0);
-      engine_->setTxSource(this);
-    }
-  }
-  if (cfg_.method != TxConfig::Method::Afsk && cfg_.method != TxConfig::Method::CatText) keyer_.start();
+  if (method() == TxConfig::Method::Afsk || monitor) attachAudio();
+  if (method() != TxConfig::Method::Afsk && method() != TxConfig::Method::CatText) keyer_.start();
   txOn_ = true;
 }
 
@@ -133,9 +172,10 @@ bool Transmitter::startTune() {
   stopping_ = false;
   sentText_ = false;
   cwRequested_ = false;
-  if (rig_ && rig_->isOpen() && !cfg_.txMode.empty()) {
+  activeTxMode_ = rigTxMode();
+  if (rig_ && rig_->isOpen() && !activeTxMode_.empty()) {
     savedMode_ = rig_->state().mode;
-    if (savedMode_ != cfg_.txMode) rig_->setMode(cfg_.txMode);
+    if (savedMode_ != activeTxMode_) rig_->setMode(activeTxMode_);
   }
   setPtt(true);
   txStart_ = std::chrono::steady_clock::now();
@@ -143,13 +183,15 @@ bool Transmitter::startTune() {
   mod_.clearQueue();
   mod_.setIdleMode(RttyModulator::Idle::Mark);
   keyer_.setDiddle(false);
-  if (cfg_.method == TxConfig::Method::Afsk || monitorActive()) {
-    if (engine_) {
-      mod_.setSampleRate(engine_->outputRate() > 0 ? engine_->outputRate() : 48000.0);
-      engine_->setTxSource(this);
-    }
+  if (psk()) {   // a steady carrier
+    psk_.clearQueue();
+    psk_.setCarrier(pskCarrier_);
+    psk_.setPreamble(0);
+    psk_.setIdleMode(PskModulator::Idle::Carrier);
+    psk_.restart();
   }
-  if (cfg_.method != TxConfig::Method::Afsk && cfg_.method != TxConfig::Method::CatText) keyer_.start();
+  if (method() == TxConfig::Method::Afsk || monitorActive()) attachAudio();
+  if (method() != TxConfig::Method::Afsk && method() != TxConfig::Method::CatText) keyer_.start();
   tuning_ = true;
   txOn_ = true;
   return true;
@@ -168,10 +210,10 @@ void Transmitter::sendCwId() {
 }
 
 void Transmitter::beginCwId() {
-  double tone = cfg_.cwIdToneHz > 0 ? cfg_.cwIdToneHz : params_.markFreq;
+  double tone = cfg_.cwIdToneHz > 0 ? cfg_.cwIdToneHz : psk() ? pskCarrier_ : params_.markFreq;
   auto el = morseElements(cfg_.cwIdText, cfg_.cwIdWpm);
-  float amp = cfg_.method == TxConfig::Method::Afsk ? cfg_.afskLevel : cfg_.monitorLevel;
-  bool audio = cfg_.method == TxConfig::Method::Afsk || monitorActive();
+  float amp = method() == TxConfig::Method::Afsk ? cfg_.afskLevel : cfg_.monitorLevel;
+  bool audio = method() == TxConfig::Method::Afsk || monitorActive();
   // Prepare the tone before the audio thread can see cwActive_.
   if (audio) cw_.prepare(el, engine_ && engine_->outputRate() > 0 ? engine_->outputRate() : 48000.0, tone, amp);
   cwActive_ = true;
@@ -196,12 +238,14 @@ void Transmitter::beginCwId() {
 void Transmitter::finishTx() {
   if (engine_) engine_->setTxSource(nullptr);
   mod_.clearQueue();     // anything queued after the stop (e.g. during the CW ID) must not leak into the next TX
+  psk_.clearQueue();
+  psk_.setIdleMode(PskModulator::Idle::Silence);
   keyer_.clearQueue();
   keyer_.stop();
   keyer_.setDiddle(cfg_.diddle);
   mod_.setIdleMode(cfg_.diddle ? RttyModulator::Idle::Diddle : RttyModulator::Idle::Mark);
   setPtt(false);
-  if (rig_ && rig_->isOpen() && !cfg_.txMode.empty() && !savedMode_.empty() && savedMode_ != cfg_.txMode)
+  if (rig_ && rig_->isOpen() && !activeTxMode_.empty() && !savedMode_.empty() && savedMode_ != activeTxMode_)
     rig_->setMode(savedMode_);
   txOn_ = false;
   stopping_ = false;
@@ -216,18 +260,26 @@ void Transmitter::stopTx() {
   if (cwActive_) return;
   stopping_ = true;
   drainedAt_ = {};
+  if (psk()) {
+    // A second of steady carrier tells the far end the transmission is over; then the carrier runs out.
+    psk_.queueCarrier(cfg_.pskPostamble);
+    psk_.setIdleMode(PskModulator::Idle::Silence);
+    tick();
+    return;
+  }
   // Trailing LTRS leaves the far end in letters case.
-  if (cfg_.method == TxConfig::Method::Afsk || monitorActive()) mod_.queueCode(baudot::LTRS);
-  if (cfg_.method != TxConfig::Method::Afsk && cfg_.method != TxConfig::Method::CatText) keyer_.sendCode(baudot::LTRS);
+  if (method() == TxConfig::Method::Afsk || monitorActive()) mod_.queueCode(baudot::LTRS);
+  if (method() != TxConfig::Method::Afsk && method() != TxConfig::Method::CatText) keyer_.sendCode(baudot::LTRS);
   tick();
 }
 
 void Transmitter::cancelPending() {
   if (!txOn_ || tuning_) return;
+  psk_.clearQueue();
   mod_.clearQueue();
   keyer_.clearQueue();
   { std::lock_guard<std::mutex> lk(catMu_); catPending_.clear(); }
-  if (cfg_.method == TxConfig::Method::CatText && rig_) rig_->stopText();
+  if (method() == TxConfig::Method::CatText && rig_) rig_->stopText();
 }
 
 void Transmitter::abortTx() {
@@ -235,9 +287,10 @@ void Transmitter::abortTx() {
   cwActive_ = false;
   if (cwThread_.joinable()) cwThread_.join();
   mod_.clearQueue();
+  psk_.clearQueue();
   keyer_.clearQueue();
   { std::lock_guard<std::mutex> lk(catMu_); catPending_.clear(); }
-  if (cfg_.method == TxConfig::Method::CatText && rig_) rig_->stopText();
+  if (method() == TxConfig::Method::CatText && rig_) rig_->stopText();
   finishTx();
 }
 
@@ -249,7 +302,7 @@ void Transmitter::tick() {
     return;
   }
   if (cwActive_) {
-    bool audioDone = !(cfg_.method == TxConfig::Method::Afsk || monitorActive()) || cw_.finished();
+    bool audioDone = !(method() == TxConfig::Method::Afsk || monitorActive()) || cw_.finished();
     bool keyDone = !keyedCwId() || cwKeyDone_;
     if (audioDone && keyDone) {
       if (cwThread_.joinable()) cwThread_.join();
@@ -261,14 +314,18 @@ void Transmitter::tick() {
   uint8_t codes[64];
   size_t n = mod_.takeSentCodes(codes, sizeof codes);
   for (size_t i = 0; i < n; ++i) echoCode(codes[i]);
+  if (psk()) {
+    n = psk_.takeSentChars(codes, sizeof codes);
+    if (n > 0 && events_) events_->push(TxEchoEvent{std::string(reinterpret_cast<const char*>(codes), n)});
+  }
 
-  if (cfg_.method == TxConfig::Method::CatText) pumpCatText();
+  if (method() == TxConfig::Method::CatText) pumpCatText();
 
   if (stopping_) {
     bool done = false;
-    switch (cfg_.method) {
+    switch (method()) {
       case TxConfig::Method::Afsk:
-        done = mod_.pending() == 0 && !mod_.busy();
+        done = psk() ? psk_.pending() == 0 && !psk_.busy() : mod_.pending() == 0 && !mod_.busy();
         if (done) {
           // Let the last stop bit and the envelope ramp reach the sound card.
           if (drainedAt_ == std::chrono::steady_clock::time_point{}) drainedAt_ = now;
@@ -326,7 +383,8 @@ void Transmitter::generate(float* out, size_t n) {
     return;
   }
   if (cwActive_) { cw_.generate(out, n); return; }
-  mod_.generate(out, n);
+  if (psk()) psk_.generate(out, n);
+  else mod_.generate(out, n);
 }
 
 }  // namespace gtty

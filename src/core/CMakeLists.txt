@@ -11,6 +11,9 @@ add_library(gttycore STATIC
   modem/voter.cpp
   modem/skimmer.cpp
   modem/cw.cpp
+  modem/varicode.cpp
+  modem/psk_demod.cpp
+  modem/psk_modulator.cpp
   audio/audio_engine.cpp
   audio/wav_file.cpp
   rig/rig_control.cpp
