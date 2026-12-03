@@ -1,6 +1,7 @@
 // TX pipeline: text -> Baudot codes -> one of several keying back ends
 // (AFSK audio, FSK via UART / DTR / RTS, or the rig's own CAT text keyer),
-// with PTT sequencing through Hamlib.
+// with PTT sequencing through Hamlib. In PSK31 the text goes out in Varicode
+// as audio, whatever keying method RTTY uses.
 #pragma once
 #include <functional>
 #include <atomic>
@@ -13,6 +14,8 @@
 #include "core/baudot.h"
 #include "core/events.h"
 #include "core/modem/cw.h"
+#include "core/modem/modem_mode.h"
+#include "core/modem/psk_modulator.h"
 #include "core/modem/rtty_modulator.h"
 #include "core/rig/fsk_keyer.h"
 #include "core/rig/rig_control.h"
@@ -29,6 +32,9 @@ struct TxConfig {
   float afskLevel = 0.5f;     // 0..1
   bool pttViaRig = true;      // key PTT through the rig backend (CAT, or DTR/RTS on the rig's port); else VOX / external
   std::string txMode;         // rig mode to select on TX start (empty = leave)
+  std::string pskTxMode;      // the same for PSK31, which needs USB or a data mode
+  int pskPreamble = 32;       // PSK31: phase reversals before the text, for the far end to lock on
+  int pskPostamble = 32;      // PSK31: symbols of steady carrier after it, which close its squelch
   int ltrsPreamble = 2;       // LTRS characters before the text
   int pttLeadMs = 100;        // delay between PTT on and first character
   // TX monitor for the FSK / CAT keying methods: an AFSK copy of what is being
@@ -54,6 +60,10 @@ class Transmitter : private TxSource {
   bool configure(const TxConfig& cfg, const RttyParams& params, std::string& err);
   const TxConfig& config() const { return cfg_; }
   void setParams(const RttyParams& p);
+  // RTTY or PSK31. A transmission in progress is aborted.
+  void setMode(ModemMode m);
+  ModemMode mode() const { return mode_; }
+  void setPskCarrier(double hz);   // audio frequency of the PSK31 carrier
 
   void sendText(const std::string& text);  // queues (may be called before startTx)
   void startTx();
@@ -88,6 +98,11 @@ class Transmitter : private TxSource {
   void echoCode(uint8_t code);
   void pumpCatText();
   bool keyedCwId() const;        // CW ID goes out by keying PTT (non-AFSK methods)
+  bool psk() const { return mode_ == ModemMode::Psk31; }
+  // The keying method in use: PSK31 is audio whatever RTTY is keyed with.
+  TxConfig::Method method() const { return psk() ? TxConfig::Method::Afsk : cfg_.method; }
+  const std::string& rigTxMode() const { return psk() ? cfg_.pskTxMode : cfg_.txMode; }
+  void attachAudio();            // make this the sound card's TX source at its sample rate
   void beginCwId();
   void finishTx();               // PTT off, restore rig mode, idle
 
@@ -97,6 +112,10 @@ class Transmitter : private TxSource {
   TxConfig cfg_;
   RttyParams params_;
   RttyModulator mod_;
+  ModemMode mode_ = ModemMode::Rtty;
+  PskModulator psk_;
+  double pskCarrier_ = 1500.0;
+  std::string activeTxMode_;              // the rig mode this transmission selected, to undo it
   CwTone cw_;
   FskKeyer keyer_;
   BaudotEncoder encoder_;

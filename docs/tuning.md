@@ -74,6 +74,33 @@ The **Squelch** slider mutes decoder output while the signal quality is below th
 
 Up to four notch filters can be placed on the waterfall with a middle click; they are drawn as marks on the display and removed with another middle click or with **Clear notches** in the menu. Use them on a carrier or a neighboring signal that sits inside the receiver passband. Placing a fifth notch drops the oldest.
 
+## PSK31
+
+Choose **PSK31** under **Mode** in the control row. gtty then receives and sends BPSK31 (31.25 baud, Varicode) instead of RTTY. The dial stays where it is when the mode changes.
+
+What changes in the window:
+
+- **Waterfall.** One narrow cursor, 31 Hz wide, marks the signal in place of the mark and space pair. A click near a signal lands on its centre: PSK31 has to be tuned to within about 8 Hz, which is two or three pixels, so the click looks at the spectrum of the last second and takes the middle of the signal it finds. Dragging places the cursor freely, and the scroll wheel moves it in 2 Hz steps. The frequency beside the cursor is the carrier's radio frequency.
+- **Scope.** The XY scope becomes a phase scope: one line per symbol for the phase step from the symbol before. A signal that is tuned in draws an upright line, up for no reversal and down for a reversal. A line that leans means the signal is off frequency; a fan in all directions is noise.
+- **Receive panes.** One decoder, one pane, titled **PSK31**. The RTTY engines, their vote, the radio's built-in decoder and the Skimmer rest. Varicode carries upper and lower case; callsigns are recognized and clicked in either.
+- **AFC** follows the signal up to 20 Hz from where the cursor was put. It holds still while there is no signal to follow.
+- **Squelch** works on the same quality bar: for PSK31 the quality says how closely the phase steps sit on 0° or 180°.
+- **Band buttons** go to the PSK31 frequencies, which have their own column in *Preferences → Bands* and their own memory of where the dial last was.
+
+PSK31 is worked on the upper sideband. Put the rig in USB or a data mode (PKTUSB, DATA-U); its RTTY mode has the wrong filter and offset and takes no audio, and gtty says so if the rig is in it when you switch to PSK31 or start to transmit. Without rig control gtty takes the upper sideband for granted in PSK31, so the waterfall runs low to high and the radio frequency shown is the dial plus the audio frequency. The cursor position is saved with the configuration.
+
+### Transmitting PSK31
+
+PSK31 always goes out as audio on the output device, at the *AFSK level*, whatever keying method is set for RTTY: FSK and CAT text keying cannot send it. The text goes out as typed, in upper and lower case. A transmission starts with a preamble of phase reversals (32 by default, one second) for the other station to lock on, sends reversals while you pause, and ends with a second of steady carrier. **Tune** keys a steady carrier. With **Net** on, the transmission is where AFC has the received signal, not where the cursor was put.
+
+Keep the transmitter linear: a PSK31 signal that drives the ALC is wide and hard to copy. Set the drive with **Tune** so that the ALC does not move, and expect about half the carrier power on the meter while the transmission idles.
+
+*Preferences → Transmit → PSK31* has the rig mode to select while transmitting (left alone by default; it is put back afterwards) and the length of the preamble. Since PSK31 is received in the same rig mode as it is sent in, the usual choice is to put the rig in USB or a data mode yourself and leave that setting alone.
+
+### Logging and other programs
+
+A QSO made in PSK31 is logged as PSK31 and exported to ADIF as `MODE` PSK with `SUBMODE` PSK31; the dupe check is per mode. PSK Reporter and GridTracker are told PSK31. Over XML-RPC the modem is `BPSK31`, as fldigi names it: a logger can read it and switch with `modem.set_by_name`, and `modem.get_carrier` and `modem.set_carrier` work on the PSK31 carrier.
+
 ## Rig receiver filter
 
 With a rig connected the **Filter** dropdown under the scope selects the receiver filter width (250 Hz to 3000 Hz) through Hamlib, and **IF shift** moves the passband when the rig supports it. A width can also be applied automatically when the rig connects. See [Rig control](rig-control.md).

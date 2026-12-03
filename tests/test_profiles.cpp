@@ -62,6 +62,17 @@ int main() {
   c.rtty.baud = 75;
   CHECK(c.modemOnly);                                  // modem-only view is the default
   CHECK_EQ(c.bands[4].lastHz, 0.0);                    // 20m, not visited yet
+  // PSK31: RTTY until chosen, with its own band frequencies and rig mode on TX.
+  CHECK(c.rxMode == RxMode::Rtty);
+  CHECK_EQ(c.bands[4].pskHz, 14070000.0);
+  CHECK_EQ(c.bands[4].pskLastHz, 0.0);
+  CHECK(c.tx.pskTxMode.empty());
+  c.rxMode = RxMode::Psk31;
+  c.pskCarrierHz = 1234;
+  c.bands[4].pskHz = 14071000;
+  c.bands[4].pskLastHz = 14072500;
+  c.tx.pskTxMode = "PKTUSB";
+  c.tx.pskPreamble = 48;
   c.modemOnly = false;
   c.bands[4].lastHz = 14091500;
   c.save();
@@ -73,6 +84,14 @@ int main() {
   CHECK(!again.modemOnly);                             // modem-only view and band memory persist
   CHECK_EQ(again.bands[4].lastHz, 14091500.0);
   CHECK_EQ(again.bands[3].lastHz, 0.0);
+  CHECK(again.rxMode == RxMode::Psk31);
+  CHECK_EQ(again.pskCarrierHz, 1234.0);
+  CHECK_EQ(again.bands[4].pskHz, 14071000.0);
+  CHECK_EQ(again.bands[4].pskLastHz, 14072500.0);
+  CHECK_EQ(again.bands[4].hz, 14080000.0);             // the RTTY preset is its own
+  CHECK_EQ(again.tx.pskTxMode, std::string("PKTUSB"));
+  CHECK(again.tx.txMode.empty());
+  CHECK_EQ(again.tx.pskPreamble, 48);
   Settings def;
   CHECK(def.loadProfile("Default"));
   CHECK_EQ(def.rtty.baud, 50.0);                       // the source is untouched
