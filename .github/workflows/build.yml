@@ -26,7 +26,8 @@ jobs:
           sudo apt-get install -y --no-install-recommends build-essential cmake ninja-build pkg-config \
             libgtk-4-dev libadwaita-1-dev libhamlib-dev portaudio19-dev libfftw3-dev \
             libsamplerate0-dev libsndfile1-dev libsqlite3-dev libcurl4-openssl-dev libcodec2-dev libpulse-dev libsecret-1-dev \
-            xvfb xauth dbus-daemon adwaita-icon-theme libhamlib-utils python3 appstream desktop-file-utils
+            xvfb xauth dbus-daemon adwaita-icon-theme libhamlib-utils python3 appstream desktop-file-utils \
+            pulseaudio pulseaudio-utils libasound2-plugins
       - name: Configure
         run: cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
       - name: Build
@@ -40,12 +41,21 @@ jobs:
             echo "::error::test_text_append did not run"; exit 1
           fi
       - name: Integration tests (TLF, CQRLOG, log forwarding, online logbooks)
-        # The ones that need only gtty, a display and rigctld. The Not1MM and spot-feed
-        # tests need a Not1MM checkout and a sound server: see integration.yml (nightly).
+        # The ones that need only gtty, a display, rigctld and a sound device: a runner has
+        # no sound card, and without one gtty's AFSK transmitter never gets through a
+        # message, so PulseAudio's null output stands in (ALSA's default device goes to
+        # it). The Not1MM tests need a Not1MM installation: see integration.yml (nightly).
+        env:
+          GTTY_INTEGRATION: 1
         run: |
           set -o pipefail   # a failing ctest must not hide behind tee
-          GTTY_INTEGRATION=1 xvfb-run -a dbus-run-session -- ctest --test-dir build --output-on-failure \
-            -R '^(tlf_integration|cqrlog_integration|log_forwarding|online_logs)$' --no-tests=error | tee integration.log
+          export XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-$RUNNER_TEMP/xdg}"
+          mkdir -p -m 700 "$XDG_RUNTIME_DIR"
+          xvfb-run -a dbus-run-session -- sh -c '
+            pulseaudio --start --exit-idle-time=-1 && pactl info &&
+            ctest --test-dir build --output-on-failure --no-tests=error \
+              -R "^(tlf_integration|cqrlog_integration|log_forwarding|online_logs|spot_feed)\$"
+          ' | tee integration.log
           # "skipped" is a pass to ctest; here it means a prerequisite went missing.
           if grep -E "(Skipped|Not Run)" integration.log; then
             echo "::error::an integration test was skipped"; exit 1
