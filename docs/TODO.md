@@ -2,36 +2,26 @@
 
 Reviewed 2026-11-15 at `0d27bd1` (v0.3.2 plus the merges up to #36). The unit
 tests pass (26 of 26; the seven integration tests are opt-in and were skipped).
-Sections 2 and 5 were worked through on 2026-12-05 (47 unit tests by then).
+Sections 2 and 5 were worked through on 2026-12-05 (47 unit tests by then);
+sections 1 and 6 and the small items of 4 and 5 later the same day.
 
 This file has no front matter on purpose: `tools/build_wiki.py` and
 `docs/_config.yml` leave it out of the manual.
 
 ## 1. Open issues
 
-- [ ] **#35 Shift/Tones menu.** Both parts are on `main`: the "Shift/Tones"
-      label (#36) and `onShiftTonesChosen` closing the popover. Confirm the
-      popover stays open when gtty sets the drop-downs itself (profile load,
-      tones following the shift), then close the issue.
-- [ ] **#31 `log.get_frequency`.** Changed in #34 to return the mark
-      frequency in kHz. Tested against the TLF-style integration test and a
-      dummy rig only. Waiting for zcsahok to confirm with TLF and a real radio.
-- [ ] **#7 Copy from the receive panes.** Copy and Ctrl+C work. Select and
-      middle-click (primary selection) fails only on df7cb's setup (Wayland,
-      GTK 4.24). Waiting for the `GDK_DEBUG=clipboard` log. One lead to check
-      without it: a selection that reaches the end of the text grows as new
-      characters arrive.
-- [ ] **#14 Space before end-of-transmission noise.** Implemented in #19,
-      tested on simulated signals only. Needs on-air feedback about missing or
-      extra spaces (a fade of two or more characters can add one).
-- [x] **#32 Radio's built-in decoder on single-port Icoms.** The original
-      IC-7300's *USB Serial Function* makes its one USB port either CI-V or RTTY
-      decode; the IC-7300MKII has two ports like the IC-7610 (df7cb, from the
-      MKII manual). Both are in `docs/decoders.md`. Still unverified from #15:
-      line breaks in a QTC series on the IC-7610.
-- [ ] **#6 Umbrella issue.** Every item has been split out. Close it once #7
-      and #14 are settled. #12 and #13 (highlighting) are closed but were never
-      confirmed on the air.
+- [ ] **#60 Wideband IQ source** (PipeWire IQ, SoapySDR, TCI) for the spectrum
+      and the Skimmer. The only issue open on GitHub; not started.
+- [x] #35, #31, #7, #14 and the umbrella #6 are closed on GitHub. What they
+      left unconfirmed on the air is in section 7.
+- [x] **#32 Radio's built-in decoder on single-port Icoms.** Both models are in
+      `docs/decoders.md`. Still unverified from #15: line breaks in a QTC series
+      on the IC-7610 (section 7).
+- [ ] **Branch `feature/channel-sim-soft-voter`** (2026-11-21, no pull request)
+      is not on `main`: an HF channel simulator (`dsp/hf_channel`), a channel
+      benchmark and soft decisions in the voter, 1,000 lines against a `main`
+      that has since gained the ML engine. Rebase and measure it, or drop it.
+      `feature/best-guess-below` is merged (#70, #71) and can be deleted.
 
 ## 2. Documentation that no longer matches the code
 
@@ -59,9 +49,15 @@ This file has no front matter on purpose: `tools/build_wiki.py` and
 - [x] `data/io.github.gtty.metainfo.xml.in`: description rewritten, a help
       URL added, the release entry has a description. `appstreamcli validate`
       passes. The `<screenshots>` block was already there.
-- [ ] The release description in the metainfo is text in a template that gets
-      whatever version is built: it has to be rewritten by hand for each
-      release, or generated from the changelog.
+- [x] The release description in the metainfo was text in a template, the same
+      for whatever version was built. `cmake/GttyReleases.cmake` now writes the
+      `<releases>` from git: the version being built with the subjects of the
+      commits since the tag before it (merges, tests, CI, docs and chores left
+      out; marked a development release between tags), then the ten tags
+      before it with their dates and release pages. A release still needs only
+      its tag. CI validates the result with `appstreamcli`.
+- [ ] A build from a source tarball (no git) gets one release entry that points
+      at the release page, with no list of changes.
 
 ## 3. Roadmap features
 
@@ -82,8 +78,9 @@ decoder items, none of this is started.
 - [ ] **Contest support**: contest definitions (exchange templates,
       multipliers, scoring), Enter-sends-message, automatic exchange grab,
       Cabrillo export, N1MM-style UDP broadcast.
-- [ ] **Cloudlog / Wavelog upload** directly, not only through the WSJT-X UDP
-      forwarding.
+- [x] **Wavelog upload** directly (#83, with LoTW and QRZ.com; what is left of
+      it is in section 4). Cloudlog itself is not done: Wavelog's older API is
+      Cloudlog's, so it may work as it is, but nobody has tried.
 - [ ] **Flatpak** packaging and a Flathub submission (needs the metainfo
       items in section 2).
 
@@ -98,9 +95,10 @@ ADIF. Missing:
 - [ ] Export of a selection (date range, contest) instead of the whole log.
 - [ ] Online logbooks (LoTW through TQSL, QRZ.com, Wavelog; Wavelog suggested
       by Michel) are written and tested against stand-ins only. Still to do:
-      a first real upload to each (see section 7); TQSL's exit statuses and
-      QRZ.com's `RESULT=AUTH` are from memory of their documents and want
-      checking against them; whether Wavelog's older API reports a duplicate
+      a first real upload to each (see section 7); TQSL's exit statuses and options were
+      checked against ARRL's command-line page on 2026-12-05 and agree;
+      QRZ.com's `RESULT=AUTH` is still from memory (their page refuses
+      automated readers: read it in a browser); whether Wavelog's older API reports a duplicate
       is not known; Wavelog could take a whole batch in one request; the
       station location could be picked from `GET /api/v2/station`; no
       download of confirmations; eQSL and Club Log are not there.
@@ -129,8 +127,14 @@ ADIF. Missing:
 - [ ] The macOS Keychain half of `secret_store.cpp` has not been compiled or
       run: no Mac here. The macOS CI job will build it; storing and reading a
       password needs trying on a Mac.
-- [ ] Changing the callbook username leaves the old account's password in the
-      keyring.
+- [x] Changing the callbook username (or the service) takes the old account's
+      password out of the keyring. Not when another profile is loaded: its
+      account is its own. Two profiles with the same account share the one
+      entry, so changing it in one leaves the other to ask for it again.
+      Compiled, not tried by hand against a keyring.
+- [ ] The QRZ.com logbook key (kept per callsign) and the Wavelog key (per
+      site address) are still left behind when the call or the address changes.
+      Left so on purpose for the first: a second call's key is worth keeping.
 - [x] **Unit tests added** for `log/adif`, `log/logbook` and `log/grid`
       (`test_log`), `transmitter` (`test_transmitter`: AFSK text and echo,
       stop, abort, Tune, CW ID, PTT events), `dsp/resampler`, `dsp/spectrum`
@@ -143,9 +147,8 @@ ADIF. Missing:
       keeps no time, and has no DTR or RTS, so UART pacing against a real
       queue and the bit-bang timing still need a serial port (or a loopback
       adapter and a logic analyser).
-- [ ] `Logbook::isDupe` compares the call as given; the window upper-cases
-      it first. Make the comparison case-blind in SQL so a caller cannot get
-      it wrong.
+- [x] `Logbook::isDupe` and `Logbook::find` compare without regard to case in
+      SQL (`COLLATE NOCASE`), so a caller cannot get it wrong.
 - [x] **Sanitizer builds**: `-DGTTY_SANITIZE=address` (ASan, UBSan, leaks)
       and `-DGTTY_SANITIZE=thread`. All unit tests pass under both (47 and 40
       of them; the GTK text test is left out under TSan), with nothing found
@@ -165,28 +168,47 @@ ADIF. Missing:
 
 ## 6. CI and packaging
 
-- [ ] **Run the integration tests in CI.** All seven are skipped unless
-      `GTTY_INTEGRATION=1`. `cqrlog_integration`, `tlf_integration` and
-      `log_forwarding` need only gtty, a display (xvfb) and `rigctld`, so they
-      can run on every push. The Not1MM and spot-feed tests need a Not1MM
-      checkout and PulseAudio; a nightly job is enough for those.
-- [ ] **`test_text_append` in CI**: it needs a display and returns "skipped"
-      without one, so check whether the Ubuntu job runs it; if not, run ctest
-      under `xvfb-run`.
+Written on 2026-12-05 and tried here only as far as said; the first run on
+GitHub's runners is the test of each.
+
+- [x] **Integration tests in CI.** `tlf_integration`, `cqrlog_integration`,
+      `log_forwarding` and `online_logs` run on every push in the `test` job,
+      under Xvfb with `rigctld`; a skipped one fails the job. They pass here
+      on a real display. The rest (Not1MM's client classes, its window, the
+      spot feed) run nightly in `.github/workflows/integration.yml` with
+      PulseAudio and Not1MM from PyPI.
+- [ ] The nightly workflow has never run: check its first run (Not1MM's
+      window off-screen and PulseAudio on a runner are the likely trouble).
+- [x] **`test_text_append` in CI**: the `test` job runs ctest under `xvfb-run`
+      and fails if this test reports "skipped".
+- [ ] `test_secret_store` is still skipped in CI: it could run in the same
+      D-Bus session with a `gnome-keyring-daemon` unlocked for it.
 - [ ] **macOS Intel**: no `.dmg` is built (arm64 only), and the x86_64 build
-      and test job runs only on a manual workflow run.
+      and test job runs only on a manual workflow run. Left as it is.
 - [ ] **macOS signing and notarization**: the app is unsigned, so the first
-      launch needs Control-click, Open, or `xattr`.
-- [ ] **lintian** runs with `|| true`. Read the current output, fix what is
-      real and let the rest fail the job.
-- [ ] **AppImage Hamlib** is pinned to 4.6.2; check for a newer release when
-      new rigs matter.
+      launch needs Control-click, Open, or `xattr`. Needs an Apple Developer
+      ID and its certificate as repository secrets.
+- [x] **lintian** fails the `deb` job on errors and warnings
+      (`--fail-on error,warning`). The package built here (lintian 2.122) has
+      neither; the desktop entry gained the `Keywords` lintian asked for. The
+      older lintian of Ubuntu 24.04 may see it differently: fix what it finds,
+      or add an override with its reason.
+- [x] **AppImage Hamlib** moved from 4.6.2 to 4.7.2 (released 2026-06-21). gtty
+      builds against it here and the unit tests pass; the AppImage jobs
+      themselves have not run with it. The riscv64 cache key changed with it,
+      so that job builds Hamlib once more under emulation.
 
 ## 7. Needs on-air or hardware confirmation
 
 - [ ] Uploads to LoTW (a real TQSL with a certificate, with and without a
       passphrase), to a QRZ.com logbook and to a Wavelog site (a `wl2_`
       token and an older key).
+- [ ] Line breaks in a QTC series from the IC-7610's own decoder (#15, #32).
+- [ ] The space before end-of-transmission noise (#14) on real signals: a
+      fade of two or more characters can add one.
+- [ ] Middle-click paste from the receive panes (#7) failed on one Wayland
+      setup with GTK 4.24; a selection that reaches the end of the text grows
+      as characters arrive, which may be the cause.
 - [ ] RX highlighting of CQ, 599, the exchange and run-together callsigns
       (#12, #13) in a contest.
 - [ ] UART FSK at 45.45 baud on macOS with CP210x and CDC-ACM adapters; the
