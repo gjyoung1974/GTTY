@@ -38,6 +38,8 @@ gtty-cli rig --model 1049 --device /dev/ttyUSB0 --serial-baud 38400
 gtty-cli decode --iq --center 1000 sdr.wav      # a stereo I/Q SDR recording
 gtty-cli decode psk.wav --psk31 --carrier 1437  # a PSK31 recording, carrier at 1437 Hz
 gtty-cli decode ol.wav --olivia 8/250           # an Olivia 8/250 recording centred on 1500 Hz
+gtty-cli encode "CQ de N0CALL" p.wav --psk31    # a PSK31 WAV, carrier at 1500 Hz
+gtty-cli encode "CQ de N0CALL" c.wav --contestia 8/250 --carrier 1200
 ```
 
 Decoding a recording prints one block per engine:
@@ -92,8 +94,9 @@ An option gtty-cli does not know is an error (exit status 2), not a file name. O
 | `--in N`, `--out N` | PortAudio device index from `gtty-cli devices`; `--in` also takes a device name as `devices` prints it, e.g. `server:alsa_input.usb-…` for a PipeWire/PulseAudio input |
 | `--seconds N` | Recording length |
 | `--iq` | Treat a stereo file as I/Q baseband (an SDR recording) |
-| `--psk31`, `--psk63` | `decode` and `listen`: decode PSK31 or PSK63 instead of RTTY. The RTTY options do not apply; `--no-afc` and `--squelch` do |
-| `--olivia T/BW` | The same for Olivia, by tones and bandwidth: `4/125`, `4/250`, `8/250`, `8/500`, `16/500`, `16/1000` or `32/1000` |
+| `--psk31`, `--psk63`, `--qpsk31`, `--qpsk63` | PSK instead of RTTY, for `encode`, `decode` and `listen`. The RTTY options do not apply; `--no-afc` and `--squelch` do |
+| `--olivia T/BW`, `--contestia T/BW` | The same for Olivia or Contestia, by tones and bandwidth: `4/125`, `4/250`, `8/250`, `8/500`, `16/500`, `16/1000` or `32/1000` |
+| `--lsb` | The audio is from, or for, the lower sideband: Olivia's and Contestia's tones and QPSK's phase steps are turned over |
 | `--carrier HZ` | Audio frequency of the PSK carrier, or of the middle of the Olivia signal (1500). A PSK signal has to be within a quarter of its symbol rate of it (about 8 Hz in PSK31), an Olivia signal within a quarter of its bandwidth |
 | `--center HZ` | Audio frequency the I/Q center is shifted to (default a quarter of the sample rate) |
 

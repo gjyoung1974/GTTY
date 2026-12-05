@@ -1,4 +1,5 @@
 #include "prefs_dialog.h"
+#include "secret_store.h"
 
 #include <algorithm>
 #include <cstdio>
@@ -8,6 +9,7 @@
 
 #include "core/audio/audio_engine.h"
 #include "core/log/callbook.h"
+#include "core/log/log_upload.h"
 #include "core/modem/codec2_demod.h"
 #include "core/modem/decoder_bank.h"
 #include "core/rig/rig_control.h"
@@ -38,18 +40,21 @@ struct Prefs {
   GtkWidget *baud, *mark, *space, *preset, *stopBits, *variant, *uos, *afcRange, *netTx, *followSideband;
   bool applyingPreset = false;
   GtkWidget *txMethod, *fskDevice, *fskInvert, *diddle, *afskLevel, *pttViaRig, *txMode, *preamble, *pttLead;
-  GtkWidget *pskTxMode, *pskPreamble;
+  GtkWidget *pskTxMode, *pskPreamble, *pskPostamble, *pskLevel, *pskCarrier, *pskAfcRange;
+  GtkWidget *oliviaSearch, *oliviaHold, *oliviaEdgeTones;
   GtkWidget *autoRx, *autoRxDelay, *clearTxOnRx, *wordMode, *autoCqInterval, *autoCqMacro;
   GtkWidget *rxTimestamps, *rxLogToFile, *rxLogDir;
   GtkWidget *rpcEnabled, *rpcBind, *rpcPort;
   GtkWidget *fllogEnabled, *fllogHost, *fllogPort;
   GtkWidget *xlogEnabled, *xlogHost, *xlogPort;
+  GtkWidget *lotwUpload, *tqslPath, *lotwLocation, *qrzLogUpload, *qrzLogKey;
+  GtkWidget *wavelogUpload, *wavelogUrl, *wavelogStation, *wavelogKey;
   GtkWidget *spotEnabled, *spotCqOnly, *spotBind, *spotPort;
   GtkWidget* pskrEnabled;
   GtkWidget *myCall, *myName, *myQth, *myGrid;
   GtkWidget *scpPath, *logPath, *wfLo, *wfHi, *wfDir, *fontSize, *theme, *modemOnly;
   GtkWidget *gtEnabled, *gtHost, *gtPort, *gtDecodes, *gtLogged, *gtReply;
-  std::vector<GtkWidget*> bandRows, pskBandRows;
+  std::vector<GtkWidget*> bandRows, pskBandRows, oliviaBandRows;
 };
 
 // The pages sit in a view stack in a window of their own: an AdwPreferencesDialog is
@@ -80,6 +85,23 @@ GtkWidget* entry(GtkWidget* g, const char* title, const std::string& value) {
   gtk_editable_set_text(GTK_EDITABLE(r), value.c_str());
   adw_preferences_group_add(ADW_PREFERENCES_GROUP(g), r);
   return r;
+}
+GtkWidget* secretEntry(GtkWidget* g, const char* title, const std::string& value) {
+  GtkWidget* r = adw_password_entry_row_new();
+  adw_preferences_row_set_title(ADW_PREFERENCES_ROW(r), title);
+  gtk_editable_set_text(GTK_EDITABLE(r), value.c_str());
+  adw_preferences_group_add(ADW_PREFERENCES_GROUP(g), r);
+  return r;
+}
+// A line of small print under the rows of a group.
+void note(GtkWidget* g, const std::string& textOfNote) {
+  GtkWidget* l = gtk_label_new(textOfNote.c_str());
+  gtk_widget_add_css_class(l, "dim-label");
+  gtk_widget_add_css_class(l, "caption");
+  gtk_label_set_wrap(GTK_LABEL(l), TRUE);
+  gtk_label_set_xalign(GTK_LABEL(l), 0.f);
+  gtk_widget_set_margin_top(l, 6);
+  adw_preferences_group_add(ADW_PREFERENCES_GROUP(g), l);
 }
 // A flat button in a pick list: clicking it puts value into the entry row and closes
 // the list.
@@ -288,6 +310,15 @@ gboolean onCloseRequest(GtkWindow*, gpointer p) {
   s.clusterRttyOnly = active(pr->clRttyOnly);
   s.clusterMaxAgeMin = static_cast<int>(value(pr->clMaxAge));
   s.bandMapThisBand = active(pr->clThisBand);
+  s.lotwUpload = selected(pr->lotwUpload);
+  s.tqslPath = text(pr->tqslPath);
+  s.lotwLocation = text(pr->lotwLocation);
+  s.qrzLogUpload = selected(pr->qrzLogUpload);
+  s.qrzLogKey = text(pr->qrzLogKey);
+  s.wavelogUpload = selected(pr->wavelogUpload);
+  s.wavelogUrl = text(pr->wavelogUrl);
+  s.wavelogStationId = static_cast<int>(value(pr->wavelogStation));
+  s.wavelogKey = text(pr->wavelogKey);
   s.callbookProvider = selected(pr->cbProvider);
   s.callbookUser = text(pr->cbUser);
   s.callbookPass = text(pr->cbPass);
@@ -331,6 +362,13 @@ gboolean onCloseRequest(GtkWindow*, gpointer p) {
   s.tx.txMode = modes[selected(pr->txMode)];
   s.tx.pskTxMode = modes[selected(pr->pskTxMode)];
   s.tx.pskPreamble = static_cast<int>(value(pr->pskPreamble));
+  s.tx.pskPostamble = static_cast<int>(value(pr->pskPostamble));
+  s.tx.pskLevel = static_cast<float>(value(pr->pskLevel) / 100.0);
+  s.tx.oliviaEdgeTones = active(pr->oliviaEdgeTones);
+  s.pskCarrierHz = value(pr->pskCarrier);
+  s.pskAfcRangeHz = value(pr->pskAfcRange);
+  s.oliviaSearchHz = value(pr->oliviaSearch);
+  s.oliviaHoldBlocks = selected(pr->oliviaHold);
   s.tx.ltrsPreamble = static_cast<int>(value(pr->preamble));
   s.tx.pttLeadMs = static_cast<int>(value(pr->pttLead));
   s.autoRx = active(pr->autoRx);
@@ -379,6 +417,8 @@ gboolean onCloseRequest(GtkWindow*, gpointer p) {
     s.bands[i].hz = value(pr->bandRows[i]) * 1000.0;
   for (size_t i = 0; i < pr->pskBandRows.size() && i < s.bands.size(); ++i)
     s.bands[i].pskHz = value(pr->pskBandRows[i]) * 1000.0;
+  for (size_t i = 0; i < pr->oliviaBandRows.size() && i < s.bands.size(); ++i)
+    s.bands[i].oliviaHz = value(pr->oliviaBandRows[i]) * 1000.0;
   if (pr->onApply) pr->onApply();
   return FALSE;   // close the window
 }
@@ -506,6 +546,16 @@ void showPrefsDialog(GtkWidget* parent, Settings& s, std::function<void()> onApp
     GtkWidget* g3 = group(pg, "Decoder");
     pr->afcRange = spin(g3, "AFC range (±Hz)", 10, 300, 10, s.afcRangeHz);
     pr->netTx = toggle(g3, "Net: transmit on received tones", s.netTx);
+    GtkWidget* g4 = group(pg, "PSK");
+    pr->pskCarrier = spin(g4, "Carrier (Hz)", 200, 3800, 10, s.pskCarrierHz);
+    adw_action_row_set_subtitle(ADW_ACTION_ROW(pr->pskCarrier), "Audio frequency of the cursor: the PSK carrier, or the middle of an Olivia signal. A click on the waterfall sets it as well");
+    pr->pskAfcRange = spin(g4, "AFC range (±Hz)", 2, 100, 1, s.pskAfcRangeHz);
+    adw_action_row_set_subtitle(ADW_ACTION_ROW(pr->pskAfcRange), "How far AFC follows a signal from where it was tuned. Narrow on a crowded band, so a stronger neighbor does not pull it away");
+    GtkWidget* g5 = group(pg, "Olivia and Contestia");
+    pr->oliviaSearch = spin(g5, "Search range (±Hz, 0 = a quarter of the bandwidth)", 0, 500, 5, s.oliviaSearchHz);
+    adw_action_row_set_subtitle(ADW_ACTION_ROW(pr->oliviaSearch), "How far either side of the cursor a signal is looked for");
+    pr->oliviaHold = combo(g5, "Hold text back until the signal is confirmed", {"Not at all", "By one block", "By two blocks"}, std::clamp(s.oliviaHoldBlocks, 0, 2));
+    adw_action_row_set_subtitle(ADW_ACTION_ROW(pr->oliviaHold), "Text appears a block or two later, and noise prints less. A block is 1 to 4 seconds");
   }
   // --- Decoders
   {
@@ -580,12 +630,18 @@ void showPrefsDialog(GtkWidget* parent, Settings& s, std::function<void()> onApp
     pr->txMode = combo(g2, "Rig mode on TX", {"(leave)", "RTTY", "RTTYR", "LSB", "USB", "PKTLSB", "PKTUSB"}, modeSel);
     pr->preamble = spin(g2, "LTRS preamble characters", 0, 10, 1, s.tx.ltrsPreamble);
     pr->pttLead = spin(g2, "PTT lead time (ms)", 0, 1000, 10, s.tx.pttLeadMs);
-    // PSK and Olivia go out as audio whatever the keying method above, at the AFSK level.
-    GtkWidget* gp = group(pg, "PSK and Olivia");
+    // PSK, Olivia and Contestia go out as audio whatever the keying method above, at a level of their own.
+    GtkWidget* gp = group(pg, "PSK, Olivia and Contestia");
+    pr->pskLevel = spin(gp, "Audio level (%)", 1, 100, 1, s.tx.pskLevel * 100.0);
+    adw_action_row_set_subtitle(ADW_ACTION_ROW(pr->pskLevel), "Apart from the AFSK level: these modes want no ALC action at all, which is less drive than RTTY takes");
     int pskModeSel = 0;
     for (int i = 0; i < 7; ++i) if (s.tx.pskTxMode == modes[i]) pskModeSel = i;
     pr->pskTxMode = combo(gp, "Rig mode on TX", {"(leave)", "RTTY", "RTTYR", "LSB", "USB", "PKTLSB", "PKTUSB"}, pskModeSel);
     pr->pskPreamble = spin(gp, "PSK preamble (phase reversals)", 8, 128, 1, s.tx.pskPreamble);
+    pr->pskPostamble = spin(gp, "PSK postamble (symbols of steady carrier)", 8, 128, 1, s.tx.pskPostamble);
+    adw_action_row_set_subtitle(ADW_ACTION_ROW(pr->pskPostamble), "Closes the squelch at the far end; 32 is what other programs send");
+    pr->oliviaEdgeTones = toggle(gp, "Olivia: tones at the band edges before and after the text", s.tx.oliviaEdgeTones,
+                                 "A second of the lowest and highest tone, by which the signal is tuned in by ear and by eye");
     GtkWidget* g3 = group(pg, "After transmitting");
     pr->autoRx = toggle(g3, "Auto RX", s.autoRx,
                         "Return to receive once the TX buffer has been empty for the delay below. Off: stay keyed and idle until RX is pressed");
@@ -649,7 +705,7 @@ void showPrefsDialog(GtkWidget* parent, Settings& s, std::function<void()> onApp
     // An entry row is not an action row and has no subtitle, so the example goes in the title.
     pr->clCommands = entry(g, "Commands after login, separated by ';' (for example set/filter doc/pass rtty ; sh/dx 20)", s.clusterCommands);
     GtkWidget* g2 = group(pg, "Band map");
-    pr->clRttyOnly = toggle(g2, "RTTY spots only", s.clusterRttyOnly, "Comment mentions RTTY, or no other mode is named and the frequency is in a digital segment");
+    pr->clRttyOnly = toggle(g2, "Only spots of the mode in use", s.clusterRttyOnly, "RTTY or PSK: the comment mentions it, or no other mode is named and the frequency is where the mode is worked. Olivia and Contestia: the comment names them");
     pr->clThisBand = toggle(g2, "Current band only", s.bandMapThisBand);
     pr->clMaxAge = spin(g2, "Drop spots older than (min)", 5, 240, 5, s.clusterMaxAgeMin);
   }
@@ -667,12 +723,45 @@ void showPrefsDialog(GtkWidget* parent, Settings& s, std::function<void()> onApp
     adw_preferences_group_add(ADW_PREFERENCES_GROUP(g), pr->cbPass);
     pr->cbAutoFill = toggle(g, "Fill Name, QTH and grid from the lookup", s.callbookAutoFill,
                             "Previous QSOs from the logbook are shown first; a lookup runs once a complete callsign is typed");
-    GtkWidget* note = gtk_label_new("The password is stored in plain text in this configuration's file under ~/.config/gtty/profiles.");
+    const std::string where = secrets::available()
+        ? std::string("The password is kept in ") + secrets::backendName() + ", not in the configuration file. Should none answer, it is "
+              "stored in plain text in this configuration's file under ~/.config/gtty/profiles."
+        : "The password is stored in plain text in this configuration's file under ~/.config/gtty/profiles.";
+    GtkWidget* note = gtk_label_new(where.c_str());
     gtk_widget_add_css_class(note, "dim-label");
     gtk_widget_add_css_class(note, "caption");
     gtk_label_set_wrap(GTK_LABEL(note), TRUE);
     gtk_label_set_xalign(GTK_LABEL(note), 0.f);
     adw_preferences_group_add(ADW_PREFERENCES_GROUP(g), note);
+  }
+  // --- Online logs
+  {
+    GtkWidget* pg = page(dlg, "Online logs", "send-to-symbolic");
+    const std::vector<std::string> when = {"Off", "Each QSO as it is logged", "Only on request"};
+    GtkWidget* g = group(pg, "Logbook of The World (ARRL), through TQSL");
+    pr->lotwUpload = combo(g, "Upload", when, s.lotwUpload);
+    pr->lotwLocation = entry(g, "Station Location in TQSL (blank: the one TQSL has for your callsign)", s.lotwLocation);
+    pr->tqslPath = entry(g, "TQSL program (name, or full path)", s.tqslPath);
+    note(g, "On request: Upload QSOs in the window's menu, which also sends what an upload as logged could not deliver. "
+            "gtty hands the QSOs to your own TQSL, which signs them with your callsign certificate and uploads them "
+            "(tqsl -d -u -a compliant -x). TQSL must be installed and set up with a certificate and a Station Location; "
+            "a certificate with a passphrase makes TQSL ask for it each time.");
+    GtkWidget* g2 = group(pg, "QRZ.com logbook");
+    pr->qrzLogUpload = combo(g2, "Upload", when, s.qrzLogUpload);
+    pr->qrzLogKey = secretEntry(g2, "API key of the logbook (QRZ.com: Logbook → Settings)", s.qrzLogKey);
+    note(g2, "Not the callbook password: each QRZ.com logbook has a key of its own. QRZ.com takes QSOs through it from subscribers.");
+    GtkWidget* g3 = group(pg, "Wavelog");
+    pr->wavelogUpload = combo(g3, "Upload", when, s.wavelogUpload);
+    pr->wavelogUrl = entry(g3, "Address of your Wavelog (https://log.example.org)", s.wavelogUrl);
+    pr->wavelogStation = spin(g3, "Station location ID", 1, 100000, 1, s.wavelogStationId);
+    pr->wavelogKey = secretEntry(g3, "API token (wl2_…, scope qso:write) or read/write API key", s.wavelogKey);
+    std::string tail = secrets::available()
+        ? std::string("The keys are kept in ") + secrets::backendName() + ", not in the configuration file. Should none answer, they are "
+              "stored in plain text in this configuration's file under ~/.config/gtty/profiles."
+        : "The keys are stored in plain text in this configuration's file under ~/.config/gtty/profiles.";
+    if (!httpAvailable()) tail = "This build has no libcurl: QRZ.com and Wavelog uploads are disabled. " + tail;
+    note(g3, "A token that starts wl2_ goes to Wavelog's API v2 (Wavelog 3.1 and later), any other key to the older API. "
+             "The station location's ID is the number shown in Wavelog under Station Setup. " + tail);
   }
   // --- Bands
   {
@@ -680,9 +769,12 @@ void showPrefsDialog(GtkWidget* parent, Settings& s, std::function<void()> onApp
     GtkWidget* g = group(pg, "Band button dial frequencies (kHz)");
     for (const auto& b : s.bands)
       pr->bandRows.push_back(spin(g, b.label.c_str(), 100, 500000, 0.5, b.hz / 1000.0, 1));
-    GtkWidget* gpsk = group(pg, "In PSK and Olivia (kHz, upper sideband)");
+    GtkWidget* gpsk = group(pg, "In PSK (kHz, upper sideband)");
     for (const auto& b : s.bands)
       pr->pskBandRows.push_back(spin(gpsk, b.label.c_str(), 100, 500000, 0.5, b.pskHz / 1000.0, 1));
+    GtkWidget* gol = group(pg, "In Olivia and Contestia (kHz, upper sideband, the signal 1500 Hz above)");
+    for (const auto& b : s.bands)
+      pr->oliviaBandRows.push_back(spin(gol, b.label.c_str(), 100, 500000, 0.5, b.oliviaHz / 1000.0, 1));
   }
   // --- GridTracker
   {

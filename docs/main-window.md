@@ -18,7 +18,7 @@ The dividers between the waterfall, the receive panes and the transmit pane can 
 | Mode | The rig's mode and filter width, *manual* when rig control is off, *rig offline* when it is on but the rig did not answer |
 | RX / TX / TUNE / ID | What the transmitter is doing. Green while receiving, red while keyed |
 | Sidebar button | Shows or hides the band map and Skimmer sidebar |
-| ☰ menu | Preferences, Configurations, Band map, Skimmer, Send CW ID, Reset AFC, Clear RX, Clear all text, Clear notches, Export ADIF, Help, About |
+| ☰ menu | Preferences, Configurations, Band map, Skimmer, Send CW ID, Reset AFC, Clear RX, Clear all text, Clear notches, Export ADIF, Upload QSOs, Help, About |
 
 The window title shows the name of the active configuration when it is not *Default*.
 
@@ -83,9 +83,9 @@ The pane is cleared when the transmitter returns to receive unless *Clear the TX
 
 ## Band buttons
 
-One button per band from 160 m to 6 m, each tuned to the customary RTTY segment, or in PSK and Olivia to the customary PSK frequency (14.070 MHz on 20 m). The current band is highlighted. With a rig connected the button QSYs the rig; without one it sets the manual dial frequency. Edit the frequencies under *Preferences → Bands*. Hovering a button shows its frequency.
+One button per band from 160 m to 6 m, each tuned to the customary RTTY segment, in PSK to the customary PSK frequency (14.070 MHz on 20 m), and in Olivia and Contestia to the Olivia calling frequency (14.0715 MHz). The current band is highlighted. With a rig connected the button QSYs the rig; without one it sets the manual dial frequency. Edit the frequencies under *Preferences → Bands*. Hovering a button shows its frequency.
 
-Each band remembers where the dial last was, for RTTY and for PSK and Olivia separately and across restarts, and its button returns you there. Click the button of the band you are already on to go to the preset frequency instead.
+Each band remembers where the dial last was, for RTTY, for PSK and for Olivia separately and across restarts, and its button returns you there. Click the button of the band you are already on to go to the preset frequency instead.
 
 ## Modem-only view
 
@@ -120,7 +120,8 @@ The controls sit in one row when the window is wide enough and wrap onto further
 | **Tune** | Key a steady mark tone to set the drive level; switches off after the configured time-out |
 | **Abort** | Drop PTT immediately and discard unsent text (**Esc**) |
 | **Clear text** | Clear the receive and transmit panes (**Ctrl+K**) |
-| **Mode** | **RTTY**, **PSK31**, **PSK63** or one of seven **OLIVIA** modes (tones/bandwidth). The band buttons, the log and the rig mode on TX follow it: see [Tuning](tuning.md#psk31-and-psk63) and [Olivia](tuning.md#olivia) |
+| **Mode** | **RTTY**, **PSK31**, **PSK63**, **QPSK31**, **QPSK63**, or one of seven **OLIVIA** and seven **CONTESTIA** modes (tones/bandwidth). The band buttons, the macros, the log and the rig mode on TX follow it: see [Tuning](tuning.md#psk31-and-psk63) and [Olivia and Contestia](tuning.md#olivia-and-contestia) |
+| **Zoom** | Show the whole waterfall range (1×) or a half, a quarter or an eighth of it around the signal tuned in. Ctrl + scroll wheel on the waterfall does the same |
 | **Baud** | 45.45, 50, 75 or 100 baud |
 | **Shift/Tones ⋮** | Opens **Shift** (170, 200, 425, 450 or 850 Hz) and **Tones** (mark/space presets; *Custom* when the tones were set freely in Preferences). The menu closes when a value is chosen |
 | **AFC** | Automatic frequency control follows the signal within the AFC range |
@@ -130,7 +131,7 @@ The controls sit in one row when the window is wide enough and wrap onto further
 | **Auto RX** | Return to receive automatically once the transmit buffer has been empty for the configured delay |
 | **Auto CQ** | Repeat the CQ macro with a pause between calls until a callsign is entered. Not shown in modem-only view, where the logger sends the CQs |
 
-In PSK and Olivia the row shows only what applies: **Baud**, **Shift/Tones**, **ATC** and **Rev** are put away. **Tune** keys a steady carrier and **Net** transmits where AFC has the received signal.
+In PSK, Olivia and Contestia the row shows only what applies: **Baud**, **Shift/Tones**, **ATC** and **Rev** are put away. **Tune** keys a steady carrier and **Net** transmits where AFC has the received signal. The macro buttons show the set for these modes. A warning beside the frequency in the header bar stays for as long as the rig is in a mode that takes no audio (RTTY, CW), or no audio output device is open.
 
 ## Status line
 

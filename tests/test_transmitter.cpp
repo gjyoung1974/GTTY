@@ -1,0 +1,315 @@
+// The transmitter in RTTY with audio keying (AFSK), driven as the sound card and the
+// window's tick drive it: the text and its echo, a stop that lets the queue run out,
+// abort, dropping what is queued, Tune and its time-out, the CW ID, and the PTT events
+// around all of them. No sound device and no rig: the audio is pulled here.
+// (The audio modes are covered in test_olivia, PTT lines in test_ptt.)
+#include <chrono>
+#include <cmath>
+#include <string>
+#include <thread>
+#include <vector>
+
+#include "core/transmitter.h"
+#include "check.h"
+#include "rtty_sim.h"
+
+using namespace gtty;
+
+namespace {
+
+struct Bench {
+  AudioEngine engine;
+  EventQueue events;
+  Transmitter tx{&engine, nullptr, &events};
+  std::vector<float> out, buf = std::vector<float>(480);
+  std::string echo;
+  std::vector<bool> ptt;       // PttEvents in order
+  std::vector<bool> keyed;     // onPtt calls in order
+
+  explicit Bench(TxConfig tc = {}, RttyParams p = {}) {
+    tc.pttLeadMs = 0;
+    std::string err;
+    CHECK(tx.configure(tc, p, err));
+    tx.onPtt = [this](bool on) { keyed.push_back(on); };
+  }
+  // 10 ms of audio a buffer, then what the window does every 50 ms.
+  void pull(int buffers) {
+    for (int i = 0; i < buffers && engine.txSource(); ++i) {
+      engine.txSource()->generate(buf.data(), buf.size());
+      out.insert(out.end(), buf.begin(), buf.end());
+    }
+    tx.tick();
+    Event e;
+    while (events.pop(e)) {
+      if (auto* t = std::get_if<TxEchoEvent>(&e)) echo += t->text;
+      if (auto* k = std::get_if<PttEvent>(&e)) ptt.push_back(k->on);
+    }
+  }
+  // Until the transmission has ended (the last of it is given 120 ms to reach the sound card).
+  bool runOut(int limit = 3000) {
+    for (int i = 0; i < limit && tx.transmitting(); ++i) {
+      pull(10);
+      if (tx.pending() == 0) std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    }
+    pull(0);
+    return !tx.transmitting();
+  }
+};
+
+// The strongest frequency in `x`, by counting zero crossings.
+double toneHz(const std::vector<float>& x, size_t from, size_t to, double fs) {
+  int crossings = 0;
+  for (size_t i = from + 1; i < to && i < x.size(); ++i)
+    if ((x[i - 1] < 0) != (x[i] < 0)) ++crossings;
+  return crossings * fs / (2.0 * static_cast<double>(to - from));
+}
+
+float peakOf(const std::vector<float>& x) {
+  float p = 0;
+  for (float v : x) p = std::max(p, std::fabs(v));
+  return p;
+}
+
+}  // namespace
+
+int main() {
+  const RttyParams p;
+
+  // ----------------------------------------------- text out, echo back, a graceful stop
+  {
+    TxConfig tc;
+    tc.afskLevel = 0.5f;
+    Bench b(tc);
+    CHECK(!b.tx.transmitting());
+    CHECK_EQ(b.tx.pending(), size_t{0});
+    b.tx.sendText("cq de ");               // typed before the transmitter is on: queued
+    CHECK(b.tx.pending() > 0);
+    b.tx.startTx();
+    CHECK(b.tx.transmitting());
+    CHECK(b.engine.txSource() != nullptr);
+    b.pull(100);
+    b.tx.sendText("N0CALL 599 k");
+    while (b.tx.pending() > 0) b.pull(10);
+    b.pull(60);                            // the operator pauses: diddle, nothing echoed
+    CHECK(b.tx.transmitting());
+    CHECK(!b.tx.stopping());
+    b.tx.stopTx();
+    CHECK(b.tx.stopping());
+    CHECK(b.runOut());
+    CHECK(!b.tx.stopping());
+    CHECK(b.engine.txSource() == nullptr);
+    CHECK_EQ(b.echo, std::string("CQ DE N0CALL 599 K"));   // Baudot has one case
+    CHECK(std::fabs(peakOf(b.out) - 0.5f) < 0.02f);        // at the level set, not above
+    CHECK_EQ(trim(demodulate(b.out, 48000, p, true)), std::string("CQ DE N0CALL 599 K"));
+    // PTT: on once, off once, and the callback before the event's turn.
+    CHECK(b.ptt == std::vector<bool>({true, false}));
+    CHECK(b.keyed == std::vector<bool>({true, false}));
+    // stop and abort with the transmitter off do nothing.
+    b.tx.stopTx();
+    b.tx.abortTx();
+    b.pull(1);
+    CHECK_EQ(b.ptt.size(), size_t{2});
+  }
+
+  // ----------------------------------------------- a second start while stopping carries on
+  {
+    Bench b;
+    b.tx.startTx();
+    b.tx.sendText("ONE ");
+    b.pull(20);
+    b.tx.stopTx();
+    CHECK(b.tx.stopping());
+    b.tx.startTx();                        // the operator changed their mind
+    CHECK(!b.tx.stopping());
+    b.tx.sendText("TWO");
+    while (b.tx.pending() > 0) b.pull(10);
+    b.pull(100);
+    CHECK(b.tx.transmitting());            // still on: the stop was taken back
+    b.tx.stopTx();
+    CHECK(b.runOut());
+    CHECK_EQ(b.echo, std::string("ONE TWO"));
+    CHECK(b.ptt == std::vector<bool>({true, false}));
+  }
+
+  // ----------------------------------------------- abort, and dropping what is queued
+  {
+    Bench b;
+    b.tx.startTx();
+    b.tx.sendText("THE QUICK BROWN FOX JUMPS OVER THE LAZY DOG");
+    b.pull(100);                           // a second in: some of it has gone out
+    b.tx.abortTx();
+    CHECK(!b.tx.transmitting());
+    CHECK(b.engine.txSource() == nullptr);
+    CHECK_EQ(b.tx.pending(), size_t{0});
+    b.pull(0);
+    CHECK(b.echo.size() > 2 && b.echo.size() < 12);
+    CHECK(std::string("THE QUICK BROWN FOX").rfind(b.echo, 0) == 0);
+    CHECK(b.ptt == std::vector<bool>({true, false}));
+
+    // The next transmission has nothing of the last one in it.
+    b.echo.clear();
+    b.out.clear();
+    b.tx.startTx();
+    b.tx.sendText("ABC");
+    while (b.tx.pending() > 2) b.pull(5);  // "A" is on its way
+    b.tx.sendText(" LEFT UNSENT LEFT UNSENT");
+    b.tx.cancelPending();                  // Esc once: what has not started is dropped ...
+    b.tx.stopTx();                         // ... and the transmission ends in good order
+    CHECK(b.runOut());
+    CHECK(!b.echo.empty() && std::string("ABC").rfind(b.echo, 0) == 0);
+    CHECK(b.echo.find("UNSENT") == std::string::npos);
+    CHECK(trim(demodulate(b.out, 48000, p, true)).find("UNSENT") == std::string::npos);
+  }
+
+  // ----------------------------------------------- Tune
+  {
+    TxConfig tc;
+    tc.afskLevel = 0.4f;
+    tc.tuneTimeoutSec = 1;
+    Bench b(tc);
+    CHECK(b.tx.startTune());
+    CHECK(b.tx.tuning());
+    CHECK(b.tx.transmitting());
+    CHECK(b.tx.startTune());               // again: still tuning
+    b.pull(50);
+    // A steady mark: one tone, no keying.
+    CHECK(std::fabs(toneHz(b.out, 4800, 24000, 48000) - p.markFreq) < 3.0);
+    CHECK(b.echo.empty());
+    CHECK(trim(demodulate(b.out, 48000, p, true)).empty());
+    b.tx.stopTx();                         // stops at once, there is no queue to finish
+    CHECK(!b.tx.transmitting());
+    CHECK(!b.tx.tuning());
+    b.pull(0);
+    CHECK(b.ptt == std::vector<bool>({true, false}));
+
+    // It switches itself off.
+    CHECK(b.tx.startTune());
+    b.pull(10);
+    CHECK(b.tx.tuning());
+    std::this_thread::sleep_for(std::chrono::milliseconds(1100));
+    b.pull(1);
+    CHECK(!b.tx.transmitting());
+
+    // Not while text is going out; and text takes over from Tune.
+    b.tx.startTx();
+    b.tx.sendText("RY");
+    CHECK(!b.tx.startTune());
+    CHECK(!b.tx.tuning());
+    b.tx.abortTx();
+    CHECK(b.tx.startTune());
+    b.tx.startTx();
+    CHECK(!b.tx.tuning());
+    CHECK(b.tx.transmitting());
+    b.echo.clear();
+    b.tx.sendText("RY");
+    while (b.tx.pending() > 0) b.pull(10);
+    b.tx.stopTx();
+    CHECK(b.runOut());
+    CHECK_EQ(b.echo, std::string("RY"));
+  }
+
+  // ----------------------------------------------- the CW ID
+  {
+    TxConfig tc;
+    tc.cwIdText = "N0CALL";
+    tc.cwIdWpm = 40;
+    tc.cwIdToneHz = 800;
+    Bench b(tc);
+    // On its own: a transmission that is only the ID.
+    b.tx.sendCwId();
+    CHECK(b.tx.transmitting());
+    bool sawCw = false;
+    for (int i = 0; i < 2000 && b.tx.transmitting(); ++i) {
+      b.pull(10);
+      sawCw = sawCw || b.tx.sendingCwId();
+      if (b.tx.pending() == 0 && !b.tx.sendingCwId()) std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    }
+    CHECK(sawCw);
+    CHECK(!b.tx.transmitting());
+    CHECK(!b.tx.sendingCwId());
+    CHECK(b.echo.empty());
+    CHECK(b.ptt == std::vector<bool>({true, false}));
+    // The end of it is keyed tone at the ID's pitch, not the RTTY tones.
+    CHECK(b.out.size() > 48000);
+    {
+      // The longest unbroken stretch of tone in the last 1.5 s is a dash: 3 dots of 30 ms.
+      size_t from = b.out.size() - 72000, best = 0, bestAt = 0, run = 0;
+      for (size_t i = from; i + 48 < b.out.size(); i += 48) {
+        float pk = 0;
+        for (size_t k = i; k < i + 48; ++k) pk = std::max(pk, std::fabs(b.out[k]));
+        run = pk > 0.1f ? run + 48 : 0;
+        if (run > best) { best = run; bestAt = i + 48 - run; }
+      }
+      CHECK(best > 3000 && best < 6000);
+      if (best > 1000) CHECK(std::fabs(toneHz(b.out, bestAt + 200, bestAt + best - 200, 48000) - 800) < 25);
+    }
+
+    // After every transmission that sent something, when so set; not after an empty one.
+    tc.cwIdAtEnd = true;
+    Bench c(tc);
+    c.tx.startTx();
+    c.tx.sendText("TU");
+    while (c.tx.pending() > 0) c.pull(10);
+    c.tx.stopTx();
+    sawCw = false;
+    for (int i = 0; i < 2000 && c.tx.transmitting(); ++i) {
+      c.pull(10);
+      sawCw = sawCw || c.tx.sendingCwId();
+      if (c.tx.pending() == 0 && !c.tx.sendingCwId()) std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    }
+    CHECK(sawCw);
+    CHECK(!c.tx.transmitting());
+    CHECK_EQ(c.echo, std::string("TU"));
+    c.tx.startTx();
+    c.pull(30);
+    c.tx.stopTx();
+    sawCw = false;
+    for (int i = 0; i < 2000 && c.tx.transmitting(); ++i) {
+      c.pull(10);
+      sawCw = sawCw || c.tx.sendingCwId();
+      if (c.tx.pending() == 0) std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    }
+    CHECK(!sawCw);
+    CHECK(!c.tx.transmitting());
+    // No ID text: asking for one does nothing.
+    Bench d;
+    d.tx.sendCwId();
+    CHECK(!d.tx.transmitting());
+  }
+
+  // ----------------------------------------------- other speeds, and a mode change
+  {
+    RttyParams q;
+    q.baud = 75; q.shift = 850; q.markFreq = 1500;
+    Bench b({}, q);
+    b.tx.startTx();
+    b.tx.sendText("RYRY 75 BAUD 123");
+    while (b.tx.pending() > 0) b.pull(10);
+    b.tx.stopTx();
+    CHECK(b.runOut());
+    CHECK_EQ(trim(demodulate(b.out, 48000, q, true)), std::string("RYRY 75 BAUD 123"));
+    CHECK_EQ(b.echo, std::string("RYRY 75 BAUD 123"));
+    // Changing the mode ends a transmission in progress.
+    b.tx.startTx();
+    b.tx.sendText("RYRYRYRYRYRY");
+    b.pull(20);
+    b.tx.setMode(ModemMode::Psk31);
+    CHECK(!b.tx.transmitting());
+    CHECK(b.tx.mode() == ModemMode::Psk31);
+  }
+
+  // ----------------------------------------------- an FSK port that is not there
+  {
+    AudioEngine engine;
+    EventQueue events;
+    Transmitter tx(&engine, nullptr, &events);
+    TxConfig tc;
+    tc.method = TxConfig::Method::FskDtr;
+    tc.fskDevice = "/dev/gtty-no-such-port";
+    std::string err;
+    CHECK(!tx.configure(tc, RttyParams{}, err));
+    CHECK(err.find("/dev/gtty-no-such-port") != std::string::npos);
+  }
+
+  TEST_MAIN_END();
+}

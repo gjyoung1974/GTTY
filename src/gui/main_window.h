@@ -21,6 +21,7 @@
 #include "core/net/psk_reporter.h"
 #include "core/net/spot_server.h"
 #include "core/net/wsjtx_udp.h"
+#include "core/net/fldigi_rpc.h"
 #include "core/net/xmlrpc_server.h"
 
 #include <fstream>
@@ -28,6 +29,7 @@
 #include "core/rig/rig_control.h"
 #include "core/rig/rig_decode_port.h"
 #include "core/transmitter.h"
+#include "secret_store.h"
 #include "settings.h"
 #include "waterfall.h"
 #include "xyscope.h"
@@ -79,8 +81,24 @@ class MainWindow {
   void updateModeUi();                   // show the controls and panes of the mode in use
   // Change the mode (the Mode control, or a logger). False while transmitting.
   bool setModem(RxMode m);
-  // The rig is in a mode PSK and Olivia cannot be sent in (its FSK RTTY) and nothing changes that on TX.
+  // The rig is in a mode PSK and Olivia cannot be sent in (its FSK RTTY, CW) and nothing changes that on TX.
   bool rigModeWrongForPsk() const;
+  // The audio is on the lower sideband, where Olivia's tones and QPSK's quarter turns are
+  // the other way round: as the rig receives, and as it will transmit.
+  bool audioLowerSideband(bool tx) const;
+  // What stays wrong until it is put right, shown in the header bar: a toast is gone in four seconds.
+  void updateWarnings();
+  void warnKeyingOnce();   // RTTY is keyed, these modes are audio: said once
+  std::string warnText_;
+  bool keyingWarned_ = false;
+  GtkWidget* warnBox_ = nullptr;
+  GtkWidget* warnLabel_ = nullptr;
+  GtkWidget* imdLabel_ = nullptr;    // PSK: intermodulation distortion of an idling signal
+  GtkWidget* zoomDrop_ = nullptr;    // waterfall zoom
+  void setWaterfallZoom(int factor);
+  // The macro set of the mode in use: RTTY has its own, PSK and Olivia share one.
+  std::vector<MacroDef>& activeMacros() { return settings_.macrosFor(settings_.rxMode); }
+  const std::vector<MacroDef>& activeMacros() const { return settings_.macrosFor(settings_.rxMode); }
   static void onModemNotify(GObject*, GParamSpec*, gpointer self);
   void syncControlsFromSettings();
   void poll();
@@ -159,6 +177,29 @@ class MainWindow {
 
   // station aids: DX cluster band map, callbook, rig filter, tune, CW ID
   void openCluster();
+  void openCallbook();
+  void syncCallbookSecret();        // the callbook password and the system keyring
+  // One password or key of the settings and its place in the keyring (main_window_log.cpp).
+  struct SecretSlot { std::string id, stored; };   // what was fetched or stored, and for which configuration and account
+  struct SecretSpec {
+    std::string Settings::*value;
+    bool Settings::*inKeyring;
+    std::function<secrets::Key()> key;   // from the settings as they are now; user empty: nothing to keep
+    std::string what;                    // "callbook password", for the messages
+    std::string where;                   // "Callbook": the Preferences page it is entered on
+    std::function<void()> fetched;       // the value came from the keyring: hand it to whoever uses it
+  };
+  void syncSecret(SecretSlot& slot, const SecretSpec& spec);
+
+  // online logbooks: LoTW through TQSL, QRZ.com, Wavelog (main_window_upload.cpp)
+  UploadConfig uploadConfig() const;
+  int uploadMode(UploadService s) const;                // Settings: 0 off, 1 as logged, 2 on request
+  std::string uploadNotReady(UploadService s) const;    // what is missing to upload there; empty: nothing
+  void openUploads();                                   // the settings were loaded or changed
+  void uploadLogged(const Qso& q);                      // a QSO was logged
+  void uploadPending();                                 // Upload QSOs in the menu
+  void onLogUpload(const LogUploadEvent& e);
+  void onLogUploadIdle();
   void addSpot(const Spot& s);
   void rebuildBandMap();
   void ageSpots();
@@ -195,6 +236,7 @@ class MainWindow {
   void allowRpc();
   xmlrpc::Value rpcHandler(const std::string& method, const std::vector<xmlrpc::Value>& params);  // server thread
   xmlrpc::Value rpcDispatch(const std::string& method, const std::vector<xmlrpc::Value>& params); // main thread
+  class RpcHost;                              // the window as core/net/fldigi_rpc sees it
 
   // GridTracker2 / WSJT-X UDP
   void openGridTracker();
@@ -251,6 +293,9 @@ class MainWindow {
   std::string openLogPath_;                  // logbook file currently open in log_
   ClusterClient cluster_;
   Callbook callbook_;
+  GCancellable* secretCancel_ = g_cancellable_new();   // cancelled when the window goes: no keyring answer after that
+  SecretSlot callbookSecret_, qrzLogSecret_, wavelogSecret_;
+  bool secretWarned_ = false;  // said once that no keyring answers
   std::vector<Spot> spots_;                  // band map, sorted by frequency
   bool bandMapDirty_ = false;
   int64_t bandMapRebuiltAt_ = 0, spotsAgedAt_ = 0;
@@ -357,13 +402,19 @@ class MainWindow {
   gulong rpcPaintId_ = 0;
   guint rpcFallbackId_ = 0;                   // opens XML-RPC anyway should no frame be painted
   RecordForwarder fllog_;
+  LogUploader uploader_;
+  struct UploadTally { int sent = 0, had = 0, failed = 0; std::string problem; };
+  UploadTally uploadTally_[3];                // per service, since the queue last ran empty
+  bool uploadBusy_ = false;                   // a run asked for from the menu is still going
+  unsigned uploadWarned_ = 0;                 // services said once to be not set up (bit per service)
   RecordForwarder xlog_{xlogSend};
   SpotServer spotServer_;
   PskReporter pskr_;
   std::string pskrRxText_;                    // recent text of the primary decoder, for PSK Reporter
   struct SentSpot { double freqHz; int64_t at; };
   std::map<std::string, SentSpot> sentSpots_;   // callsign -> where and when it was last spotted
-  std::string rpcRigName_;
+  std::unique_ptr<FldigiHost> rpcHost_;
+  std::unique_ptr<FldigiRpc> fldigi_;
   int64_t txEmptySince_ = 0;   // monotonic µs when the TX buffer last became empty (0 = not empty)
   bool txSentAny_ = false;     // something was sent in this transmission (arms Auto RX)
   bool rxWhenTxEmpty_ = false; // a logger sent "^r": return to receive once the TX text has gone out

@@ -1,0 +1,4 @@
+# ThreadSanitizer: races inside libraries that are not built with it, seen from the tests.
+# Use with TSAN_OPTIONS=suppressions=tests/tsan.supp (see docs/development.md).
+# Hamlib: rig_open() and the threads it starts both write its debug message buffer.
+race:libhamlib

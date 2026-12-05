@@ -25,7 +25,7 @@ Settings are saved to the active configuration when the Preferences dialog close
 
 ## Files
 
-Each configuration is a key-file at `~/.config/gtty/profiles/<name>.conf`, and `~/.config/gtty/gtty.conf` records which one is active. Names may not contain slashes or start with a dot. Copying a `.conf` file to another machine carries the whole setup, including the callbook password, which is stored in plain text.
+Each configuration is a key-file at `~/.config/gtty/profiles/<name>.conf`, and `~/.config/gtty/gtty.conf` records which one is active. Names may not contain slashes or start with a dot. Copying a `.conf` file to another machine carries the whole setup except the callbook password, which is kept in the system keyring (see [Logging](logging.md)); only where no keyring is available is it in the file, in plain text.
 
 gtty versions before configurations existed kept everything in `gtty.conf`; such a file is moved into the Default configuration on first start.
 

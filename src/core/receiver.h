@@ -19,14 +19,16 @@
 #include "core/modem/modem_mode.h"
 #include "core/modem/olivia_demod.h"
 #include "core/modem/psk_demod.h"
+#include "core/modem/psk_skimmer.h"
 #include "core/modem/skimmer.h"
 #include "core/modem/trailing_noise.h"
 #include "core/modem/voter.h"
 
 namespace gtty {
 
-// What the receiver decodes. In PSK and Olivia the RTTY engines, the vote and the Skimmer
-// rest and one decoder of the mode prints on the primary slot.
+// What the receiver decodes. In PSK and Olivia the RTTY engines and the vote rest and one
+// decoder of the mode prints on the primary slot. The Skimmer reads RTTY or, in the PSK
+// modes, PSK; in Olivia it rests.
 using RxMode = ModemMode;
 
 class Receiver {
@@ -49,10 +51,17 @@ class Receiver {
   void setMode(RxMode m);
   // The decoder of the audio modes: its carrier (in Olivia the middle of the band), AFC and
   // squelch go to the PSK and the Olivia decoder alike. The symbol rate is the mode's, as
-  // are Olivia's tones and bandwidth: the baud in a PskConfig handed in is ignored.
+  // are BPSK or QPSK and Olivia's tones and bandwidth: those in a PskConfig handed in are
+  // ignored, and so is its sideband (setAudioReverse).
   const PskConfig& pskConfig() const { return pskCfg_; }
   void configurePsk(const PskConfig& c);
   const OliviaConfig& oliviaConfig() const { return oliviaCfg_; }
+  // The receiver is on the lower sideband: Olivia's tones and QPSK's quarter turns are the
+  // other way round. (BPSK does not care.)
+  void setAudioReverse(bool lowerSideband);
+  // Olivia: how far either side of the centre a signal is looked for (negative: a quarter
+  // of the bandwidth) and how many blocks its text is held back by.
+  void setOliviaOptions(double searchHz, int holdBlocks);
   // Of the PSK or Olivia decoder, whichever the mode uses.
   DemodStatus audioStatus() const;
   void setSlotEnabled(size_t slot, bool enabled, bool votes);
@@ -98,6 +107,8 @@ class Receiver {
   std::vector<TrailingNoise> trailing_;
   std::vector<float> lastConfidence_;   // of each engine's latest code
   Skimmer skimmer_;
+  PskSkimmer pskSkimmer_;
+  void configurePskSkimmer();   // for the mode in use, or none
   bool skimmerOn_ = false;
   double skimLo_ = 300, skimHi_ = 3000, skimStep_ = 50;
   uint64_t samplePos_ = 0;

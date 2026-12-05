@@ -129,6 +129,26 @@ bool looksLikeRtty(const Spot& s) {
   return false;
 }
 
+bool spotMatchesMode(const Spot& s, ModemKind kind) {
+  if (kind == ModemKind::Rtty) return looksLikeRtty(s);
+  const std::string c = upper(s.comment);
+  if (kind == ModemKind::Olivia) return c.find("OLIVIA") != std::string::npos || c.find("CONTESTIA") != std::string::npos;
+  if (c.find("PSK") != std::string::npos) return true;
+  static const char* others[] = {"RTTY", "FT8", "FT4", "JS8", "JT65", "JT9", "MSK", "OLIVIA", "CONTESTIA", "WSPR", "MFSK",
+                                 "SSB", "USB", "LSB", "FM ", "CW ", " CW", "SSTV", "AM ", "FSK441", "Q65"};
+  for (const char* o : others) {
+    if (c.find(o) != std::string::npos) return false;
+    if (c == trim(o)) return false;
+  }
+  const double k = s.freqHz / 1000.0;
+  struct Seg { double lo, hi; };
+  static const Seg segs[] = {{1838, 1840},   {3580, 3583},   {7035, 7043},   {7070, 7073},   {10140, 10145}, {14070, 14073},
+                             {18097, 18103}, {21070, 21073}, {24920, 24923}, {28120, 28123}, {50290, 50293}};
+  for (const auto& g : segs)
+    if (k >= g.lo && k <= g.hi) return true;
+  return false;
+}
+
 ClusterClient::~ClusterClient() { stop(); }
 
 void ClusterClient::start(const ClusterConfig& cfg) {

@@ -24,9 +24,18 @@ void XyScope::setMode(Mode m) {
   if (m == mode_) return;
   mode_ = m;
   pts_.clear();
+  tones_.clear();
   gtk_widget_set_tooltip_text(area_, m == Mode::Phase
       ? "Phase scope: a signal tuned in draws an upright line; a leaning one is off frequency, a fan is noise"
+      : m == Mode::Tones
+      ? "Tones: a signal tuned in fills the marked places, one for each tone. Bars between the marks or outside them: off frequency, or another number of tones or bandwidth"
       : nullptr);
+  gtk_widget_queue_draw(area_);
+}
+
+void XyScope::setTones(const std::vector<float>& levels, int margin) {
+  tones_ = levels;
+  toneMargin_ = margin;
   gtk_widget_queue_draw(area_);
 }
 
@@ -37,6 +46,28 @@ void XyScope::draw(GtkDrawingArea*, cairo_t* cr, int w, int h, gpointer p) {
   cairo_set_source_rgb(cr, 0.05, 0.08, 0.05);
   cairo_rectangle(cr, 0, 0, w, h);
   cairo_fill(cr);
+  if (self->mode_ == Mode::Tones) {
+    const int n = static_cast<int>(self->tones_.size());
+    const double top = 6, bottom = h - 14, left = 4, step = n > 0 ? (w - 2.0 * left) / n : 0;
+    for (int i = 0; i < n; ++i) {
+      const bool tone = i % 2 == 0 && i >= 2 * self->toneMargin_ && i < n - 2 * self->toneMargin_;
+      const double x = left + i * step, v = std::clamp(self->tones_[i], 0.f, 1.f);
+      if (tone) {   // where a tone belongs
+        cairo_set_source_rgba(cr, 0.3, 0.6, 0.3, 0.35);
+        cairo_rectangle(cr, x, top, std::max(1.0, step - 1), bottom - top);
+        cairo_fill(cr);
+        cairo_set_source_rgba(cr, 0.4, 1.0, 0.4, 0.95);
+      } else {
+        cairo_set_source_rgba(cr, 1.0, 0.7, 0.2, 0.95);
+      }
+      cairo_rectangle(cr, x, bottom - v * (bottom - top), std::max(1.0, step - 1), v * (bottom - top));
+      cairo_fill(cr);
+    }
+    cairo_set_source_rgba(cr, 1, 0.3, 0.3, 0.9);
+    cairo_rectangle(cr, 4, h - 8, (w - 8) * std::clamp(self->mark_, 0.f, 1.f), 3);
+    cairo_fill(cr);
+    return;
+  }
   // graticule
   cairo_set_source_rgba(cr, 0.3, 0.6, 0.3, 0.5);
   cairo_set_line_width(cr, 1);

@@ -43,6 +43,12 @@ class Logbook {
   int count() const;
   bool exportAdif(const std::string& path, std::string& err) const;
 
+  // Which QSOs an online logbook has (core/log/log_upload.h). `service` is its short name.
+  bool markUploaded(int64_t qsoId, const std::string& service);
+  bool markAllUploaded(const std::string& service);            // every QSO in the log, as it is now
+  std::vector<Qso> notUploaded(const std::string& service, int limit) const;   // oldest first
+  int countNotUploaded(const std::string& service) const;
+
   static std::string nowUtc();
 
  private:

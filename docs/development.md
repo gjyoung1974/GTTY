@@ -9,14 +9,29 @@ nav_order: 17
 
 | Directory | Contents |
 |---|---|
-| `src/core` | GUI-independent library: Baudot codec, modulator, demodulators, decoder bank and voter, skimmer, PortAudio engine, Hamlib wrapper, FSK keyer, logbook, callsign and SCP tools, macros, cluster and callbook clients, WSJT-X UDP and XML-RPC, the logbook server client and the skimmer spot feed, TX/RX orchestration |
+| `src/core` | GUI-independent library: Baudot codec; the RTTY modulator, demodulators, decoder bank and voter; the PSK and Olivia/Contestia modems; both Skimmers; PortAudio engine; Hamlib wrapper, FSK keyer, serial PTT and the radio's decode port; logbook, ADIF, callsign and SCP tools; macros; cluster and callbook clients; WSJT-X UDP, the XML-RPC server and the fldigi method table, the logbook server clients, the spot feed and PSK Reporter; TX/RX orchestration |
 | `src/cli` | `gtty-cli` |
-| `src/gui` | The GTK4/libadwaita application: main window, Preferences dialog, waterfall, XY scope, settings and configurations |
-| `tests` | ctest unit tests: Baudot, modem loopback with noise, offset and resampling, voter, correlator, skimmer, macros, callsign recognition, profiles, cluster parsing, XML-RPC, WSJT-X encoding, the spot feed, the logbook server client, CW, callbook |
+| `src/gui` | The GTK4/libadwaita application: main window, Preferences dialog, waterfall, XY scope, settings and configurations, the keyring |
+| `tests` | ctest unit tests, one program per area (`tests/CMakeLists.txt` lists them), and `tests/integration`, gtty driven by other programs' own client code |
 | `tools` | `bench_rtty.py`, the decoder benchmark |
 | `packaging` | Man pages, Debian changelog and copyright, AppImage build script |
 | `data` | Desktop entry, AppStream metainfo, icon |
 | `docs` | This manual and the architecture notes |
+
+The main window is one class in several files, split by what the code is for; `main_window_impl.h` is their shared private header and lists them:
+
+| File | Contents |
+|---|---|
+| `main_window.cpp` | Construction, the 30 Hz tick and its events, settings and configurations, the receive panes' text |
+| `main_window_ui.cpp` | Building the widgets, actions, shortcuts, CSS |
+| `main_window_tx.cpp` | Transmit, macros, Tune, CW ID, the rig filter controls |
+| `main_window_log.cpp` | The log row, picking words from the panes, callbook, ADIF export |
+| `main_window_sidebar.cpp` | Skimmer list, band map and cluster, spot feed, PSK Reporter |
+| `main_window_rpc.cpp` | The XML-RPC server and the window as the fldigi methods see it (`FldigiHost`) |
+| `main_window_gridtracker.cpp` | WSJT-X UDP (GridTracker2), fllog and Xlog forwarding |
+| `main_window_upload.cpp` | Uploads to LoTW (TQSL), QRZ.com and Wavelog |
+
+What a logger can ask over XML-RPC is in `src/core/net/fldigi_rpc.cpp`, not in the window: a new method goes there, with a line in `tests/test_fldigi_rpc.cpp`, and reaches the window through `FldigiHost`.
 
 ## Building and testing
 
@@ -40,11 +55,30 @@ Three more tests cover programs that cannot be loaded or installed for a test ru
 
 `tests/integration/test_not1mm_gui.py` goes one step further and plays an operator: it starts Not1MM's real main window (off-screen, with an empty configuration and log of its own) beside gtty in the modem-only view and types into it. It sets the frequency and mode, calls CQ with F1, plays an answering station into gtty as RTTY audio, sends the call and exchange with F2 and F3, and logs the QSO with Enter, checking gtty and Not1MM's log at each step. It additionally needs a Python that can import Not1MM and PyQt6 (`NOT1MM_PYTHON`, or the uv or pipx tool environment) and, for the received audio, `pactl` and `paplay`.
 
-CMake options: `GTTY_BUILD_GUI` (default ON) and `GTTY_BUILD_TESTS` (default ON). libcurl and libcodec2 are picked up when present.
+CMake options: `GTTY_BUILD_GUI` (default ON), `GTTY_BUILD_TESTS` (default ON), `GTTY_KEYRING` (default ON: the callbook password in the system keyring) and `GTTY_SANITIZE` (below). libcurl, libcodec2, libpulse and libsecret are picked up when present.
+
+`test_log_upload` runs the uploads to LoTW, QRZ.com and Wavelog against stand-ins it brings itself: a shell script in place of `tqsl` and an HTTP server on a local port. No test talks to the real services, and none should: a test QSO in LoTW cannot be taken out again. To try the window against a stand-in, `[qrz_logbook] url=` in a configuration file points the QRZ.com upload somewhere else (there is no field for it in Preferences), and the TQSL program and the Wavelog address are settings anyway.
+
+Two unit tests are opt-in or need something of the machine. `test_secret_store` writes to the keyring of whoever runs it, so it runs only with `GTTY_TEST_KEYRING=1`, best in a session of its own (the command is in the file's header). `test_fsk_keyer` drives the UART keyer on a pseudo-terminal and `test_text_append` needs a display; each says so and is skipped where it cannot run.
 
 The same commands build on Linux and on macOS. Platform differences are confined to two places: `src/core/rig/fsk_keyer.cpp` (custom serial baud rates and bit-bang timing) and `src/core/net/socket_compat.h` (the Linux-only `SOCK_CLOEXEC`/`SOCK_NONBLOCK` socket flags and `MSG_NOSIGNAL`). Keep new platform code in those files rather than spreading `#ifdef`s.
 
-An AddressSanitizer build is a separate build directory, for example `cmake -S . -B build-asan -DCMAKE_CXX_FLAGS=-fsanitize=address`.
+### Sanitizers
+
+A sanitizer build is a build directory of its own:
+
+```
+cmake -S . -B build-asan -DGTTY_SANITIZE=address      # AddressSanitizer, UBSan, leak detection
+cmake --build build-asan
+LSAN_OPTIONS=suppressions=$PWD/tests/lsan.supp ctest --test-dir build-asan
+
+cmake -S . -B build-tsan -DGTTY_SANITIZE=thread -DGTTY_BUILD_GUI=OFF
+cmake --build build-tsan
+TSAN_OPTIONS=suppressions=$PWD/tests/tsan.supp \
+  setarch "$(uname -m)" -R ctest --test-dir build-tsan -E test_text_append
+```
+
+The two suppression files name only what other libraries do: fontconfig and GTK keep memory for the life of the process, and Hamlib's `rig_open()` races with its own threads over a debug buffer. `setarch -R` switches address-space randomisation off for the run; ThreadSanitizer cannot map its memory with the randomisation recent kernels use. `test_text_append` is left out under ThreadSanitizer: it is single-threaded and runs inside GTK, which is not instrumented. The `sanitizers` job in `.github/workflows/build.yml` runs both on every push.
 
 ## Packaging
 

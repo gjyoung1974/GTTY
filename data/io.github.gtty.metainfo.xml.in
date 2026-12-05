@@ -6,9 +6,14 @@
   <metadata_license>CC0-1.0</metadata_license>
   <project_license>GPL-3.0-or-later</project_license>
   <description>
-    <p>RTTY terminal for the Linux desktop with parallel decoders, waterfall and XY-scope tuning,
-    AFSK and true FSK keying, Hamlib rig control, logging with ADIF export, GridTracker2 integration
-    and an fldigi-compatible XML-RPC interface for loggers.</p>
+    <p>gtty is an RTTY terminal for amateur radio. Several decoders work on the same signal side by
+    side and vote on each character, and a Skimmer decodes every station in the passband at once.</p>
+    <p>Tuning is by waterfall and XY scope. Transmitting is by AFSK audio or true FSK keying through
+    an ordinary serial adapter, with the transceiver controlled through Hamlib. PSK31, PSK63, Olivia
+    and Contestia are there besides RTTY.</p>
+    <p>A logbook with ADIF export and uploads to LoTW, QRZ.com and Wavelog, macros, a DX cluster band map, GridTracker2 integration and an
+    fldigi-compatible XML-RPC interface for contest loggers such as TLF, Not1MM and CQRLOG fit it
+    into the rest of the station.</p>
   </description>
   <screenshots>
     <screenshot type="default">
@@ -17,13 +22,21 @@
     </screenshot>
   </screenshots>
   <launchable type="desktop-id">io.github.gtty.desktop</launchable>
-  <url type="homepage">https://github.com/gjyoung1974/gtty</url>
-  <url type="bugtracker">https://github.com/gjyoung1974/gtty/issues</url>
+  <url type="homepage">https://github.com/gjyoung1974/GTTY</url>
+  <url type="help">https://github.com/gjyoung1974/GTTY/wiki</url>
+  <url type="bugtracker">https://github.com/gjyoung1974/GTTY/issues</url>
   <developer id="io.github.gtty"><name>gtty contributors</name></developer>
   <categories><category>HamRadio</category></categories>
   <content_rating type="oars-1.1"/>
   <provides><binary>gtty</binary><binary>gtty-cli</binary></provides>
   <releases>
-    <release version="@GTTY_VERSION_PACKAGE@" date="@GTTY_VERSION_DATE@"/>
+    <release version="@GTTY_VERSION_PACKAGE@" date="@GTTY_VERSION_DATE@">
+      <description>
+        <p>PSK31, PSK63, QPSK, Olivia and Contestia besides RTTY, with a PSK Skimmer, an IMD reading
+        and a waterfall zoom. A maximum-likelihood RTTY decoder that keeps its timing through fades.
+        The callbook password is kept in the system keyring.</p>
+      </description>
+      <url type="details">https://github.com/gjyoung1974/GTTY/releases</url>
+    </release>
   </releases>
 </component>

@@ -106,13 +106,163 @@ for five minutes and batched every five minutes, split to stay under 1400
 bytes. The GTK tick drives it; the host is resolved on a detached thread so a
 slow resolver never blocks the UI.
 
-## fldigi-compatible XML-RPC (src/core/net/xmlrpc_server.cpp)
+## fldigi-compatible XML-RPC (src/core/net/xmlrpc_server.cpp, fldigi_rpc.cpp)
 
 A small HTTP/1.1 server with a hand-written XML-RPC parser and serializer
-(string, int, double, boolean, base64, array, struct, nil). The handler runs on
-the server thread, so the GUI bridges each call onto the GTK main loop with
+(string, int, double, boolean, base64, array, struct, nil). One thread serves
+every connection side by side (`poll`), keep-alive honoured, and calls the
+handler one request at a time.
+
+The methods themselves are `FldigiRpc` (`fldigi_rpc.cpp`): the table of what
+CQRLOG, TLF, Not1MM and the others call, answered from whatever implements
+`FldigiHost`, about forty questions and actions (the mode, the carrier, the
+dial, transmit, the log row). The window implements it
+(`src/gui/main_window_rpc.cpp`); `tests/test_fldigi_rpc.cpp` does with a
+stand-in, so every method is exercised without a display. The handler runs on
+the server thread, so the window bridges each call onto the GTK main loop with
 `g_idle_add` and waits on a future (3 s timeout). Received text is kept in a
 growing string so `text.get_rx(start, len)` offsets stay stable within a session.
+The server starts listening only when the window has painted its first frame:
+before that the main loop can be busy for seconds on a slow machine and a
+logger's first call would time out.
+
+## Around the modem
+
+### The radio's own decoder (src/core/rig/rig_decode_port.cpp)
+
+Some Icoms print what their built-in RTTY decoder reads as plain characters on
+a serial port. `RigDecodePort` opens that port (8N1, no CAT, read only) on a
+thread of its own and hands the text over as one more pane next to gtty's
+engines; it does not vote. Opening a serial port raises DTR and RTS, and the
+port may be the one that keys FSK or PTT, so `open()` lets go of both lines at
+once and this port is opened before the keyer and the PTT port. While gtty
+transmits, what the radio sends is read and dropped.
+
+### PTT on a port of its own (src/core/rig/serial_ptt.cpp)
+
+PTT normally goes through Hamlib: CAT, or a DTR/RTS line on the rig's port.
+With a PTT port named that is not the rig's port, `SerialPtt` keys the line
+itself. Hamlib could, but only as part of an open rig and not with every
+backend: NET rigctl takes its PTT method from the rigctld it connects to.
+`RigConfig::pttOnOwnPort()` decides which of the two applies, and
+`Transmitter::keysPtt()` keys such a line whatever "PTT through the rig" says.
+A device without modem lines (a pseudo-terminal) is refused at open with the
+reason, not accepted and then silently not keyed.
+
+### Sideband following (src/core/rtty_params.h)
+
+RTTY is received on the lower sideband by convention, mark above space in the
+audio. With the rig on USB the tones arrive the other way round. With
+"follow the rig's sideband" on, `MainWindow::sidebandSwap()` is true while the
+rig reports USB or PKTUSB and `activeRtty()` gives the decoders and the
+transmitter the configured tones exchanged (`RttyParams::swappedTones()`); the
+rig's own RTTYR is left alone, since the operator chose it. The same header
+holds the three conversions everything else uses for "where is this station":
+`markRadioFrequency` (dial and audio tone to the radio frequency of the mark,
+which is what a spot, the log row and `log.get_frequency` give),
+`audioMarkForRadioFrequency` and `dialForMarkRadioFrequency`. In the rig's FSK
+modes the dial already reads the mark, so only the AFC offset counts; on a
+sideband the whole audio tone does. The audio modes take their sideband from
+the rig mode as well: on LSB, QPSK's quarter turns and Olivia's tone numbers
+are mirrored (`Transmitter::setAudioReverse`, the demodulators' `reverse`).
+
+### Noise after a transmission (src/core/modem/trailing_noise.h)
+
+When a station stops sending, the decoders go on printing what the band noise
+spells, and the first of it lands on the last good word: "DF7CB" becomes
+"DF7CBTQX". The engines know how sure they are of each character, so
+`TrailingNoise` passes characters through and puts a space where a run of
+confident characters turns doubtful. One doubtful character inside a
+transmission (a fade, a static crash) must not split a word: the first is held
+until the next shows which it was. The receiver runs one per text slot.
+
+### Line breaks (src/core/line_breaks.h)
+
+Stations send CR LF, CR CR LF, a bare CR, a bare LF or LF CR. `LineBreaks`
+turns each of those into one line break: printing only on LF runs a CR-only
+station's lines together, printing on both gives everyone else blank lines.
+One per receive pane, in the window.
+
+### Highlighting received text (src/core/log/rx_highlight.cpp)
+
+`RxHighlighter` is given each finished word and returns the spans to mark:
+callsigns, calls known from MASTER.SCP, the operator's own call, CQ, the signal
+report and the exchange that follows it. Inside a longer run of characters
+("QRZDL1ABCK", noise glued to a call) only calls there is a reason to expect
+are looked for (the operator's, the one in the Call field, known ones): any
+callsign-shaped stretch would light up in noise. The window turns spans into
+text tags; the classifier has no GTK in it and is tested as text.
+
+### The waterfall's noise floor (src/core/dsp/noise_floor.h)
+
+The waterfall is scaled from the noise floor up. A percentile over the whole
+slice is wrong when the radio's filter is narrower than the slice: most bins
+then hold the filter's stopband and the band noise inside the passband is drawn
+as signal. `NoiseFloorTracker` cuts the slice into overlapping blocks about
+200 Hz wide, follows each block's level down at once and up only slowly, takes
+the blocks near the highest settled level for the passband, and gives the
+median of their current levels.
+
+### Spot feed (src/core/net/spot_server.cpp)
+
+gtty as a small DX cluster node: loggers connect by telnet, as to a cluster or
+a CW Skimmer, and get a "DX de" line for every station the Skimmer identifies.
+`spottableCall` decides what is identified well enough: a complete call that
+follows DE or CQ, or is seen twice; `cqCall` picks the station calling CQ when
+a channel hears the runner and its callers. Lines are in DXSpider's column
+layout, which fixed-column readers such as TLF depend on, and are signed with
+the operator's call and "-#". One thread accepts and writes; a client that does
+not read is dropped, not waited for.
+
+### DX cluster (src/core/net/cluster_client.cpp)
+
+A telnet client on a thread of its own: logs in, parses "DX de" lines into
+`Spot`s, keeps the connection alive and reconnects with back-off. Text from the
+node is made fit to show (`toDisplayText`: control characters out, bytes that
+are not UTF-8 read as Latin-1). All spots are kept; which of them the band map
+shows is decided when it is drawn, by `spotMatchesMode` for the kind of mode in
+use, so changing mode does not lose what was heard.
+
+### Other logbooks (src/core/net/fllog_client.cpp, xlog_client.cpp)
+
+A logged QSO is handed on the way fldigi hands it: to fllog and QLog as one
+XML-RPC call, `log.add_record`, with the QSO as an ADIF record (`adifRecord`,
+fldigi style); to Xlog as one "remote data" record on its TCP port. Both go
+through a `RecordForwarder`, a queue with a thread of its own, so a logbook
+that is slow or switched off never holds up the window; a record that could
+not be delivered is reported in the window.
+
+### Online logbooks (src/core/log/log_upload.cpp)
+
+LoTW, the QRZ.com logbook and Wavelog. The requests and the reading of the
+answers are plain functions on text (`qrzInsertBody`, `parseQrzResponse`,
+`wavelogRequest`, `parseWavelogResponse`, `tqslCommand`, `tqslResult`), so
+they are tested without a network. Every answer becomes an `UploadResult`:
+accepted (taken now, or the logbook had it already), try again later (not
+reached, told to wait), or a problem with the setup (key, address, station),
+after which the rest of a run is not tried.
+
+- LoTW: gtty signs nothing. The QSOs go into a temporary ADIF file and the
+  operator's TQSL is run on it (`runProgram`: fork and exec, no shell, no
+  standard input, a time limit); its exit status is the answer.
+- QRZ.com: one form POST per QSO, `KEY`, `ACTION=INSERT`, `ADIF`.
+- Wavelog: one JSON POST per QSO; a `wl2_` token goes to API v2 with a Bearer
+  header, any other key to the older `api/qso`.
+
+`LogUploader` is the queue, with a thread of its own, started with the first
+upload. Its answers reach the window as `LogUploadEvent`; the window notes in
+the logbook's `uploads` table (QSO, service) what has gone, and that table is
+what *Upload QSOs* reads to find what is still to go. Closing the window ends
+a TQSL run in hand; those QSOs stay to be uploaded.
+
+### Passwords and keys (src/gui/secret_store.cpp)
+
+The callbook password, the QRZ.com logbook key and the Wavelog token. Kept in the system keyring, not in the configuration file, which gets copied
+between machines: the Secret Service through libsecret on Linux, the Keychain
+on macOS, keyed by service and username. The configuration records only that
+it is there. A password still in a file from an older version is moved over
+the first time it is seen; when no keyring answers, it stays in the file and
+the window says so once.
 
 ## Threads
 
@@ -121,7 +271,18 @@ growing string so `text.get_rx(start, len)` offsets stay stable within a session
 - Hamlib poller (mutex around every `rig_*` call).
 - FSK keyer thread (UART pacing or bit-banging).
 - GTK main thread polls `EventQueue` at 30 Hz and drives `Transmitter::tick()`.
-- XML-RPC accept loop (one connection at a time, keep-alive honored).
+- XML-RPC server: one thread for all connections, one request handled at a time.
+- Spot feed server: one thread for all its clients.
+- DX cluster client, the radio's decode port reader, the callbook lookups and
+  each logbook forwarder (fllog, Xlog): a thread each, started when the feature
+  is switched on.
+- Online logbook uploads: one thread for all three, started with the first upload.
+- PSK Reporter resolves its host on a detached thread; the datagrams go out
+  from the GTK tick.
+
+What crosses from any of them to the window goes through `EventQueue` or
+`g_idle_add`. `tests/` run clean under AddressSanitizer, UBSan and
+ThreadSanitizer (docs/development.md).
 
 ### Decoder modes (src/core/modem/decoder_bank.cpp)
 
@@ -271,8 +432,9 @@ tone, by sideband) and tunes the main decoders to a clicked entry.
 
 `kModemTable` has one row per mode: its kind (RTTY, PSK or Olivia), the names it goes by
 in the window, over XML-RPC (fldigi's) and in ADIF, and the parameter that sets it apart
-from the other modes of its kind (the PSK symbol rate; Olivia's tones and bandwidth). The
-Mode control, the settings file, `modem.get_names` and the ADIF export read the table, so
+from the other modes of its kind (the PSK symbol rate; Olivia's tones and bandwidth), the
+variant of its modem (QPSK in PSK, Contestia in Olivia) and fldigi's number for it
+(`modem.get_id`). The Mode control, the settings file, `modem.get_names` and the ADIF export read the table, so
 a mode whose modem exists is added as a row. PSK and Olivia are the "audio modes": tuned
 by one audio frequency, sent as audio through a `TextModulator`, one decoder on the
 primary slot.
@@ -302,6 +464,28 @@ in PSK63 the symbol rate is doubled and every frequency below with it:
 Measured in `tests/test_psk31.cpp` on simulated signals: error-free at -5 dB SNR (3 kHz
 noise bandwidth), 2 character errors in 261 at -9 dB, offsets of +-6 Hz pulled in; PSK63
 error-free at -2 dB, offsets of +-12 Hz pulled in.
+
+On top of that (`tests/test_psk_modes.cpp`):
+
+- **Carrier detect** (`trackDcd`). Text is printed only while a signal is there: the gate
+  opens on a run of reversals (a preamble) or on a quality that noise does not reach, and
+  closes on the postamble's steady carrier or when the quality has gone. Ten minutes of
+  noise print nothing with the squelch off, where they printed some 1900 characters.
+- **QPSK**. The modulator runs the Varicode bits through fldigi's convolutional code
+  (K = 5, polynomials 0x17 and 0x19) and turns the phase by a quarter turn per symbol
+  value; the demodulator makes two soft bits of each phase step and decodes them with a
+  Viterbi decoder 32 symbols deep. `reverse` (the lower sideband) mirrors the quarter
+  turns. Its squelch gate works on a slow average of the quality, which QPSK gives less
+  of: the price is some 3 to 4 dB against BPSK in white noise.
+- **IMD** (`measureImd`). Over 32 idle symbols, a Hann-windowed look at the two idle tones
+  (half a symbol rate either side of the carrier), their third-order products (1.5) and
+  the noise between (1.0). Reported only when the products stand clear of the noise. A
+  cubic distortion of known size reads within a tenth of a dB of the calculated figure.
+- **PSK Skimmer** (`psk_skimmer.cpp`). Once a second the averaged spectrum is searched
+  for humps 6 dB over the noise across one symbol rate; each gets a `PskDemod` on its
+  centre (up to 24), which AFC then keeps on the signal. A decoder that has read nothing
+  for 12 s is given back. Its text goes out as `SkimmerTextEvent`s carrying the carrier,
+  and the window treats them as it treats RTTY's.
 
 ### Olivia (src/core/modem/olivia.cpp, olivia_demod.cpp, olivia_modulator.cpp)
 
@@ -335,15 +519,27 @@ The demodulator, on `Receiver::setMode` to an Olivia mode:
 6. Its blocks are printed two blocks late, each only if it scores 2 deviations by itself,
    so that a signal found on its second or third block is printed from its first and the
    noise before and after it is not printed. Two blocks in a row below 1.5 deviations end
-   it. `finish()` prints what is held (end of a recording, keying).
+   it. `finish()` prints what is held (end of a recording, keying), and the block being
+   received if half of it is in and it scores 3 deviations.
+7. A candidate is taken for a signal only when its last three blocks each scored 2
+   deviations: a block's score has a long tail, and one or two lucky blocks of noise could
+   carry the average over the threshold. With less hold (`holdBlocks` 1 or 0) the rule
+   asks for two blocks or one, so that the start of a transmission is not lost.
+
+Contestia is the same code with `Params::contestia`: blocks of 32 symbols, 6-bit
+characters, its own scrambling sequence and character set; noise scores 2.60 with a
+spread of 0.48 / sqrt(characters). `reverse` mirrors the tone numbers, in the modulator
+and in `softBits`, for the lower sideband. `toneLevels()` gives the tuning display its
+bars: what stands out of its neighbours at every half tone spacing, averaged.
 
 Measured in `tests/test_olivia.cpp` on simulated signals: OLIVIA 8/250 error-free at
 -12 dB SNR (3 kHz noise bandwidth), 32/1000 at -10 dB; four minutes of noise print
 nothing. Against fldigi 4.2.13's transmitter and receiver classes (not part of the tests):
-every mode decodes in both directions, and in noise gtty's decoder makes about as many
-errors as fldigi's on the same signal, fewer in most of the cases tried. The 4-tone
-modes print a stray block on noise about once in ten minutes. The decoder takes under
-1 % of a core.
+every Olivia mode decodes in both directions, and in noise gtty's decoder makes about as
+many errors as fldigi's on the same signal, fewer in most of the cases tried; Contestia
+4/125, 8/250, 32/1000 and 16/500 reversed, and Olivia 8/250 and 4/250 reversed, decode in
+both directions. In eight hours of noise Olivia 4/125 prints 9 stray blocks, 4/250 12 and
+8/250 none; Contestia 28, 47 and 3. The decoder takes under 1 % of a core.
 
 Transmit (`src/core/modem/psk_modulator.cpp`): `Transmitter::setMode()` routes text to a
 `PskModulator` as the audio TX source, whatever the RTTY keying method. Each symbol is

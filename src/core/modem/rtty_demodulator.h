@@ -50,6 +50,10 @@ struct DemodStatus {
   float markLevel = 0, spaceLevel = 0;  // normalized 0..1
   bool squelched = false;
   uint64_t chars = 0, framingErrors = 0;
+  // PSK: the third-order products of the idling signal against its two tones, in dB
+  // (negative; -30 is a clean transmitter), when the station has idled long enough to measure.
+  bool imdValid = false;
+  float imdDb = 0;
 };
 
 class RttyDemodulator {

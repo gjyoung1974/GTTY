@@ -1,0 +1,156 @@
+// The FSK keyer's UART method on a pseudo-terminal: the codes written to the port, in
+// order, with LTRS filling the gaps while keying. A pty takes any baud rate and keeps no
+// time, so timing is not covered here, and it has no DTR or RTS for the bit-banged methods.
+#include <fcntl.h>
+#include <poll.h>
+#include <stdlib.h>
+#include <unistd.h>
+
+#include <chrono>
+#include <mutex>
+#include <string>
+#include <thread>
+#include <vector>
+
+#include "core/rig/fsk_keyer.h"
+#include "check.h"
+
+using namespace gtty;
+
+namespace {
+// What arrives on the master within `ms`, or until `want` bytes are there.
+std::vector<uint8_t> readFor(int fd, int ms, size_t want = SIZE_MAX) {
+  std::vector<uint8_t> got;
+  auto until = std::chrono::steady_clock::now() + std::chrono::milliseconds(ms);
+  while (got.size() < want) {
+    auto left = std::chrono::duration_cast<std::chrono::milliseconds>(until - std::chrono::steady_clock::now()).count();
+    if (left <= 0) break;
+    pollfd p{fd, POLLIN, 0};
+    if (poll(&p, 1, static_cast<int>(left)) <= 0) break;
+    uint8_t buf[256];
+    ssize_t n = read(fd, buf, sizeof buf);
+    if (n <= 0) break;
+    got.insert(got.end(), buf, buf + n);
+  }
+  return got;
+}
+}  // namespace
+
+int main() {
+  FskKeyer none;
+  std::string err;
+  CHECK(!none.open("/dev/gtty-no-such-port", FskKeyer::Method::Uart, RttyParams{}, false, err));
+  CHECK(err.find("/dev/gtty-no-such-port") != std::string::npos);
+  CHECK(!none.isOpen());
+  CHECK(!none.active());
+  none.close();                            // closing what is not open is harmless
+
+  int master = posix_openpt(O_RDWR | O_NOCTTY);
+  if (master < 0 || grantpt(master) != 0 || unlockpt(master) != 0) {
+    std::printf("SKIP: no pseudo-terminal\n");
+    TEST_MAIN_END();
+  }
+  const std::string slave = ptsname(master);
+
+  {
+    FskKeyer k;
+    err.clear();
+    if (!k.open(slave, FskKeyer::Method::Uart, RttyParams{}, false, err)) {
+      // A kernel whose ptys refuse the serial settings: nothing to test on.
+      std::printf("SKIP: pty does not take the UART settings (%s)\n", err.c_str());
+      close(master);
+      TEST_MAIN_END();
+    }
+    CHECK(k.isOpen());
+    std::mutex mu;
+    std::vector<uint8_t> sent;
+    k.onCodeSent = [&](uint8_t c) { std::lock_guard<std::mutex> lk(mu); sent.push_back(c); };
+
+    // Not keying: nothing goes out by itself.
+    CHECK(readFor(master, 150).empty());
+
+    // Codes queued go out in order, five bits each.
+    const std::vector<uint8_t> codes = {0x1f, 0x0e, 0x18, 0x04, 0x03, 0x1b, 0x17};
+    k.setDiddle(false);
+    k.start();
+    CHECK(k.active());
+    for (uint8_t c : codes) CHECK(k.sendCode(c));
+    auto got = readFor(master, 2000, codes.size());
+    CHECK(got == codes);
+    for (int i = 0; i < 200 && (k.pending() > 0 || k.busy()); ++i) std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    CHECK_EQ(k.pending(), size_t{0});
+    CHECK(!k.busy());
+    { std::lock_guard<std::mutex> lk(mu); CHECK(sent == codes); }
+    CHECK(readFor(master, 150).empty());   // diddle off: idle is silence on the line
+
+    // The upper three bits never reach the port.
+    CHECK(k.sendCode(0xe5));
+    got = readFor(master, 1000, 1);
+    CHECK(got.size() == 1 && got[0] == 0x05);
+
+    // Diddle: LTRS for as long as there is nothing else, and not counted as work to finish.
+    k.setDiddle(true);
+    got = readFor(master, 300);
+    CHECK(got.size() > 3);
+    for (uint8_t c : got) CHECK_EQ(static_cast<int>(c), 0x1f);
+    CHECK(!k.busy());
+    // Text goes out between the diddles, whole and in order.
+    for (uint8_t c : {uint8_t{0x01}, uint8_t{0x02}, uint8_t{0x03}}) k.sendCode(c);
+    got = readFor(master, 500);
+    std::vector<uint8_t> text;
+    for (uint8_t c : got) if (c != 0x1f) text.push_back(c);
+    CHECK(text == std::vector<uint8_t>({0x01, 0x02, 0x03}));
+
+    // Stopped: the line goes quiet; what is still queued is sent first.
+    k.sendCode(0x0a);
+    k.stop();
+    CHECK(!k.active());
+    got = readFor(master, 300);
+    CHECK(!got.empty() && got.back() == 0x0a);
+    CHECK(readFor(master, 150).empty());
+
+    // A queue cleared is not sent.
+    k.setDiddle(false);
+    for (int i = 0; i < 50; ++i) k.sendCode(0x15);
+    k.clearQueue();
+    got = readFor(master, 200);
+    CHECK(got.size() <= 2);                // at most what the thread had already taken
+    CHECK_EQ(k.pending(), size_t{0});
+
+    // New parameters while open are taken without losing the port.
+    RttyParams p75;
+    p75.baud = 75;
+    k.setParams(p75);
+    k.start();
+    k.sendCode(0x11);
+    got = readFor(master, 1000, 1);
+    CHECK(got.size() == 1 && got[0] == 0x11);
+    k.close();
+    CHECK(!k.isOpen());
+    CHECK(!k.active());
+  }
+  // The bit-banged methods open a pty too (there is no line to move, and nothing is
+  // written to the port): they run through the codes and report them.
+  {
+    FskKeyer k;
+    err.clear();
+    RttyParams fast;
+    fast.baud = 100;
+    if (k.open(slave, FskKeyer::Method::Dtr, fast, false, err)) {
+      std::mutex mu;
+      std::vector<uint8_t> sent;
+      k.onCodeSent = [&](uint8_t c) { std::lock_guard<std::mutex> lk(mu); sent.push_back(c); };
+      k.setDiddle(false);
+      k.start();
+      k.sendCode(0x0e);
+      k.sendCode(0x18);
+      for (int i = 0; i < 400 && (k.pending() > 0 || k.busy()); ++i) std::this_thread::sleep_for(std::chrono::milliseconds(5));
+      std::this_thread::sleep_for(std::chrono::milliseconds(20));
+      { std::lock_guard<std::mutex> lk(mu); CHECK(sent == std::vector<uint8_t>({0x0e, 0x18})); }
+      CHECK(readFor(master, 50).empty());  // keying is on the line, not in the data
+      k.close();
+    }
+  }
+  close(master);
+  TEST_MAIN_END();
+}

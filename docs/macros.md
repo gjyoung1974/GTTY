@@ -9,6 +9,8 @@ The twelve macro buttons, tied to **F1–F12**, send canned messages. A macro is
 
 **Right-click a button** to edit its label and text. Changes are saved to the active configuration at once.
 
+There are two sets of twelve. RTTY has one, in capitals, each transmission ending on a line of its own. PSK, Olivia and Contestia share the other, in upper and lower case and without the line breaks. The buttons, the F keys and Auto CQ use the set of the mode in use, and a right-click edits that set.
+
 ## Tags
 
 | Tag | Effect |
