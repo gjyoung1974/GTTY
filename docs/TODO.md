@@ -168,15 +168,20 @@ ADIF. Missing:
 
 ## 6. CI and packaging
 
-Written on 2026-12-05 and tried here only as far as said; the first run on
-GitHub's runners is the test of each.
+Written on 2026-12-05. What is ticked has run on GitHub's runners (#85).
 
+- [ ] **macOS arm64: `test_ml` and `test_olivia` fail** in the `test-macos`
+      job, on `main` as well: `test_ml.cpp:221` (more characters printed than
+      allowed) and `test_olivia.cpp:254` (a stray block). They pass on Linux
+      on x86_64, arm64 and riscv64. The job is not among those a release
+      waits for, so nothing has stopped on it.
 - [x] **Integration tests in CI.** `tlf_integration`, `cqrlog_integration`,
-      `log_forwarding` and `online_logs` run on every push in the `test` job,
-      under Xvfb with `rigctld`; a skipped one fails the job. They pass here
-      on a real display. The rest (Not1MM's client classes, its window, the
-      spot feed) run nightly in `.github/workflows/integration.yml` with
-      PulseAudio and Not1MM from PyPI.
+      `log_forwarding`, `online_logs` and `spot_feed` run on every push in the
+      `test` job, under Xvfb with `rigctld` and PulseAudio's null output (a
+      runner has no sound card, and without one the AFSK transmitter never
+      gets through a message); a skipped one fails the job. The two Not1MM
+      tests run nightly in `.github/workflows/integration.yml` with Not1MM
+      from PyPI.
 - [ ] The nightly workflow has never run: check its first run (Not1MM's
       window off-screen and PulseAudio on a runner are the likely trouble).
 - [x] **`test_text_append` in CI**: the `test` job runs ctest under `xvfb-run`
@@ -189,14 +194,10 @@ GitHub's runners is the test of each.
       launch needs Control-click, Open, or `xattr`. Needs an Apple Developer
       ID and its certificate as repository secrets.
 - [x] **lintian** fails the `deb` job on errors and warnings
-      (`--fail-on error,warning`). The package built here (lintian 2.122) has
-      neither; the desktop entry gained the `Keywords` lintian asked for. The
-      older lintian of Ubuntu 24.04 may see it differently: fix what it finds,
-      or add an override with its reason.
-- [x] **AppImage Hamlib** moved from 4.6.2 to 4.7.2 (released 2026-06-21). gtty
-      builds against it here and the unit tests pass; the AppImage jobs
-      themselves have not run with it. The riscv64 cache key changed with it,
-      so that job builds Hamlib once more under emulation.
+      (`--fail-on error,warning`); all eight packages pass it. The desktop
+      entry gained the `Keywords` lintian asked for.
+- [x] **AppImage Hamlib** moved from 4.6.2 to 4.7.2 (released 2026-06-21);
+      the x86_64 and aarch64 AppImages build with it.
 
 ## 7. Needs on-air or hardware confirmation
 
