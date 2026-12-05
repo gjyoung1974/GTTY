@@ -34,11 +34,10 @@ This file has no front matter on purpose: `tools/build_wiki.py` and
 
 ## 2. Documentation that no longer matches the code
 
-- [ ] `docs/ARCHITECTURE.md`, MatchedFilterDemod section: says the default
-      bank is "Fast (0.7 bit)" plus "Narrow (1.0 bit)". The bank is now Normal
-      and Flutter presets, as the signal-path diagram and the Decoder modes
-      section in the same file say. The README benchmark table uses the old
-      Fast/Narrow columns too; rerun `tools/bench_rtty.py` and replace it.
+- [x] `docs/ARCHITECTURE.md`, MatchedFilterDemod section, and the README
+      benchmark table named the old Fast and Narrow engines. Both now describe
+      Normal and Flutter, with numbers from 2026-12-04 (see Measurements in
+      `docs/ARCHITECTURE.md`).
 - [ ] `docs/ARCHITECTURE.md`, Threads: says the XML-RPC accept loop serves
       "one connection at a time". `xmlrpc_server.cpp` serves many connections
       on one thread, and `test_cqrlog.py` depends on that.
@@ -46,9 +45,8 @@ This file has no front matter on purpose: `tools/build_wiki.py` and
       port, trailing-noise separation, RX highlighting, line-break handling,
       the noise floor behind the waterfall, the spot server, the cluster
       client, the fllog client, sideband following and the separate PTT port.
-- [ ] `docs/development.md` step 6 refers to "the tables in `docs/TODO.md`".
-      There are none here; point it at `docs/ARCHITECTURE.md` only, or move
-      the benchmark tables into this file.
+- [x] `docs/development.md` step 6 referred to tables in this file. It now
+      points at `docs/ARCHITECTURE.md`.
 - [ ] `README.md`: the title reads "for the Linux and macOS"; the Layout
       section describes `docs` as "architecture notes" and lists four test
       areas where there are 26 tests; "Gtty" and "gtty" are both used.
@@ -61,14 +59,20 @@ This file has no front matter on purpose: `tools/build_wiki.py` and
 
 ## 3. Roadmap features
 
-Carried over from the roadmap in `docs/ARCHITECTURE.md`; none of this is
-started.
+Carried over from the roadmap in `docs/ARCHITECTURE.md`; apart from the
+decoder items, none of this is started.
 
 - [ ] **Comparative benchmark** against MMTTY and 2Tone on shared off-air
-      recordings. `tools/bench_rtty.py --score-file` can already score another
-      program's output; the recordings and the numbers are missing.
-- [ ] **Maximum-likelihood character decoder** for deep fades, which the
-      README names as the next decoder step.
+      recordings. The recordings and gtty's own numbers exist (Measurements in
+      `docs/ARCHITECTURE.md`). Still to do: play each recording into MMTTY and
+      2Tone on Windows, save what they print, and score it with
+      `tools/bench_rtty.py --score-file TEXT --ref "..." --lines N`.
+- [x] **Maximum-likelihood character decoder** for deep fades: `MlDemod`,
+      slot 3 of the bank. On the W6IWI recordings the vote went from 4.3 % to
+      2.2 % (40 m) and from 1.4 % to 0.9 % (20 m).
+- [ ] **Decoder test set**: the ML engine's thresholds were chosen on two
+      recordings of one beacon. Add recordings of other stations: selective
+      fading, a strong neighbour, hand-typed contest exchanges.
 - [ ] **Contest support**: contest definitions (exchange templates,
       multipliers, scoring), Enter-sends-message, automatic exchange grab,
       Cabrillo export, N1MM-style UDP broadcast.

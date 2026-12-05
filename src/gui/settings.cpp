@@ -67,11 +67,12 @@ std::vector<BandPreset> defaultBands() {
 }
 
 std::vector<DecoderSlotSettings> defaultDecoderSettings() {
-  std::vector<DecoderSlotSettings> v(4);
+  std::vector<DecoderSlotSettings> v(5);
   v[0].mode = 0;                                   // A: Normal
   v[1].mode = 2; v[1].filterBits = 0.5; v[1].window = 1; v[1].atcTau = 0.3;    // B: Flutter
   v[2].mode = 3; v[2].show = false;                // Correlator (no presets): runs and votes, pane off by default
-  v[3].mode = 3; v[3].enabled = false; v[3].show = false; v[3].votes = false;  // codec2: opt in
+  v[3].mode = 3; v[3].show = false;                // ML (no presets): runs and votes, pane off by default
+  v[4].mode = 3; v[4].enabled = false; v[4].show = false; v[4].votes = false;  // codec2: opt in
   return v;
 }
 
@@ -287,8 +288,13 @@ bool Settings::loadFrom(const std::string& path) {
   followRigSideband = boolean(kf, "rtty", "follow_sideband", followRigSideband);
   if (!modemFromName(str(kf, "modem", "mode", "RTTY"), rxMode)) rxMode = RxMode::Rtty;
   pskCarrierHz = dbl(kf, "psk", "carrier", pskCarrierHz);
+  // Until the ML engine took slot 3 that was codec2's, and there was no slot 4: a file
+  // from then keeps what it says about codec2, and the ML engine starts with its defaults.
+  const bool beforeMl = g_key_file_has_key(kf, "decoders", "enabled_3", nullptr) &&
+                        !g_key_file_has_key(kf, "decoders", "enabled_4", nullptr);
   for (size_t i = 0; i < decoders.size(); ++i) {
-    std::string k = std::to_string(i);
+    if (beforeMl && i == 3) continue;
+    std::string k = std::to_string(beforeMl && i == 4 ? 3 : i);
     auto& d = decoders[i];
     d.mode = integer(kf, "decoders", ("mode_" + k).c_str(), d.mode);
     d.filterBits = dbl(kf, "decoders", ("filter_bits_" + k).c_str(), d.filterBits);

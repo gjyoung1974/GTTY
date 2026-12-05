@@ -9,6 +9,7 @@
 #include "core/audio/audio_engine.h"
 #include "core/log/callbook.h"
 #include "core/modem/codec2_demod.h"
+#include "core/modem/decoder_bank.h"
 #include "core/rig/rig_control.h"
 #include "core/rig/serial_ports.h"
 
@@ -509,12 +510,14 @@ void showPrefsDialog(GtkWidget* parent, Settings& s, std::function<void()> onApp
   // --- Decoders
   {
     GtkWidget* pg = page(dlg, "Decoders", "view-dual-symbolic");
-    static const char* titles[] = {"A: matched filter", "B: matched filter", "Correlator (joint-timing character decoder)", "codec2 FSK (comparison engine)"};
+    static const char* titles[] = {"A: matched filter", "B: matched filter", "Correlator (joint-timing character decoder)",
+                                   "ML (keeps its timing through fades)", "codec2 FSK (comparison engine)"};
     pr->dec.resize(s.decoders.size());
-    for (size_t i = 0; i < s.decoders.size() && i < 4; ++i) {
+    for (size_t i = 0; i < s.decoders.size() && i < 5; ++i) {
       const auto& d = s.decoders[i];
       GtkWidget* g = group(pg, titles[i]);
-      if (i == 3 && !codec2Available()) {
+      const bool isCodec2 = i == static_cast<size_t>(kSlotCodec2);
+      if (isCodec2 && !codec2Available()) {
         GtkWidget* note = gtk_label_new("This build has no libcodec2; the engine is not available.");
         gtk_widget_add_css_class(note, "dim-label");
         gtk_label_set_xalign(GTK_LABEL(note), 0.f);
@@ -524,7 +527,7 @@ void showPrefsDialog(GtkWidget* parent, Settings& s, std::function<void()> onApp
       pr->dec[i].enabled = toggle(g, "Enabled", d.enabled);
       pr->dec[i].show = toggle(g, "Show its RX pane", d.show);
       pr->dec[i].votes = toggle(g, "Takes part in the best-guess vote", d.votes,
-                                i == 3 ? "codec2 decides about half a second after the others, which delays the merged pane" : nullptr);
+                                isCodec2 ? "codec2 decides about half a second after the others, which delays the merged pane" : nullptr);
       if (i < 2) {
         pr->dec[i].mode = combo(g, "Mode", {"Normal", "Selective (narrow, crowded band)", "Flutter (wide, fast ATC)", "Custom"}, d.mode);
         adw_action_row_set_subtitle(ADW_ACTION_ROW(pr->dec[i].mode), "Also switchable from the pane header; Custom uses the three values below");

@@ -73,19 +73,20 @@ A source tarball made by `git archive` or downloaded from GitHub carries its ver
 
 1. **Record.** `gtty-cli record out.wav --in <device> --seconds 600` captures raw audio. WebSDR recordings (16-bit WAV) work directly. For SDR I/Q files add `--iq --center 1000` on the decode side.
 2. **Find the tones.** Read mark and shift off the waterfall, or run `gtty-cli decode file.wav --mark 2125 --shift 170` and look at the reported AFC.
-3. **Pick a reference.** A beacon or a station repeating a fixed line gives a character error rate; anything else gives framing-error counts only.
+3. **Pick a reference.** A beacon or a station repeating a fixed line gives a character error rate; anything else gives framing-error counts only. Count how often the line was sent (`--lines N`) to get the error rate over the whole transmission, lost lines included.
 4. **Run all engines:**
 
    ```
    python3 tools/bench_rtty.py --file rec.wav --mark 2125 --shift 170 \
-       --ref "THE QUICK BROWN FOX ... DE W6IWI" -- --engines all
+       --ref "THE QUICK BROWN FOX ... DE W6IWI" --lines 54 -- --engines all
    ```
 
-5. **Vary one thing at a time.** Matched filters: `--mode normal|selective|flutter` or `--filter-bits F --window 0|1 --atc-tau S`. Correlator: `--corr-edge F --corr-accept F`. All engines: `--afc-gain G`, `--no-atc`, and `--squelch Q` to see what the GUI slider would discard. Runs are independent, so launch several in parallel and prefer the setting that helps the weak recording without hurting the strong one.
-6. **Make it the default.** The presets live in `applyDecoderMode()` in `src/core/modem/decoder_bank.cpp`; correlator thresholds and other defaults in `DemodConfig` in `src/core/modem/rtty_demodulator.h`. Update the comments there, the tables in `docs/TODO.md` and `docs/ARCHITECTURE.md`, then run `ctest`.
-7. **Beware of the scorer.** It keeps only lines that resemble the reference, strips a leading counter and counts substitutions, deletions and insertions over the reference length. Short recordings are dominated by the lock-up at the start; use at least a few minutes.
+5. **Vary one thing at a time.** Matched filters: `--mode normal|selective|flutter` or `--filter-bits F --window 0|1 --atc-tau S`. Correlator: `--corr-edge F --corr-accept F`. The ML engine's thresholds are the `Tuning` struct in `src/core/modem/ml_demod.h`. All engines: `--afc-gain G`, `--no-atc`, and `--squelch Q` to see what the GUI slider would discard. Runs are independent, so launch several in parallel and prefer the setting that helps the weak recording without hurting the strong one.
+6. **Make it the default.** The presets live in `applyDecoderMode()` in `src/core/modem/decoder_bank.cpp`; correlator thresholds and other defaults in `DemodConfig` in `src/core/modem/rtty_demodulator.h`. Update the comments there and the tables in `docs/decoders.md`, `docs/ARCHITECTURE.md` and the README, then run `ctest`.
+7. **Check the noise.** A setting that prints more in a fade also prints more when nobody is sending. Decode a few minutes of band noise (`sox -n -r 8000 noise.wav synth 600 whitenoise vol 0.3 sinc 300-2700` will do) and count the characters.
+8. **Know the scorer.** It reports two figures. **CER** is the edit distance (substitutions, deletions, insertions) between everything the decoder printed and the whole transmission, over the transmission's length; it needs `--lines`, and what is printed before the first line and after the last is not counted. **printed** scores line by line and only the lines the decoder printed at all, so a decoder that prints nothing in a fade loses nothing there: use it to compare with measurements made before December 2026, not to rank decoders. Short recordings are dominated by the lock-up at the start; use at least a few minutes.
 
-The scorer can also score another program's output: `tools/bench_rtty.py --score-file mmtty.txt --ref "<beacon text>"`.
+The scorer can also score another program's output: `tools/bench_rtty.py --score-file mmtty.txt --ref "<beacon text>" --lines N`.
 
 ## Architecture
 

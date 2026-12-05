@@ -8,6 +8,7 @@ namespace gtty {
 void Voter::configure(int nSlots, double charSamples, uint64_t holdSamples, BaudotVariant v, bool uos) {
   nSlots_ = nSlots;
   votes_.assign(nSlots, true);
+  slotWeight_.resize(nSlots, 1.f);
   charSamples_ = charSamples;
   hold_ = holdSamples;
   baudot_.setVariant(v);
@@ -17,6 +18,10 @@ void Voter::configure(int nSlots, double charSamples, uint64_t holdSamples, Baud
 
 void Voter::setVoting(int slot, bool votes) {
   if (slot >= 0 && slot < nSlots_) votes_[slot] = votes;
+}
+
+void Voter::setWeight(int slot, float weight) {
+  if (slot >= 0 && slot < nSlots_) slotWeight_[slot] = weight;
 }
 
 void Voter::reset() {
@@ -91,7 +96,7 @@ void Voter::decide(const Group& g) {
   for (int s = 0; s < nSlots_; ++s) {
     if (g.code[s] < 0) continue;
     ++total;
-    weight[g.code[s]] += std::max(0.05f, g.conf[s]);
+    weight[g.code[s]] += slotWeight_[s] * std::max(0.05f, g.conf[s]);
     count[g.code[s]]++;
   }
   if (total == 0) return;
@@ -103,13 +108,17 @@ void Voter::decide(const Group& g) {
   float confidence = sumAll > 0 ? weight[best] / sumAll : 0.f;
   // A lone, weak opinion (others silent, e.g. squelched) is not worth printing.
   if (total == 1 && weight[best] < 0.2f) return;
-  float agreed = 0;
+  // The engines stand behind a decision when those that agreed on it are sure of it, as a
+  // plain mean over all that may vote or as the mean by weight, whichever is the larger:
+  // a heavier engine can carry a character alone, but its silence takes nothing from
+  // what the others agree on.
+  float agreed = 0, agreedByWeight = 0, all = 0;
   int voters = 0;
   for (int s = 0; s < nSlots_; ++s) {
-    if (votes_[s]) ++voters;
-    if (g.code[s] == best) agreed += g.conf[s];
+    if (votes_[s]) { ++voters; all += slotWeight_[s]; }
+    if (g.code[s] == best) { agreed += g.conf[s]; agreedByWeight += slotWeight_[s] * g.conf[s]; }
   }
-  strength_ = voters > 0 ? agreed / static_cast<float>(voters) : 0.f;
+  strength_ = voters > 0 ? std::max(agreed / static_cast<float>(voters), agreedByWeight / all) : 0.f;
   // Between transmissions the matched-filter engines go on printing what the noise
   // spells, each something different, while the correlator mostly stays silent. Voting
   // on that would print the noise of all of them, and the merged pane would read worse

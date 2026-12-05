@@ -14,17 +14,21 @@ gtty runs several demodulators on the same audio and lets them vote. Each engine
 | **A: matched filter** | An MMTTY-style decoder: complex mixers at mark and space, matched filters, per-tone ATC, soft start and stop bit decisions, AFC | Normal mode, pane shown, votes |
 | **B: matched filter** | A second instance of the same decoder with different settings, so two views of a fading signal are available at once | Flutter mode, pane shown, votes |
 | **Correlator** | A joint-timing character decoder in the Gritty style. It correlates whole 7-bit characters against all 32 Baudot templates and picks the best start instant, so it has no separate bit clock to lose in a fade | Enabled, pane hidden, votes |
+| **ML** | A maximum-likelihood character decoder that keeps its timing through fades. A machine sends its characters back to back, so after one character it knows when the next starts and reads it there, however weak it is. The other engines look for each start bit anew and lose more characters than the fade lasted. It prints next to nothing on noise | Enabled, pane hidden, votes |
 | **codec2 FSK** | The FSK demodulator from libcodec2, as a comparison engine. Only present when gtty was built with libcodec2 | Disabled |
 
-On the W6IWI off-air beacon recordings used for tuning, the engines measure as follows (character error rate, lower is better):
+On the W6IWI off-air beacon recordings used for tuning, the engines measure as follows. The figure is the character error rate over the whole transmission, lines lost in a fade included; lower is better:
 
 | Engine | 40 m, weak with deep fading | 20 m, fading |
 |---|---:|---:|
-| A, Normal | 9.0 % | 4.3 % |
-| B, Flutter | 12.3 % | 5.6 % |
-| Correlator | 6.4 % | 4.3 % |
-| codec2 | 17.3 % | 4.9 % |
-| Best guess (vote of A, B, Correlator) | 7.8 % | 4.1 % |
+| A, Normal | 5.4 % | 1.5 % |
+| B, Flutter | 6.7 % | 1.8 % |
+| Correlator | 3.3 % | 1.8 % |
+| ML | 2.1 % | 0.8 % |
+| codec2 | 9.2 % | 2.3 % |
+| Best guess (vote of A, B, Correlator, ML) | 2.2 % | 0.9 % |
+
+These are two recordings of one station, and the ML engine's settings were chosen on them, so take the order of the engines from the table and not the last digit. On a simulated signal that drops 15 dB for 0.4 s every 2.5 s, the Correlator loses 9 % of the characters and the ML engine none.
 
 ## Matched-filter modes
 
@@ -50,14 +54,14 @@ Running A in Normal and B in Selective or Flutter is the usual arrangement: when
 Each engine has three switches in *Preferences → Decoders*:
 
 - **Enabled**: the engine runs. Disabling an engine saves CPU.
-- **Show its RX pane**: the engine's text is displayed. The Correlator's pane is hidden by default; its opinion still counts in the vote.
+- **Show its RX pane**: the engine's text is displayed. The panes of the Correlator and the ML engine are hidden by default; their opinions still count in the vote.
 - **Takes part in the best-guess vote**.
 
 codec2 decides about half a second later than the others, so letting it vote delays the merged pane. It stays non-voting by default.
 
 ## Best guess
 
-The engines' characters are aligned in time and each position is decided by a confidence-weighted vote. Between transmissions the engines print different noise, so the vote only starts printing when the engines agree with confidence, holds back a doubtful character inside a transmission until a sound one follows, and drops a run of doubtful ones. The pane therefore shows less noise than the engine panes, and a weak character can appear a moment later than it does in them. The merged stream appears in the **Best guess** pane and feeds GridTracker, the XML-RPC server, the session file and callsign reporting. The pane can be hidden under *Preferences → Decoders* if you prefer to read the engines directly.
+The engines' characters are aligned in time and each position is decided by a confidence-weighted vote. The ML engine's opinion counts three times: it is the one that still reads in a fade, where the others are silent or wrong together. Between transmissions the engines print different noise, so the vote only starts printing when the engines agree with confidence, holds back a doubtful character inside a transmission until a sound one follows, and drops a run of doubtful ones. The pane therefore shows less noise than the engine panes, and a weak character can appear a moment later than it does in them. The merged stream appears in the **Best guess** pane and feeds GridTracker, the XML-RPC server, the session file and callsign reporting. The pane can be hidden under *Preferences → Decoders* if you prefer to read the engines directly.
 
 During the first second of a new signal only one engine may have an opinion, so the merged pane can miss the first characters while the engine panes show them.
 

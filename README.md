@@ -16,13 +16,14 @@ True FSK keying can be done via an ordinary USB serial adapter, supports Hamlib 
 
 Features:
 
-- **Four decoder engines in parallel** on the same audio, each with its own RX
+- **Five decoder engines in parallel** on the same audio, each with its own RX
   pane: two MMTTY-style matched-filter decoders (A and B) with selectable
   **Normal / Selective / Flutter** modes or a custom filter length, window and ATC
   time constant; a **joint-timing character correlator** in the Gritty style that
   correlates whole 7-bit characters against all 32 Baudot templates and picks the
-  best start instant; and, when built with libcodec2, that library's FSK
-  demodulator as a comparison engine.
+  best start instant; a **maximum-likelihood character decoder** that keeps its
+  timing through fades and prints next to nothing on noise; and, when built with
+  libcodec2, that library's FSK demodulator as a comparison engine.
 - **Best-guess pane**: the engines' characters are aligned in time and each one is
   decided by a confidence-weighted vote. The merged stream is what GridTracker,
   XML-RPC and the session file see.
@@ -231,21 +232,26 @@ gtty a different port.
 character error rate (CER) per decoder. Put recordings in `resources/` (ignored by
 git). The default set uses W6IWI's "quick brown fox" beacon captured on WebSDR
 (40 m with deep QSB and 20 m), a clean Wikipedia text, and a DWD Hamburg 50 baud /
-450 Hz shift maritime bulletin recorded as SDR I/Q. Typical results:
+450 Hz shift maritime bulletin recorded as SDR I/Q. Results of 2026-12-04:
 
-| Recording | Fast (0.7 bit) | Narrow (1.0 bit) |
-|---|---|---|
-| 40 m W6IWI, first 14 min, QSB | CER ≈ 11% | ≈ 14% |
-| 20 m W6IWI, 39 min, fades | CER ≈ 2% | ≈ 2% |
-| Wikipedia 10 s, clean | 0 errors | 0 errors |
-| DWD I/Q, 50 baud, 6.7 min | 5 framing errors | 2 framing errors |
+| Recording | A (Normal) | B (Flutter) | Correlator | ML | Best guess |
+|---|---:|---:|---:|---:|---:|
+| 40 m W6IWI, first 14 min, QSB (CER) | 5.4 % | 6.7 % | 3.3 % | 2.1 % | 2.2 % |
+| 20 m W6IWI, 39 min, fades (CER) | 1.5 % | 1.8 % | 1.8 % | 0.8 % | 0.9 % |
+| Wikipedia 10 s, clean (errors) | 0 | 0 | 0 | 0 | 0 |
+| DWD I/Q, 50 baud, 6.7 min (framing errors) | 5 | 3 | 0 | 0 | 0 |
+| Ten minutes of noise (characters printed) | 1481 | 1591 | 80 | 0 | 1 |
+
+The CER is over the whole transmission: the beacon numbers its lines, so a line lost
+in a fade counts in full. Before the ML engine the best guess stood at 4.3 % and 1.4 %.
 
 The demodulator knobs are exposed on `gtty-cli decode` for tuning:
 `--filter-bits`, `--window 0|1`, `--atc-tau`, `--bit-window`, `--afc-gain`.
 `gtty-cli decode --iq --center 1000 file.wav` treats a stereo file as I/Q baseband
 and shifts its center to 1000 Hz, so SDR recordings can be decoded directly.
-The remaining errors on HF are concentrated in deep fades; a maximum-likelihood
-character decoder is the planned next step for those.
+A comparison with MMTTY and 2Tone on the same recordings is still to be made:
+`tools/bench_rtty.py --score-file their-output.txt --ref "<beacon line>" --lines N`
+scores another program's text with the same measure.
 
 ## FSK keying notes
 

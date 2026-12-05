@@ -7,6 +7,7 @@ add_library(gttycore STATIC
   modem/matched_filter_demod.cpp
   modem/decoder_bank.cpp
   modem/correlator_demod.cpp
+  modem/ml_demod.cpp
   modem/codec2_demod.cpp
   modem/voter.cpp
   modem/skimmer.cpp

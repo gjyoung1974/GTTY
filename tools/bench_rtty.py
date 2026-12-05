@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Score gtty's decoders against recordings with known text.
 
-Usage: tools/bench_rtty.py [--limit S] [--start S] [--file WAV --mark HZ --shift HZ [--baud B] [--ref TEXT]]
+Usage: tools/bench_rtty.py [--limit S] [--start S] [--only NAME]
+                           [--file WAV --mark HZ --shift HZ [--baud B] [--ref TEXT [--lines N]]]
                            [--] [extra gtty-cli decode options]
 
 With --file, scores one recording of your own instead of the built-in list. Pass
@@ -13,9 +14,17 @@ recording (MMTTY, 2Tone, fldigi: save their RX window to a file) with the same
 metric, so gtty's engines can be compared with them line for line.
 
 Each benchmark lists a recording, its tone/baud settings and the reference text that
-the station repeats. The decoder output is aligned to the reference with difflib and
-a character error rate (substitutions + deletions + insertions over reference length)
-is reported per decoder slot, plus the raw framing-error count.
+the station repeats. Two character error rates are reported per decoder slot, plus the
+raw framing-error count:
+
+  CER      edit distance (substitutions + deletions + insertions) between everything the
+           decoder printed and the whole transmission, over the transmission's length.
+           Needs to know how many lines were sent (the W6IWI beacon numbers them; pass
+           --lines N for a recording of your own). A line lost in a fade counts in full.
+           What the decoder prints before the first line and after the last is not counted.
+  printed  the same, line by line, over the lines the decoder printed at all. A decoder
+           that prints nothing in a fade loses nothing here, so this flatters squelched
+           and cautious decoders; it is kept to compare with older measurements.
 """
 import difflib, re, subprocess, sys, os, argparse
 
@@ -24,11 +33,12 @@ CLI = os.path.join(ROOT, "build", "src", "cli", "gtty-cli")
 FOX = "THE QUICK BROWN FOX JUMPED OVER THE LAZY DOGS BACK. TEST DE W6IWI"
 
 BENCHES = [
-    # name, file, cli options, reference line (repeated) or None for framing-only, notes
+    # name, file, cli options, reference line (repeated) or None for framing-only, notes,
+    # and for the numbered beacon how many lines (00, 01, ...) the recording holds
     ("40m W6IWI fading", "resources/websdr_recording_2022-03-15T05_45_16Z_7086.0kHz.wav",
-     ["--mark", "2048", "--shift", "170", "--limit", "840"], FOX, "real HF, weak with QSB; station fades out after 14 min"),
+     ["--mark", "2048", "--shift", "170", "--limit", "840"], FOX, "real HF, weak with QSB; station fades out after 14 min", 54),
     ("20m W6IWI QSB", "resources/websdr_recording_2022-06-14T23_08_37Z_14086.0kHz.wav",
-     ["--mark", "2123", "--shift", "172"], FOX, "real HF with fades"),
+     ["--mark", "2123", "--shift", "172"], FOX, "real HF with fades", 100),
     ("Wikipedia 10 s", "resources/rtty 10 seconds.wav",
      ["--mark", "914", "--shift", "176"], "WELCOME TO WIKIPEDIA, THE FREE ENCYCLOPEDIA THAT", "clean, 6 kHz"),
     ("DWD Hamburg I/Q", "resources/rtty_2023-02-28T10_34_55_482.wav",
@@ -64,6 +74,44 @@ def cer(decoded, ref):
         errs += e; reflen += len(ref)
     return (errs / reflen if reflen else 1.0), len(lines)
 
+def transcript(ref, lines):
+    """The whole transmission: the beacon's numbered lines, or the line repeated."""
+    if ref == FOX:
+        return "\n".join(f"{n % 100:02d} {ref}" for n in range(lines))
+    return "\n".join([ref] * lines)
+
+def squeeze(text):
+    """One newline for each run of line ends and blanks around it, as the transcript has."""
+    return re.sub(r"\s*[\r\n]\s*", "\n", text).strip()
+
+def edit_distance(ref, hyp):
+    """Edits to turn hyp into ref; what hyp holds before ref starts and after it ends is free."""
+    try:
+        import numpy as np
+    except ImportError:
+        np = None
+    if np is None:
+        prev = [0] * (len(hyp) + 1)
+        for i, r in enumerate(ref, 1):
+            cur = [i] * (len(hyp) + 1)
+            for j, h in enumerate(hyp, 1):
+                cur[j] = min(prev[j - 1] + (r != h), prev[j] + 1, cur[j - 1] + 1)
+            prev = cur
+        return min(prev)
+    h = np.frombuffer(hyp.encode("latin-1", "replace"), dtype=np.uint8)
+    idx = np.arange(len(h) + 1)
+    prev = np.zeros(len(h) + 1, dtype=np.int64)
+    for i, r in enumerate(ref.encode("latin-1", "replace"), 1):
+        cur = np.empty_like(prev)
+        cur[0] = i
+        cur[1:] = np.minimum(prev[:-1] + (h != r), prev[1:] + 1)
+        prev = np.minimum.accumulate(cur - idx) + idx   # insertions: cur[j] = min(cur[j], cur[j-1] + 1)
+    return int(prev.min())
+
+def cer_whole(decoded, ref, lines):
+    want = transcript(ref, lines)
+    return edit_distance(want, squeeze(decoded)) / len(want)
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--limit", type=float, default=0)
@@ -73,24 +121,29 @@ def main():
     ap.add_argument("--shift", type=float, default=170)
     ap.add_argument("--baud", type=float, default=45.45)
     ap.add_argument("--ref", help="reference text the station repeats (omit for framing-only)")
+    ap.add_argument("--lines", type=int, default=0, help="how many times the station sent it, for the whole-transmission CER")
+    ap.add_argument("--only", help="run only the built-in recordings whose name contains this")
     ap.add_argument("--score-file", help="score this text file (another decoder's output) against --ref and exit")
     ap.add_argument("extra", nargs="*")
     a = ap.parse_args()
     if a.score_file:
         if not a.ref:
             sys.exit("--score-file needs --ref")
-        rate, n = cer(open(a.score_file, encoding="utf-8", errors="replace").read(), a.ref)
-        print(f"{os.path.basename(a.score_file):20s} {'external':16s} CER {rate*100:6.2f}%  lines {n:4d}")
+        text = open(a.score_file, encoding="utf-8", errors="replace").read()
+        rate, n = cer(text, a.ref)
+        whole = f"CER {cer_whole(text, a.ref, a.lines)*100:6.2f}%" if a.lines else "CER    n/a "
+        print(f"{os.path.basename(a.score_file):20s} {'external':16s} {whole}  printed {rate*100:6.2f}%  lines {n:4d}")
         return
-    benches = BENCHES
+    benches = [b for b in BENCHES if not a.only or a.only.lower() in b[0].lower()]
     if a.file:
         benches = [(os.path.basename(a.file)[:20], a.file,
-                    ["--mark", str(a.mark), "--shift", str(a.shift), "--baud", str(a.baud)], a.ref, "user recording")]
+                    ["--mark", str(a.mark), "--shift", str(a.shift), "--baud", str(a.baud)], a.ref, "user recording", a.lines)]
     common = []
     if a.limit: common += ["--limit", str(a.limit)]
     if a.start: common += ["--start", str(a.start)]
     common += a.extra
-    for name, path, opts, ref, note in benches:
+    for name, path, opts, ref, note, *count in benches:
+        count = count[0] if count else 0
         full = path if os.path.isabs(path) else os.path.join(ROOT, path)
         if not os.path.exists(full):
             print(f"{name:20s} (missing {path})"); continue
@@ -98,9 +151,10 @@ def main():
         for s in slots:
             if ref:
                 rate, n = cer(s["text"], ref)
-                cerstr = f"CER {rate*100:6.2f}%  lines {n:4d}"
+                whole = f"CER {cer_whole(s['text'], ref, count)*100:6.2f}%" if count else "CER    n/a "
+                cerstr = f"{whole}  printed {rate*100:6.2f}%  lines {n:4d}"
             else:
-                cerstr = f"CER    n/a   lines {len(s['text'].splitlines()):4d}"
+                cerstr = f"CER    n/a   printed    n/a   lines {len(s['text'].splitlines()):4d}"
             print(f"{name:20s} {s['name']:16s} {cerstr}  chars {s['chars']:6d}  framing errs {s['ferr']:5d}  AFC {s['afc']:+.0f} Hz")
 
 if __name__ == "__main__":
