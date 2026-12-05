@@ -24,11 +24,14 @@ Receiver::Receiver(AudioEngine* engine, EventQueue* events)
   rebuildVoter();
   pskCfg_.sampleRate = kInternalRate;
   psk_.configure(pskCfg_);
-  // Varicode carries all of ASCII; the panes take printable text and line ends.
+  oliviaCfg_.sampleRate = kInternalRate;
+  olivia_.configure(oliviaCfg_);
+  // Varicode and Olivia carry all of ASCII; the panes take printable text and line ends.
   psk_.onChar = [this](char c) {
     if (c == '\t') c = ' ';
     if ((c >= 32 && c < 127) || c == '\n' || c == '\r') pendingText_[voteSlot()].push_back(c);
   };
+  olivia_.onChar = psk_.onChar;
 }
 
 void Receiver::setMode(RxMode m) {
@@ -39,20 +42,33 @@ void Receiver::setMode(RxMode m) {
   voter_.reset();
   for (auto& t : trailing_) t.reset();
   if (skimmerOn_) skimmer_.collect([](double, float, const std::string&) {});
-  psk_.reset();
   mode_ = m;
+  pskCfg_.baud = pskBaud(m);
+  psk_.configure(pskCfg_);
+  psk_.reset();
+  if (isOlivia(m)) {
+    oliviaCfg_.tones = modemInfo(m).tones;
+    oliviaCfg_.bandwidthHz = modemInfo(m).bandwidthHz;
+    olivia_.configure(oliviaCfg_);
+  }
+  olivia_.reset();
 }
 
 void Receiver::configurePsk(const PskConfig& c) {
   std::lock_guard<std::mutex> lk(mu_);
   pskCfg_ = c;
   pskCfg_.sampleRate = kInternalRate;
+  pskCfg_.baud = pskBaud(mode_);
   psk_.configure(pskCfg_);
+  oliviaCfg_.centerHz = c.carrierHz;
+  oliviaCfg_.afc = c.afc;
+  oliviaCfg_.squelch = c.squelch;
+  olivia_.configure(oliviaCfg_);
 }
 
-DemodStatus Receiver::pskStatus() const {
+DemodStatus Receiver::audioStatus() const {
   std::lock_guard<std::mutex> lk(mu_);
-  return psk_.status();
+  return isOlivia(mode_) ? olivia_.status() : psk_.status();
 }
 
 void Receiver::rebuildVoter() {
@@ -152,13 +168,21 @@ void Receiver::muteChanged(bool muted) {
       voter_.finish();
       for (size_t i = 0; i < trailing_.size(); ++i) trailing_[i].finish(pendingText_[i]);
     }
+    if (isOlivia(mode_)) olivia_.finish();
     flushEvents();
   } else {
     voter_.reset();
     for (auto& t : trailing_) t.reset();
     psk_.reset();
+    olivia_.reset();
   }
   mutedNow_ = muted;
+}
+
+void Receiver::finish() {
+  std::lock_guard<std::mutex> lk(mu_);
+  if (isOlivia(mode_)) olivia_.finish();
+  flushEvents();
 }
 
 void Receiver::setNotches(const std::vector<double>& freqsHz, double bwHz) {
@@ -182,8 +206,10 @@ void Receiver::processInternal(const float* inConst, size_t n) {
       for (size_t i = 0; i < n; ++i) filtered_[i] = f.process(filtered_[i]);
     in = filtered_.data();
   }
-  if (mode_ == RxMode::Psk31) {
+  if (isPsk(mode_)) {
     psk_.process(in, n);   // samplePos_ is the RTTY engines' clock and stands still with them
+  } else if (isOlivia(mode_)) {
+    olivia_.process(in, n);
   } else {
     bank_.process(in, n);
     samplePos_ += n;
@@ -214,11 +240,13 @@ void Receiver::flushEvents() {
       pendingText_[i].clear();
     }
   }
-  if (mode_ == RxMode::Psk31) {
-    std::vector<ScopePoint> pts;
-    psk_.takeScope(pts);
-    if (!pts.empty()) events_->push(ScopeEvent{kStatusSlot, std::move(pts)});
-    events_->push(DemodStatusEvent{kStatusSlot, psk_.status()});
+  if (isAudioMode(mode_)) {
+    if (isPsk(mode_)) {
+      std::vector<ScopePoint> pts;
+      psk_.takeScope(pts);
+      if (!pts.empty()) events_->push(ScopeEvent{kStatusSlot, std::move(pts)});
+    }
+    events_->push(DemodStatusEvent{kStatusSlot, isOlivia(mode_) ? olivia_.status() : psk_.status()});
     if (engine_) events_->push(LevelEvent{engine_->inputPeak(), engine_->inputOverruns()});
     return;
   }

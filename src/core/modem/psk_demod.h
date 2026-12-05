@@ -1,9 +1,10 @@
-// PSK31 (BPSK, 31.25 baud, Varicode) demodulator:
+// BPSK demodulator for PSK31 and PSK63 (31.25 and 62.5 baud, Varicode):
 //   complex mixer at the carrier -> low-pass and decimation to 16 samples per symbol
 //   -> pulse filter -> symbol timing from the envelope (it dips at every phase reversal)
 //   -> differential phase detection (reversal = 0, no reversal = 1) -> Varicode.
 // AFC follows the differential phase error, which is unambiguous to a quarter of the
-// symbol rate (about 8 Hz) either side: a signal has to be tuned in that closely.
+// symbol rate (about 8 Hz in PSK31, 16 Hz in PSK63) either side: a signal has to be
+// tuned in that closely.
 #pragma once
 #include <complex>
 #include <cstddef>
@@ -17,17 +18,16 @@ namespace gtty {
 
 struct PskConfig {
   double carrierHz = 1500.0;     // audio frequency of the carrier
+  double baud = 31.25;           // symbol rate: 31.25 (PSK31) or 62.5 (PSK63)
   double sampleRate = 12000.0;   // internal processing rate
   bool afc = true;
   double afcRangeHz = 20.0;      // max AFC excursion from the carrier
   float squelch = 0.0f;          // 0 = off .. 1 = only perfect signals
 };
 
-class Psk31Demod {
+class PskDemod {
  public:
-  static constexpr double kBaud = 31.25;
-
-  explicit Psk31Demod(const PskConfig& c = PskConfig{});
+  explicit PskDemod(const PskConfig& c = PskConfig{});
 
   void configure(const PskConfig& c);
   const PskConfig& config() const { return cfg_; }
@@ -56,6 +56,7 @@ class Psk31Demod {
 
   // Stage 1: low-pass at the input rate, decimating to 16 samples per symbol.
   int decim_ = 24;
+  double baud_ = 31.25;          // the symbol rate the decimation gives
   std::vector<float> taps1_;
   std::vector<cf> delay1_;
   size_t pos1_ = 0;

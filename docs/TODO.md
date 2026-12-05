@@ -154,6 +154,16 @@ ADIF. Missing:
       an IMD reading from another station, **Net** against a station a few Hz
       off, and the rig mode on TX being put back afterwards when one is set.
 
+- [ ] PSK63 off-air and on the air, as for PSK31 above: it has decoded and sent
+      simulated signals only.
+- [ ] Olivia off-air and on the air. It decodes fldigi's transmitter class and
+      fldigi's receiver class decodes it, in all seven modes, on simulated
+      signals; no signal from a radio has been through it. To try: copy of a
+      weak station against fldigi on the same audio, the click and the search
+      range on a crowded waterfall, the two-block delay in a real QSO, a
+      transmission into a dummy load at the rig's rated duty cycle, and a
+      report from a station running fldigi.
+
 ## 8. PSK31
 
 Receive and transmit work (2026-11-29, `feat/psk31`: Varicode, BPSK31
@@ -187,4 +197,38 @@ ADIF as PSK31, the XML-RPC modem calls, `gtty-cli --psk31`). Open:
 - [ ] **Cluster "RTTY only" filter** should follow the mode.
 - [ ] **PSK Skimmer**: decoders across the passband, like fldigi's signal
       browser, feeding the Skimmer list, the waterfall labels and the spot feed.
-- [ ] **PSK63 and QPSK31.**
+- [x] **PSK63** (2026-12-04): the PSK modem takes its symbol rate from the mode
+      (`kModemTable` in `modem_mode.h`); PSK125 would be one more row.
+- [ ] **QPSK31**: rarely heard, and it needs the right sideband.
+
+## 9. Olivia
+
+Receive and transmit work in seven modes (2026-12-04: 4/125, 4/250, 8/250,
+8/500, 16/500, 16/1000, 32/1000; block code, modulator, demodulator, Mode
+control, band-wide cursor, logging and ADIF, the XML-RPC modem calls,
+`gtty-cli --olivia`). Open:
+
+- [ ] **Band frequencies**: Olivia uses the PSK presets and their memory.
+      Olivia has calling frequencies of its own; give it a column in
+      Preferences → Bands once they have been checked against current use.
+- [ ] **Lower sideband**: the tones are not turned over when the rig is on
+      LSB, so nothing decodes there. PSK's "rig in the wrong mode" warning is
+      all the user gets.
+- [ ] **Stray blocks on noise in the 4-tone modes**, about one in ten
+      minutes with the squelch at 0. Two characters per block give the score
+      little to go by; a higher threshold for those modes costs sensitivity.
+- [ ] **Preferences**: the search range (a quarter of the bandwidth), the
+      edge tones before and after a transmission and the two-block hold have
+      no setting.
+- [ ] **Waterfall**: no snap to the signal on a click, and nothing shows
+      which tones are in use. A tone display in place of the scope would
+      help tuning by eye.
+- [ ] **What was held when the transmitter is keyed** is printed at once
+      (`OliviaDemod::finish`), but a block still being received is lost.
+- [ ] **Contestia** is Olivia with a 6-bit character set and a shorter
+      block: `olivia.cpp` would take the block length and scrambling code as
+      parameters.
+- [ ] **`gtty-cli encode`** for PSK and Olivia (the tests use the modulators
+      directly).
+- [ ] **Macros per mode**, the cluster filter and the Skimmer: as for PSK31
+      above.

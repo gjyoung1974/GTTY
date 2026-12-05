@@ -96,8 +96,8 @@ void Waterfall::setCarrierMode(bool on) {
   gtk_widget_queue_draw(area_);
 }
 
-double Waterfall::signalCenterNear(double hz) const {
-  return gtty::signalCenterNear(avgPower_, binHz_, hz, std::pow(10.f, floorDb_ / 10.f));
+double Waterfall::signalCenterNear(double hz, double widthHz) const {
+  return gtty::signalCenterNear(avgPower_, binHz_, hz, std::pow(10.f, floorDb_ / 10.f), widthHz);
 }
 
 void Waterfall::resized(GtkDrawingArea*, int w, int h, gpointer p) {

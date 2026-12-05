@@ -74,32 +74,70 @@ The **Squelch** slider mutes decoder output while the signal quality is below th
 
 Up to four notch filters can be placed on the waterfall with a middle click; they are drawn as marks on the display and removed with another middle click or with **Clear notches** in the menu. Use them on a carrier or a neighboring signal that sits inside the receiver passband. Placing a fifth notch drops the oldest.
 
-## PSK31
+## PSK31 and PSK63
 
-Choose **PSK31** under **Mode** in the control row. gtty then receives and sends BPSK31 (31.25 baud, Varicode) instead of RTTY. The dial stays where it is when the mode changes.
+Choose **PSK31** or **PSK63** under **Mode** in the control row. gtty then receives and sends BPSK31 (31.25 baud, Varicode) or BPSK63 (62.5 baud) instead of RTTY. The dial stays where it is when the mode changes.
+
+PSK63 is PSK31 at twice the speed: the signal is twice as wide, it can be twice as far off frequency (about 16 Hz) and still be pulled in, and it needs about 3 dB more signal for the same copy. It is the mode of the PSK contests. Everything below applies to both; the numbers given are PSK31's.
 
 What changes in the window:
 
 - **Waterfall.** One narrow cursor, 31 Hz wide, marks the signal in place of the mark and space pair. A click near a signal lands on its centre: PSK31 has to be tuned to within about 8 Hz, which is two or three pixels, so the click looks at the spectrum of the last second and takes the middle of the signal it finds. Dragging places the cursor freely, and the scroll wheel moves it in 2 Hz steps. The frequency beside the cursor is the carrier's radio frequency.
 - **Scope.** The XY scope becomes a phase scope: one line per symbol for the phase step from the symbol before. A signal that is tuned in draws an upright line, up for no reversal and down for a reversal. A line that leans means the signal is off frequency; a fan in all directions is noise.
-- **Receive panes.** One decoder, one pane, titled **PSK31**. The RTTY engines, their vote, the radio's built-in decoder and the Skimmer rest. Varicode carries upper and lower case; callsigns are recognized and clicked in either.
+- **Receive panes.** One decoder, one pane, titled with the mode. The RTTY engines, their vote, the radio's built-in decoder and the Skimmer rest. Varicode carries upper and lower case; callsigns are recognized and clicked in either.
 - **AFC** follows the signal up to 20 Hz from where the cursor was put. It holds still while there is no signal to follow.
 - **Squelch** works on the same quality bar: for PSK31 the quality says how closely the phase steps sit on 0° or 180°.
-- **Band buttons** go to the PSK31 frequencies, which have their own column in *Preferences → Bands* and their own memory of where the dial last was.
+- **Band buttons** go to the PSK frequencies, which have their own column in *Preferences → Bands* and their own memory of where the dial last was. PSK31, PSK63 and Olivia share them.
 
 PSK31 is worked on the upper sideband. Put the rig in USB or a data mode (PKTUSB, DATA-U); its RTTY mode has the wrong filter and offset and takes no audio, and gtty says so if the rig is in it when you switch to PSK31 or start to transmit. Without rig control gtty takes the upper sideband for granted in PSK31, so the waterfall runs low to high and the radio frequency shown is the dial plus the audio frequency. The cursor position is saved with the configuration.
 
-### Transmitting PSK31
+### Transmitting PSK31 and PSK63
 
-PSK31 always goes out as audio on the output device, at the *AFSK level*, whatever keying method is set for RTTY: FSK and CAT text keying cannot send it. The text goes out as typed, in upper and lower case. A transmission starts with a preamble of phase reversals (32 by default, one second) for the other station to lock on, sends reversals while you pause, and ends with a second of steady carrier. **Tune** keys a steady carrier. With **Net** on, the transmission is where AFC has the received signal, not where the cursor was put.
+PSK31 always goes out as audio on the output device, at the *AFSK level*, whatever keying method is set for RTTY: FSK and CAT text keying cannot send it. The text goes out as typed, in upper and lower case. A transmission starts with a preamble of phase reversals (32 by default: one second in PSK31, half a second in PSK63) for the other station to lock on, sends reversals while you pause, and ends with 32 symbols of steady carrier. **Tune** keys a steady carrier. With **Net** on, the transmission is where AFC has the received signal, not where the cursor was put.
 
 Keep the transmitter linear: a PSK31 signal that drives the ALC is wide and hard to copy. Set the drive with **Tune** so that the ALC does not move, and expect about half the carrier power on the meter while the transmission idles.
 
-*Preferences → Transmit → PSK31* has the rig mode to select while transmitting (left alone by default; it is put back afterwards) and the length of the preamble. Since PSK31 is received in the same rig mode as it is sent in, the usual choice is to put the rig in USB or a data mode yourself and leave that setting alone.
+*Preferences → Transmit → PSK and Olivia* has the rig mode to select while transmitting (left alone by default; it is put back afterwards) and the length of the preamble. Since PSK31 is received in the same rig mode as it is sent in, the usual choice is to put the rig in USB or a data mode yourself and leave that setting alone.
 
 ### Logging and other programs
 
-A QSO made in PSK31 is logged as PSK31 and exported to ADIF as `MODE` PSK with `SUBMODE` PSK31; the dupe check is per mode. PSK Reporter and GridTracker are told PSK31. Over XML-RPC the modem is `BPSK31`, as fldigi names it: a logger can read it and switch with `modem.set_by_name`, and `modem.get_carrier` and `modem.set_carrier` work on the PSK31 carrier.
+A QSO made in PSK31 is logged as PSK31 and exported to ADIF as `MODE` PSK with `SUBMODE` PSK31, one in PSK63 with `SUBMODE` PSK63; the dupe check is per mode. PSK Reporter and GridTracker are told the mode. Over XML-RPC the modems are `BPSK31` and `BPSK63`, as fldigi names them: a logger can read the name and switch with `modem.set_by_name`, and `modem.get_carrier` and `modem.set_carrier` work on the PSK carrier.
+
+## Olivia
+
+Olivia sends text as a row of tones with heavy error correction. It is slow, and it copies signals well below the noise, where RTTY and PSK print nothing. Choose one of the **OLIVIA** entries under **Mode**; the two numbers are the number of tones and the bandwidth in Hz, and both stations must use the same pair.
+
+| Mode | Characters per block | A block takes | Text speed |
+|---|---|---|---|
+| OLIVIA 4/125 | 2 | 2.0 s | 1 character a second |
+| OLIVIA 4/250 | 2 | 1.0 s | 2 |
+| OLIVIA 8/250 | 3 | 2.0 s | 1.5 |
+| OLIVIA 8/500 | 3 | 1.0 s | 3 |
+| OLIVIA 16/500 | 4 | 2.0 s | 2 |
+| OLIVIA 16/1000 | 4 | 1.0 s | 4 |
+| OLIVIA 32/1000 | 5 | 2.0 s | 2.5 |
+
+More tones in the same bandwidth copy weaker signals and are slower; more bandwidth is faster and needs more signal. On simulated signals OLIVIA 8/250 is error-free at −12 dB SNR (in 3 kHz of noise); PSK31 needs about −5 dB for that.
+
+What is different from PSK:
+
+- **Waterfall.** The cursor is as wide as the mode's bandwidth, and a click puts its middle where you clicked. The signal does not have to be centred in it: with **AFC** on, the decoder looks for the signal up to a quarter of the bandwidth either side, and the AFC readout and the cursor show where it found it. With AFC off it looks only where the cursor is, and the signal has to be within a quarter of the tone spacing.
+- **Text comes a block at a time, late.** A block is printed two blocks after it was received (four seconds in the 2-second modes), because that is how long it can take to be sure of a weak signal, and its first blocks should not be lost. Allow for it before you answer: the other station finished some seconds before its last words appear.
+- **Nothing is printed without a signal.** A block is printed only if the error correction finds a signal in it, so the pane stays quiet on noise even with the squelch at 0. (The 4-tone modes have the least to go by: there a stray pair of characters turns up on noise every ten minutes or so.) Raising **Squelch** asks for a stronger signal before text is printed. The quality bar says how far the signal's blocks stand out of the noise.
+- **No scope**: there is no phase or tone pair to show.
+- **Upper sideband only.** On the lower sideband the tones arrive upside down and nothing decodes (PSK does not care which sideband; Olivia does).
+
+### Transmitting Olivia
+
+Olivia goes out as audio, like PSK, and uses the same settings (*AFSK level*, the rig mode on TX under *Preferences → Transmit → PSK and Olivia*, an audio output device). As fldigi does, a transmission begins and ends with a second of two alternating tones at the edges of the band, which show the other station where to put the cursor.
+
+Text goes out in whole blocks. What you type waits for the next block to start, a block that is not full is filled up, and empty blocks are sent while you pause. After **RX** the block in progress is finished first. **Tune** keys a steady tone in the middle of the band, and with **Net** on the transmission is where the decoder found the received signal.
+
+The signal is at full level all the time, text or no text: a long transmission is a long key-down. Keep the power within what the rig is rated for at 100 % duty cycle, and the drive below the point where the ALC moves.
+
+An Olivia QSO is logged with its mode, e.g. OLIVIA 8/250, and exported to ADIF as `MODE` OLIVIA with `SUBMODE` OLIVIA 8/250. Over XML-RPC the modems carry fldigi's names: `OLIVIA-8/250`, and `OLIVIA-16/1K` and `OLIVIA-32/1K` for the 1000 Hz modes.
+
+gtty's Olivia has been checked against fldigi's own code in both directions on simulated signals, in all seven modes. It has not been on the air yet.
 
 ## Rig receiver filter
 
