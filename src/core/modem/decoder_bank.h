@@ -41,8 +41,9 @@ class DecoderBank {
 //   0 "A"          matched filter, Normal preset
 //   1 "B"          matched filter, Flutter preset
 //   2 "Correlator" joint-timing character correlator
-//   3 "codec2"     libcodec2 FSK demodulator (only when built with libcodec2; disabled by default)
+//   3 "ML"         maximum-likelihood character decoder that keeps its timing through fades
+//   4 "codec2"     libcodec2 FSK demodulator (only when built with libcodec2; disabled by default)
 void addDefaultDecoders(DecoderBank& bank, const DemodConfig& base);
-constexpr int kSlotA = 0, kSlotB = 1, kSlotCorrelator = 2, kSlotCodec2 = 3;
+constexpr int kSlotA = 0, kSlotB = 1, kSlotCorrelator = 2, kSlotMl = 3, kSlotCodec2 = 4;
 
 }  // namespace gtty

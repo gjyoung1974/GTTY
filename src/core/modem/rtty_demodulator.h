@@ -1,5 +1,5 @@
 // Abstract RTTY demodulator interface. Concrete decoders (matched filter,
-// maximum-likelihood, ...) run side by side in a DecoderBank.
+// correlator, maximum-likelihood, ...) run side by side in a DecoderBank.
 #pragma once
 #include <cstddef>
 #include <cstdint>
@@ -26,8 +26,8 @@ struct DemodConfig {
   // Correlator engine: how strongly the start (space) and stop (mark) cells must
   // read, and the mean per-bit correlation needed to accept a character.
   // On the +-1 soft-decision scale (a clean tone reads ~1). tools/bench_rtty.py on the
-  // W6IWI recordings: 0.03 / 0.30 gave CER 6.4 % (40 m fading) and 4.3 % (20 m QSB);
-  // 0.24 / 0.36 gave 11.8 % / 5.7 %.
+  // W6IWI recordings, over the lines printed (its "printed" column): 0.03 / 0.30 gave
+  // CER 6.4 % (40 m fading) and 4.3 % (20 m QSB); 0.24 / 0.36 gave 11.8 % / 5.7 %.
   double corrEdgeThreshold = 0.03;
   double corrAcceptScore = 0.30;
 };

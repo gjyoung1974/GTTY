@@ -54,7 +54,7 @@ struct Profiles {
 };
 
 // Per-engine decoder settings, indexed like the DecoderBank slots
-// (0 A, 1 B: matched filters; 2 Correlator; 3 codec2).
+// (0 A, 1 B: matched filters; 2 Correlator; 3 ML; 4 codec2).
 struct DecoderSlotSettings {
   int mode = 0;              // DecoderMode: 0 Normal, 1 Selective, 2 Flutter, 3 Custom (matched filters only)
   double filterBits = 0.6;   // Custom: matched filter length in bit periods

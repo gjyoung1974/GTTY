@@ -3,6 +3,7 @@
 #include "core/modem/codec2_demod.h"
 #include "core/modem/correlator_demod.h"
 #include "core/modem/matched_filter_demod.h"
+#include "core/modem/ml_demod.h"
 
 namespace gtty {
 
@@ -17,13 +18,16 @@ const char* decoderModeName(DecoderMode m) {
 
 void applyDecoderMode(DemodConfig& c, DecoderMode m) {
   switch (m) {
-    // Values measured with tools/bench_rtty.py on the W6IWI off-air recordings
-    // (2026-11-08, character error rate 40 m weak+fading / 20 m QSB):
-    //   Normal    0.6-bit Hann, 0.3 s ATC             9.0 % / 4.3 %
-    //   Selective 1.0-bit Hann, 0.25 s ATC           12.5 % / 3.4 %  (narrower: best on the stronger signal, crowded bands)
-    //   Flutter   0.5-bit Hann, 0.3 s ATC, 25 % cell 12.3 % / 5.6 %  (wider, faster; for flutter paths)
-    // The former defaults, 0.7-bit Hann with a 1 s ATC, gave 10.3 % / 4.1 %; a
-    // 0.5-bit boxcar with an 80 ms ATC gave 23.9 % / 5.2 %.
+    // Values chosen with tools/bench_rtty.py on the W6IWI off-air recordings on
+    // 2026-11-08. Character error rate over the whole transmission, 40 m weak and
+    // fading / 20 m QSB, as measured on 2026-12-04:
+    //   Normal    0.6-bit Hann, 0.3 s ATC             5.4 % / 1.5 %
+    //   Selective 1.0-bit Hann, 0.25 s ATC            7.3 % / 1.4 %  (narrower: best on the stronger signal, crowded bands)
+    //   Flutter   0.5-bit Hann, 0.3 s ATC, 25 % cell  6.7 % / 1.8 %  (wider, faster; for flutter paths)
+    // When they were chosen the scorer counted only the lines a decoder printed (the
+    // "printed" column now): 9.0 % / 4.3 %, 12.5 % / 3.4 % and 12.3 % / 5.6 %, against
+    // 10.3 % / 4.1 % for the former defaults (0.7-bit Hann, 1 s ATC) and 23.9 % / 5.2 %
+    // for a 0.5-bit boxcar with an 80 ms ATC.
     case DecoderMode::Normal:
       c.filterLengthBits = 0.6; c.matchedWindow = 1; c.atcTauSec = 0.3; c.bitWindow = 0.33;
       break;
@@ -81,6 +85,7 @@ void addDefaultDecoders(DecoderBank& bank, const DemodConfig& base) {
   bank.add("B", std::make_unique<MatchedFilterDemod>(b, "B"));
 
   bank.add("Correlator", std::make_unique<CorrelatorDemod>(base));
+  bank.add("ML", std::make_unique<MlDemod>(base));
 
   if (codec2Available()) {
     int i = bank.add("codec2", std::make_unique<Codec2Demod>(base));

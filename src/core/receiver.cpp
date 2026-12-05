@@ -81,6 +81,13 @@ void Receiver::rebuildVoter() {
   hold += static_cast<uint64_t>(0.75 * charSamples);
   voter_.configure(static_cast<int>(bank_.size()), charSamples, hold, cfg_.params.variant, cfg_.params.unshiftOnSpace);
   for (size_t i = 0; i < bank_.size(); ++i) voter_.setVoting(static_cast<int>(i), bank_.slot(i).enabled && bank_.slot(i).votes);
+  // The ML engine goes on reading through fades, where the others fall silent or print
+  // what a wrong start bit gives them. One vote among four would lose those characters
+  // to the vote's noise gate, or to two engines wrong in the same way. With three it
+  // decides unless the others agree against it: on the W6IWI recordings the vote's
+  // error rate is 2.2 % (40 m) and 0.9 % (20 m) with it, 3.1 % and 1.0 % with a weight of
+  // one, and ten minutes of noise still print one character.
+  voter_.setWeight(kSlotMl, 3.f);
 }
 
 void Receiver::setSlotEnabled(size_t slot, bool enabled, bool votes) {
@@ -181,6 +188,10 @@ void Receiver::muteChanged(bool muted) {
 
 void Receiver::finish() {
   std::lock_guard<std::mutex> lk(mu_);
+  if (mode_ == RxMode::Rtty) {   // the vote was still waiting for its slowest engine on the last character
+    voter_.finish();
+    for (size_t i = 0; i < trailing_.size(); ++i) trailing_[i].finish(pendingText_[i]);
+  }
   if (isOlivia(mode_)) olivia_.finish();
   flushEvents();
 }
