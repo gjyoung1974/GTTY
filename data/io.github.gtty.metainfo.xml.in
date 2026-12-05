@@ -29,14 +29,9 @@
   <categories><category>HamRadio</category></categories>
   <content_rating type="oars-1.1"/>
   <provides><binary>gtty</binary><binary>gtty-cli</binary></provides>
+  <!-- Written by cmake/GttyReleases.cmake from the tags and the commits since the last one:
+       nothing here is edited for a release. -->
   <releases>
-    <release version="@GTTY_VERSION_PACKAGE@" date="@GTTY_VERSION_DATE@">
-      <description>
-        <p>PSK31, PSK63, QPSK, Olivia and Contestia besides RTTY, with a PSK Skimmer, an IMD reading
-        and a waterfall zoom. A maximum-likelihood RTTY decoder that keeps its timing through fades.
-        The callbook password is kept in the system keyring.</p>
-      </description>
-      <url type="details">https://github.com/gjyoung1974/GTTY/releases</url>
-    </release>
+@GTTY_RELEASES_XML@
   </releases>
 </component>

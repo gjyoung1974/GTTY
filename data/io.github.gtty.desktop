@@ -1,6 +1,7 @@
 [Desktop Entry]
 Name=gtty
 Comment=Amateur radio RTTY terminal
+Keywords=RTTY;PSK31;Olivia;ham;radio;teletype;FSK;digital modes;
 Exec=gtty
 Icon=io.github.gtty
 Terminal=false

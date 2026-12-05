@@ -7,6 +7,11 @@ on:
   pull_request:
   workflow_dispatch:
 
+env:
+  # GTK without a GPU or an accessibility bus (the tests run under Xvfb).
+  GSK_RENDERER: cairo
+  GTK_A11Y: none
+
 jobs:
   test:
     name: Build and test (Ubuntu 24.04)
@@ -20,13 +25,45 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends build-essential cmake ninja-build pkg-config \
             libgtk-4-dev libadwaita-1-dev libhamlib-dev portaudio19-dev libfftw3-dev \
-            libsamplerate0-dev libsndfile1-dev libsqlite3-dev libcurl4-openssl-dev libcodec2-dev libpulse-dev libsecret-1-dev
+            libsamplerate0-dev libsndfile1-dev libsqlite3-dev libcurl4-openssl-dev libcodec2-dev libpulse-dev libsecret-1-dev \
+            xvfb xauth dbus-daemon adwaita-icon-theme libhamlib-utils python3 appstream desktop-file-utils \
+            pulseaudio pulseaudio-utils libasound2-plugins
       - name: Configure
         run: cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
       - name: Build
         run: cmake --build build
       - name: Test
-        run: ctest --test-dir build --output-on-failure
+        # Under a virtual display, so that the GTK text test runs instead of reporting "skipped".
+        run: |
+          set -o pipefail   # a failing ctest must not hide behind tee
+          xvfb-run -a dbus-run-session -- ctest --test-dir build --output-on-failure | tee ctest.log
+          if grep -E "test_text_append .*(Skipped|Not Run)" ctest.log; then
+            echo "::error::test_text_append did not run"; exit 1
+          fi
+      - name: Integration tests (TLF, CQRLOG, log forwarding, online logbooks)
+        # The ones that need only gtty, a display, rigctld and a sound device: a runner has
+        # no sound card, and without one gtty's AFSK transmitter never gets through a
+        # message, so PulseAudio's null output stands in (ALSA's default device goes to
+        # it). The Not1MM tests need a Not1MM installation: see integration.yml (nightly).
+        env:
+          GTTY_INTEGRATION: 1
+        run: |
+          set -o pipefail   # a failing ctest must not hide behind tee
+          export XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-$RUNNER_TEMP/xdg}"
+          mkdir -p -m 700 "$XDG_RUNTIME_DIR"
+          xvfb-run -a dbus-run-session -- sh -c '
+            pulseaudio --start --exit-idle-time=-1 && pactl info &&
+            ctest --test-dir build --output-on-failure --no-tests=error \
+              -R "^(tlf_integration|cqrlog_integration|log_forwarding|online_logs|spot_feed)\$"
+          ' | tee integration.log
+          # "skipped" is a pass to ctest; here it means a prerequisite went missing.
+          if grep -E "(Skipped|Not Run)" integration.log; then
+            echo "::error::an integration test was skipped"; exit 1
+          fi
+      - name: Validate the AppStream metainfo and the desktop entry
+        run: |
+          appstreamcli validate --no-net build/generated/io.github.gtty.metainfo.xml
+          desktop-file-validate data/io.github.gtty.desktop
 
   sanitizers:
     name: Tests under ${{ matrix.sanitizer.name }}
@@ -143,8 +180,10 @@ jobs:
           ls -l *.deb
       - name: Lint package
         run: |
-          apt-get install -y --no-install-recommends lintian || true
-          lintian --no-tag-display-limit build/*.deb || true
+          apt-get install -y --no-install-recommends lintian
+          # Errors and warnings fail the job. A tag that is known and accepted goes into
+          # an override with its reason, not back to "|| true".
+          lintian --tag-display-limit 0 --fail-on error,warning build/*.deb
       - uses: actions/upload-artifact@v4
         with:
           name: gtty-deb-${{ matrix.distro.tag }}-${{ matrix.arch.name }}
@@ -216,9 +255,9 @@ jobs:
                    gstreamer1.0-plugins-base gstreamer1.0-plugins-good libgstreamer-gl1.0-0; do
             sudo apt-get install -y --no-install-recommends "$p" || echo "skipping $p"
           done
-      - name: Build Hamlib 4.6.2 (newer than the distro package; adds recent rigs)
+      - name: Build Hamlib 4.7.2 (newer than the distro package; adds recent rigs)
         run: |
-          curl -fsSL -o hamlib.tar.gz https://github.com/Hamlib/Hamlib/releases/download/4.6.2/hamlib-4.6.2.tar.gz
+          curl -fsSL -o hamlib.tar.gz https://github.com/Hamlib/Hamlib/releases/download/4.7.2/hamlib-4.7.2.tar.gz
           mkdir hamlib && tar -xzf hamlib.tar.gz -C hamlib --strip-components=1
           cd hamlib && ./configure --prefix=/usr --without-cxx-binding --disable-static && make -j"$(nproc)" && sudo make install
           sudo ldconfig
@@ -257,11 +296,11 @@ jobs:
       - uses: docker/setup-qemu-action@v3
         with:
           platforms: riscv64
-      - name: Cache the Hamlib 4.6.2 build (slow under emulation)
+      - name: Cache the Hamlib 4.7.2 build (slow under emulation)
         uses: actions/cache@v4
         with:
           path: hamlib-riscv64
-          key: hamlib-4.6.2-riscv64-ubuntu24.04-v1
+          key: hamlib-4.7.2-riscv64-ubuntu24.04-v1
       - name: Build and smoke test the AppImage in a riscv64 container
         run: |
           docker run --rm --platform linux/riscv64 \
@@ -274,9 +313,9 @@ jobs:
                 libgtk-4-dev libadwaita-1-dev portaudio19-dev libfftw3-dev libsamplerate0-dev \
                 libsndfile1-dev libsqlite3-dev libcurl4-openssl-dev libcodec2-dev libpulse-dev libsecret-1-dev libusb-1.0-0-dev \
                 libgdk-pixbuf2.0-dev libglib2.0-dev-bin librsvg2-common adwaita-icon-theme
-              # Hamlib 4.6.2 (newer than the distro package; adds recent rigs), as in the other AppImages
+              # Hamlib 4.7.2 (newer than the distro package; adds recent rigs), as in the other AppImages
               if [ ! -d hamlib-riscv64/usr ]; then
-                curl -fsSL -o hamlib.tar.gz https://github.com/Hamlib/Hamlib/releases/download/4.6.2/hamlib-4.6.2.tar.gz
+                curl -fsSL -o hamlib.tar.gz https://github.com/Hamlib/Hamlib/releases/download/4.7.2/hamlib-4.7.2.tar.gz
                 mkdir hamlib && tar -xzf hamlib.tar.gz -C hamlib --strip-components=1
                 (cd hamlib && ./configure --prefix=/usr --without-cxx-binding --disable-static \
                   && make -j"$(nproc)" && make install DESTDIR=/src/hamlib-riscv64)
