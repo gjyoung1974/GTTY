@@ -4,6 +4,8 @@
 #   -DSOURCE_DIR=<top of the sources> -DOUT_DIR=<build dir>/generated [-DGTTY_VERSION_OVERRIDE=...]
 include("${CMAKE_CURRENT_LIST_DIR}/GttyVersion.cmake")
 gtty_detect_version("${SOURCE_DIR}")
+include("${CMAKE_CURRENT_LIST_DIR}/GttyReleases.cmake")
+gtty_release_notes("${SOURCE_DIR}")
 configure_file("${CMAKE_CURRENT_LIST_DIR}/gtty_version.h.in" "${OUT_DIR}/gtty_version.h" @ONLY)
 configure_file("${SOURCE_DIR}/packaging/gtty.1.in" "${OUT_DIR}/gtty.1" @ONLY)
 configure_file("${SOURCE_DIR}/packaging/gtty-cli.1.in" "${OUT_DIR}/gtty-cli.1" @ONLY)
