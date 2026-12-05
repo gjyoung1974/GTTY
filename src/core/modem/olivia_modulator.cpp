@@ -20,7 +20,7 @@ void OliviaModulator::enter(State s) {
   if (s == State::Data) {
     cur_ = prev_ = Grain{};
     tSym_ = symLen_;   // the first symbol starts with the first sample
-    symIdx_ = olivia::kBlockSymbols;
+    symIdx_ = blockLen_;
   }
   if (s == State::Off) sendingChar_.store(false);
   busy_.store(s != State::Off);
@@ -33,6 +33,9 @@ bool OliviaModulator::begin() {
   centerNow_ = center_.load();
   params_.tones = tones_.load();
   params_.bandwidthHz = bandwidth_.load();
+  params_.contestia = contestia_.load();
+  blockLen_ = params_.blockSymbols();
+  reverseNow_ = reverse_.load();
   bits_ = std::clamp(params_.bitsPerSymbol(), 1, olivia::kMaxBitsPerSymbol);
   symLen_ = fsNow_ / params_.baud();
   toneLen_ = kEdgeToneSeconds * fsNow_;
@@ -47,14 +50,15 @@ bool OliviaModulator::loadBlock() {
   if (n == 0 && static_cast<Idle>(idle_.load()) != Idle::Keepalive) return false;
   sendingChar_.store(n > 0);
   if (n > 0) sent_.push(chars, n);
-  olivia::encodeBlock(chars, bits_, block_);
+  olivia::encodeBlock(chars, bits_, block_, params_.contestia);
   symIdx_ = 0;
   return true;
 }
 
 bool OliviaModulator::nextGrain(Grain& g) {
-  if (symIdx_ >= olivia::kBlockSymbols && !loadBlock()) return false;
-  const int tone = static_cast<int>(olivia::gray(block_[symIdx_++]));
+  if (symIdx_ >= blockLen_ && !loadBlock()) return false;
+  int tone = static_cast<int>(olivia::gray(block_[symIdx_++]));
+  if (reverseNow_) tone = params_.tones - 1 - tone;
   g.on = true;
   g.w = kTwoPi * params_.toneHz(centerNow_, tone) / fsNow_;
   // Half way between two symbols both are at half level. There the new tone is a quarter
@@ -108,7 +112,7 @@ float OliviaModulator::edgeToneSample() {
   double shape = 1.0;
   if (t < ramp) shape = 0.5 - 0.5 * std::cos(M_PI * t / ramp);
   else if (t > toneLen_ - ramp) shape = 0.5 - 0.5 * std::cos(M_PI * (toneLen_ - t) / ramp);
-  const double hz = centerNow_ + (seg % 2 ? 0.5 : -0.5) * params_.bandwidthHz;
+  const double hz = centerNow_ + ((seg % 2 != 0) != reverseNow_ ? 0.5 : -0.5) * params_.bandwidthHz;
   const double a = shape * std::cos(tonePhase_);
   tonePhase_ += kTwoPi * hz / fsNow_;
   toneT_ += 1.0;

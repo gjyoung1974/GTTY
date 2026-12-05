@@ -51,6 +51,7 @@ bool writeWavFile(const std::string& path, const std::vector<float>& samples, do
   info.format = SF_FORMAT_WAV | SF_FORMAT_PCM_16;
   SNDFILE* f = sf_open(path.c_str(), SFM_WRITE, &info);
   if (!f) { err = sf_strerror(nullptr); return false; }
+  sf_command(f, SFC_SET_CLIPPING, nullptr, SF_TRUE);   // too loud is clipped; libsndfile would wrap it round
   sf_writef_float(f, samples.data(), static_cast<sf_count_t>(samples.size()));
   sf_close(f);
   return true;

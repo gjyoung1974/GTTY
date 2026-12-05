@@ -13,7 +13,7 @@ bool isCallCore(const std::string& s) {
   size_t digit = std::string::npos;
   for (size_t i = 0; i < s.size(); ++i)
     if (std::isdigit(static_cast<unsigned char>(s[i]))) digit = i;
-  if (digit == std::string::npos || digit == 0 && !std::isdigit(static_cast<unsigned char>(s[0]))) return false;
+  if (digit == std::string::npos || (digit == 0 && !std::isdigit(static_cast<unsigned char>(s[0])))) return false;
   // Prefix: 1-3 chars with at least one letter (or a digit-first prefix like 4X, 9A)
   if (digit > 3) {
     // allow e.g. 'A71AA' style (prefix 2 chars + digit at 2) - digit index <= 3 generally

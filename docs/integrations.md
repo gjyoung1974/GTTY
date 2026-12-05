@@ -188,6 +188,8 @@ Each QSO logged with the Log button, **Ctrl+L** or a `<LOG>` macro is then sent 
 
 This is for operating from gtty's own log row. When a contest logger drives gtty over XML-RPC, the logger keeps the log and this stays off.
 
+Uploads to LoTW, QRZ.com and Wavelog are a different thing, with their own bookkeeping and a way to send again what did not arrive: see [Online logbooks](logging.md#online-logbooks-lotw-qrzcom-wavelog).
+
 ## Xlog
 
 [Xlog](https://savannah.nongnu.org/projects/xlog) takes QSOs from other programs as "remote data": fldigi and gMFSK log to it this way. gtty sends the same record to the TCP port Xlog listens on (7311), so it works on Linux and macOS, and with Xlog on another machine.

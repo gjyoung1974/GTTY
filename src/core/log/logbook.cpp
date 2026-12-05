@@ -25,7 +25,10 @@ bool Logbook::open(const std::string& path, std::string& err) {
       " id INTEGER PRIMARY KEY AUTOINCREMENT, time_utc TEXT NOT NULL, call TEXT NOT NULL,"
       " band TEXT, mode TEXT, freq_hz REAL, rst_sent TEXT, rst_rcvd TEXT, exch_sent TEXT,"
       " exch_rcvd TEXT, name TEXT, qth TEXT, grid TEXT, comment TEXT);"
-      "CREATE INDEX IF NOT EXISTS qsos_call ON qsos(call);";
+      "CREATE INDEX IF NOT EXISTS qsos_call ON qsos(call);"
+      // One row per QSO and online logbook that has it.
+      "CREATE TABLE IF NOT EXISTS uploads ("
+      " qso_id INTEGER NOT NULL, service TEXT NOT NULL, at TEXT NOT NULL, PRIMARY KEY (qso_id, service));";
   char* msg = nullptr;
   if (sqlite3_exec(db_, ddl, nullptr, nullptr, &msg) != SQLITE_OK) {
     err = msg ? msg : "ddl failed";
@@ -165,6 +168,57 @@ bool Logbook::exportAdif(const std::string& path, std::string& err) const {
     f << "<EOR>\n";
   }
   return true;
+}
+
+bool Logbook::markUploaded(int64_t qsoId, const std::string& service) {
+  if (!db_) return false;
+  sqlite3_stmt* st = nullptr;
+  if (sqlite3_prepare_v2(db_, "INSERT OR REPLACE INTO uploads(qso_id, service, at) VALUES(?,?,?)", -1, &st, nullptr) != SQLITE_OK) return false;
+  const std::string now = nowUtc();
+  sqlite3_bind_int64(st, 1, qsoId);
+  sqlite3_bind_text(st, 2, service.c_str(), -1, SQLITE_TRANSIENT);
+  sqlite3_bind_text(st, 3, now.c_str(), -1, SQLITE_TRANSIENT);
+  const bool ok = sqlite3_step(st) == SQLITE_DONE;
+  sqlite3_finalize(st);
+  return ok;
+}
+
+bool Logbook::markAllUploaded(const std::string& service) {
+  if (!db_) return false;
+  sqlite3_stmt* st = nullptr;
+  const char* sql = "INSERT OR IGNORE INTO uploads(qso_id, service, at) SELECT id, ?, ? FROM qsos";
+  if (sqlite3_prepare_v2(db_, sql, -1, &st, nullptr) != SQLITE_OK) return false;
+  const std::string now = nowUtc();
+  sqlite3_bind_text(st, 1, service.c_str(), -1, SQLITE_TRANSIENT);
+  sqlite3_bind_text(st, 2, now.c_str(), -1, SQLITE_TRANSIENT);
+  const bool ok = sqlite3_step(st) == SQLITE_DONE;
+  sqlite3_finalize(st);
+  return ok;
+}
+
+std::vector<Qso> Logbook::notUploaded(const std::string& service, int limit) const {
+  std::vector<Qso> v;
+  if (!db_) return v;
+  const std::string sql = std::string(kSelect) + " WHERE id NOT IN (SELECT qso_id FROM uploads WHERE service = ?) ORDER BY id LIMIT ?";
+  sqlite3_stmt* st = nullptr;
+  if (sqlite3_prepare_v2(db_, sql.c_str(), -1, &st, nullptr) != SQLITE_OK) return v;
+  sqlite3_bind_text(st, 1, service.c_str(), -1, SQLITE_TRANSIENT);
+  sqlite3_bind_int(st, 2, limit);
+  while (sqlite3_step(st) == SQLITE_ROW) v.push_back(rowToQso(st));
+  sqlite3_finalize(st);
+  return v;
+}
+
+int Logbook::countNotUploaded(const std::string& service) const {
+  if (!db_) return 0;
+  sqlite3_stmt* st = nullptr;
+  const char* sql = "SELECT COUNT(*) FROM qsos WHERE id NOT IN (SELECT qso_id FROM uploads WHERE service = ?)";
+  if (sqlite3_prepare_v2(db_, sql, -1, &st, nullptr) != SQLITE_OK) return 0;
+  sqlite3_bind_text(st, 1, service.c_str(), -1, SQLITE_TRANSIENT);
+  int n = 0;
+  if (sqlite3_step(st) == SQLITE_ROW) n = sqlite3_column_int(st, 0);
+  sqlite3_finalize(st);
+  return n;
 }
 
 }  // namespace gtty

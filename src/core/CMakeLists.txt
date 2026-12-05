@@ -14,6 +14,7 @@ add_library(gttycore STATIC
   modem/cw.cpp
   modem/varicode.cpp
   modem/psk_demod.cpp
+  modem/psk_skimmer.cpp
   modem/psk_modulator.cpp
   modem/olivia.cpp
   modem/olivia_modulator.cpp
@@ -31,8 +32,10 @@ add_library(gttycore STATIC
   log/rx_highlight.cpp
   log/grid.cpp
   log/callbook.cpp
+  log/log_upload.cpp
   net/wsjtx_udp.cpp
   net/xmlrpc_server.cpp
+  net/fldigi_rpc.cpp
   net/cluster_client.cpp
   net/fllog_client.cpp
   net/xlog_client.cpp

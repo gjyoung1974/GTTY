@@ -2,6 +2,7 @@
 
 Reviewed 2026-11-15 at `0d27bd1` (v0.3.2 plus the merges up to #36). The unit
 tests pass (26 of 26; the six integration tests are opt-in and were skipped).
+Sections 2 and 5 were worked through on 2026-12-05 (47 unit tests by then).
 
 This file has no front matter on purpose: `tools/build_wiki.py` and
 `docs/_config.yml` leave it out of the manual.
@@ -38,24 +39,29 @@ This file has no front matter on purpose: `tools/build_wiki.py` and
       benchmark table named the old Fast and Narrow engines. Both now describe
       Normal and Flutter, with numbers from 2026-12-04 (see Measurements in
       `docs/ARCHITECTURE.md`).
-- [ ] `docs/ARCHITECTURE.md`, Threads: says the XML-RPC accept loop serves
-      "one connection at a time". `xmlrpc_server.cpp` serves many connections
-      on one thread, and `test_cqrlog.py` depends on that.
-- [ ] `docs/ARCHITECTURE.md` does not cover the newer parts: the radio decode
-      port, trailing-noise separation, RX highlighting, line-break handling,
-      the noise floor behind the waterfall, the spot server, the cluster
-      client, the fllog client, sideband following and the separate PTT port.
+- [x] `docs/ARCHITECTURE.md`, Threads: said the XML-RPC accept loop serves
+      "one connection at a time". It now says what `xmlrpc_server.cpp` does
+      (every connection on one thread, one request handled at a time) and
+      lists the threads that were missing: spot feed, cluster, the radio's
+      decode port, callbook, the logbook forwarders, PSK Reporter's resolver.
+- [x] `docs/ARCHITECTURE.md` did not cover the newer parts. "Around the
+      modem" now has the radio decode port, the separate PTT port, sideband
+      following, trailing-noise separation, line breaks, RX highlighting, the
+      waterfall's noise floor, the spot feed, the cluster client, the fllog
+      and Xlog forwarders and the keyring.
 - [x] `docs/development.md` step 6 referred to tables in this file. It now
       points at `docs/ARCHITECTURE.md`.
-- [ ] `README.md`: the title reads "for the Linux and macOS"; the Layout
-      section describes `docs` as "architecture notes" and lists four test
-      areas where there are 26 tests; "Gtty" and "gtty" are both used.
-- [ ] `README.md` repeats large parts of the manual (FT-710 setup,
-      GridTracker, FSK notes, macOS notes). Cut it down to an overview that
-      links to the manual, so there is one copy to keep current.
-- [ ] `data/io.github.gtty.metainfo.xml.in`: the description says "for the
-      Linux desktop", there is no `<screenshots>` block and the release entry
-      has no description.
+- [x] `README.md`: title, Layout and the name ("gtty" for the program
+      throughout; GTTY is only the repository) corrected.
+- [x] `README.md` repeated large parts of the manual (FT-710 setup,
+      GridTracker, FSK notes, macOS notes, the benchmark). It is now an
+      overview of 112 lines that links to the manual page for each subject.
+- [x] `data/io.github.gtty.metainfo.xml.in`: description rewritten, a help
+      URL added, the release entry has a description. `appstreamcli validate`
+      passes. The `<screenshots>` block was already there.
+- [ ] The release description in the metainfo is text in a template that gets
+      whatever version is built: it has to be rewritten by hand for each
+      release, or generated from the changelog.
 
 ## 3. Roadmap features
 
@@ -90,31 +96,72 @@ ADIF. Missing:
       mistake in a logged QSO can only be fixed in the SQLite file.
 - [ ] ADIF import, so an existing log gives worked-before and dupe status.
 - [ ] Export of a selection (date range, contest) instead of the whole log.
+- [ ] Online logbooks (LoTW through TQSL, QRZ.com, Wavelog; Wavelog suggested
+      by Michel) are written and tested against stand-ins only. Still to do:
+      a first real upload to each (see section 7); TQSL's exit statuses and
+      QRZ.com's `RESULT=AUTH` are from memory of their documents and want
+      checking against them; whether Wavelog's older API reports a duplicate
+      is not known; Wavelog could take a whole batch in one request; the
+      station location could be picked from `GET /api/v2/station`; no
+      download of confirmations; eQSL and Club Log are not there.
 - [ ] Retry for QSOs that could not be forwarded. If the logbook program is
       unreachable the QSO stays in gtty only and the operator has to export it
       by hand.
 
 ## 5. Code health
 
-- [ ] **Split `src/gui/main_window.cpp`** (2,820 lines, the next largest
-      source file is 514). Natural pieces: the XML-RPC method dispatch, the
-      WSJT-X/GridTracker glue, the band map and cluster pane, the skimmer
-      list, the macro editor, the log row.
-- [ ] **Move the XML-RPC method dispatch into `src/core`** behind an
-      interface. It then gets unit tests without a display, and `gtty-cli`
-      could serve loggers headless.
-- [ ] **Callbook password** is stored in plain text in
-      `~/.config/gtty/profiles/<name>.conf` and is copied when a configuration
-      is cloned. Move it to the system keyring (libsecret on Linux, Keychain
-      on macOS), with the file as a fallback.
-- [ ] **Unit tests are missing** for `log/adif`, `log/logbook`, `log/grid`,
-      `transmitter`, `dsp/resampler`, `dsp/spectrum`, `audio/wav_file` and
-      `rig/fsk_keyer` (UART pacing and bit-bang timing, testable on a pty).
-- [ ] **Sanitizer builds** (ASan, UBSan, TSan) are described in
-      `docs/development.md` but not run anywhere. The receiver, keyer, Hamlib
-      poller and XML-RPC threads make a TSan run worthwhile.
+- [x] **Split `src/gui/main_window.cpp`** (3,429 lines). It is seven files
+      of the same class by subject, the largest 1,080 lines, with
+      `main_window_impl.h` as their shared private header; the table is in
+      `docs/development.md`. The code was moved, not rewritten.
+- [x] **XML-RPC method dispatch moved into `src/core`**
+      (`net/fldigi_rpc.cpp`) behind the `FldigiHost` interface, which the
+      window implements. `tests/test_fldigi_rpc.cpp` calls every method
+      against a stand-in.
+- [ ] `gtty-cli` could now serve loggers headless: it needs a `FldigiHost`
+      of its own on top of `Receiver` and `Transmitter`.
+- [x] **Callbook password** is kept in the system keyring (libsecret on
+      Linux, Keychain on macOS) and taken out of the configuration file; the
+      file remains the fallback when no keyring answers
+      (`src/gui/secret_store.cpp`). Tried on Linux against a private GNOME
+      Keyring: migration from the file, reading back at the next start, and
+      the message when the keyring has no such password.
+- [ ] The macOS Keychain half of `secret_store.cpp` has not been compiled or
+      run: no Mac here. The macOS CI job will build it; storing and reading a
+      password needs trying on a Mac.
+- [ ] Changing the callbook username leaves the old account's password in the
+      keyring.
+- [x] **Unit tests added** for `log/adif`, `log/logbook` and `log/grid`
+      (`test_log`), `transmitter` (`test_transmitter`: AFSK text and echo,
+      stop, abort, Tune, CW ID, PTT events), `dsp/resampler`, `dsp/spectrum`
+      and `audio/wav_file` (`test_dsp_io`) and `rig/fsk_keyer`
+      (`test_fsk_keyer`, the UART method on a pty). They found two bugs, both
+      fixed: after an abort the rest of the RTTY character that was cut short
+      went out at the start of the next transmission, and `writeWavFile`
+      wrapped samples above full scale round instead of clipping them.
+- [ ] `rig/fsk_keyer` timing is not tested: a pty takes any baud rate and
+      keeps no time, and has no DTR or RTS, so UART pacing against a real
+      queue and the bit-bang timing still need a serial port (or a loopback
+      adapter and a logic analyser).
+- [ ] `Logbook::isDupe` compares the call as given; the window upper-cases
+      it first. Make the comparison case-blind in SQL so a caller cannot get
+      it wrong.
+- [x] **Sanitizer builds**: `-DGTTY_SANITIZE=address` (ASan, UBSan, leaks)
+      and `-DGTTY_SANITIZE=thread`. All unit tests pass under both (47 and 40
+      of them; the GTK text test is left out under TSan), with nothing found
+      in gtty's code. What other libraries do is named in `tests/lsan.supp`
+      and `tests/tsan.supp`. A `sanitizers` job in the workflow runs both.
+- [ ] The `sanitizers` CI job has not run yet (written on aarch64, nothing
+      pushed): check its first run on the x86_64 runner.
+- [ ] The window has had one session under ASan and UBSan (receive on a
+      virtual sound device, mode changes, XML-RPC calls: nothing found).
+      Transmit, the dialogs and a rig have not been through it.
 - [ ] **Translations**: no gettext; every string in the interface is English
-      in the source.
+      in the source. Left open on purpose. It means marking some hundreds of
+      strings across `src/gui` (many are built by concatenation and would
+      have to become format strings first), a `po/` directory in the build
+      and the packages, and then someone to translate: worth starting when a
+      translator asks, not before.
 
 ## 6. CI and packaging
 
@@ -137,6 +184,9 @@ ADIF. Missing:
 
 ## 7. Needs on-air or hardware confirmation
 
+- [ ] Uploads to LoTW (a real TQSL with a certificate, with and without a
+      passphrase), to a QRZ.com logbook and to a Wavelog site (a `wl2_`
+      token and an older key).
 - [ ] RX highlighting of CQ, 599, the exchange and run-together callsigns
       (#12, #13) in a contest.
 - [ ] UART FSK at 45.45 baud on macOS with CP210x and CDC-ACM adapters; the
@@ -160,6 +210,12 @@ ADIF. Missing:
 
 - [ ] PSK63 off-air and on the air, as for PSK31 above: it has decoded and sent
       simulated signals only.
+- [ ] The PSK and Olivia work of 2026-12-05, by hand in the window and on
+      the air: the header-bar warning with a rig in RTTY, the IMD figure
+      against another program's on the same signal, the PSK Skimmer on a busy
+      14.070, QPSK31 with a station running fldigi (both sidebands), Olivia
+      and Contestia on LSB, the click snap and tone display on real signals,
+      the Olivia band buttons, and the macro set changing with the mode.
 - [ ] Olivia off-air and on the air. It decodes fldigi's transmitter class and
       fldigi's receiver class decodes it, in all seven modes, on simulated
       signals; no signal from a radio has been through it. To try: copy of a
@@ -173,66 +229,85 @@ ADIF. Missing:
 Receive and transmit work (2026-11-29, `feat/psk31`: Varicode, BPSK31
 demodulator and modulator, Mode drop-down, single cursor with click snap, phase
 scope, one receive pane, band buttons and rig mode on TX per mode, logging and
-ADIF as PSK31, the XML-RPC modem calls, `gtty-cli --psk31`). Open:
+ADIF as PSK31, the XML-RPC modem calls, `gtty-cli --psk31`). Done on
+`feat/psk-olivia-todo` (2026-12-05), on simulated signals and in the window on
+a virtual sound device; none of it on the air:
 
-- [ ] **Rig mode warning**: gtty says the rig is in RTTY when switching to
-      PSK31 and when starting to transmit, in a toast. Keep it in the header
-      bar while it holds, also when the rig changes mode later.
-- [ ] **Keying method warning**: with FSK or CAT text keying set for RTTY,
-      PSK31 still goes out as audio and says nothing about it. Say once that
-      the rig has to take audio.
-- [ ] **Preferences**: the default carrier (1500 Hz), the AFC range (fixed at
-      20 Hz) and the postamble length have no setting; the transmit level is
-      the AFSK level.
-- [ ] **Macros per mode**: the same twelve macros serve both modes. RTTY
-      macros are upper case and open with a line break, which PSK31 sends as
-      typed.
-- [ ] **`modem.get_id`** over XML-RPC answers 0 in both modes; fldigi's
-      numbers for RTTY and BPSK31 are not looked up yet.
-- [ ] **`gtty-cli encode --psk31`**, to make test recordings without the
-      test helper in `tests/psk_sim.h`.
-- [ ] **IMD readout** beside the phase scope, measured while the other station
-      idles.
-- [ ] **Waterfall zoom** or a longer FFT. The 4096-point FFT (about 3 Hz bins)
-      resolves a PSK31 signal, which is some ten pixels wide at the default
-      range; a zoom would make tuning by eye easier.
-- [ ] **Stray characters before a signal** with the squelch off (as in RTTY).
-      fldigi opens its DCD on the preamble of reversals; the same would do here.
-- [ ] **Cluster "RTTY only" filter** should follow the mode.
-- [ ] **PSK Skimmer**: decoders across the passband, like fldigi's signal
-      browser, feeding the Skimmer list, the waterfall labels and the spot feed.
+- [x] **Rig mode warning** in the header bar for as long as the rig is in RTTY
+      or CW with no rig mode on TX set; it also says when no audio output is open.
+- [x] **Keying method warning**: said once, in a toast, when an audio mode is
+      chosen or keyed with FSK or CAT text keying set for RTTY.
+- [x] **Preferences**: carrier, AFC range, postamble, and an audio level apart
+      from the AFSK level (a configuration saved before keeps the AFSK level).
+- [x] **Macros per mode**: a second set of twelve for PSK, Olivia and Contestia.
+- [x] **`modem.get_id`** answers fldigi's number for the mode (4.2.13's
+      `globals.h`).
+- [x] **`gtty-cli encode --psk31`**, and `--psk63`, `--qpsk31`, `--qpsk63`.
+- [x] **IMD readout** under the phase scope.
+- [x] **Waterfall zoom**: 2x, 4x, 8x around the cursor.
+- [x] **Stray characters before a signal**: a carrier detect on the preamble,
+      or on a signal that reads, closed by the postamble.
+- [x] **Cluster filter** follows the mode (RTTY, PSK, or Olivia and Contestia
+      by name).
+- [x] **PSK Skimmer**: a decoder on every signal found in the spectrum.
 - [x] **PSK63** (2026-12-04): the PSK modem takes its symbol rate from the mode
       (`kModemTable` in `modem_mode.h`); PSK125 would be one more row.
-- [ ] **QPSK31**: rarely heard, and it needs the right sideband.
+- [x] **QPSK31** and QPSK63, following the rig's sideband.
+
+Open:
+
+- [ ] **QPSK against fldigi.** The convention (code, phase steps, sideband) is
+      from reading fldigi's source; no fldigi signal has been decoded and
+      fldigi has not decoded gtty's. Olivia was checked with fldigi's classes
+      in a harness; the same could be done for `psk.cxx`.
+- [ ] **QPSK's carrier detect costs 3 to 4 dB** against BPSK in white noise
+      (a few characters lost at the start at -5 dB SNR, unreadable at -9 dB).
+      A gate that reads the Viterbi decoder's path metric would do better
+      than one on the phase quality.
+- [ ] **PSK Skimmer**: a decoder arrives a second or two after a signal does,
+      so the start of a first transmission is missed; a few seconds of audio
+      kept back and replayed into a new decoder would catch it. Not measured
+      on a crowded band or for CPU with 24 decoders running.
+- [ ] **Keying warning** is once per session; the IMD figure has no S/N shown
+      with it.
 
 ## 9. Olivia
 
 Receive and transmit work in seven modes (2026-12-04: 4/125, 4/250, 8/250,
 8/500, 16/500, 16/1000, 32/1000; block code, modulator, demodulator, Mode
 control, band-wide cursor, logging and ADIF, the XML-RPC modem calls,
-`gtty-cli --olivia`). Open:
+`gtty-cli --olivia`). Done on `feat/psk-olivia-todo` (2026-12-05), on simulated
+signals and against fldigi's classes; none of it on the air:
 
-- [ ] **Band frequencies**: Olivia uses the PSK presets and their memory.
-      Olivia has calling frequencies of its own; give it a column in
-      Preferences → Bands once they have been checked against current use.
-- [ ] **Lower sideband**: the tones are not turned over when the rig is on
-      LSB, so nothing decodes there. PSK's "rig in the wrong mode" warning is
-      all the user gets.
-- [ ] **Stray blocks on noise in the 4-tone modes**, about one in ten
-      minutes with the squelch at 0. Two characters per block give the score
-      little to go by; a higher threshold for those modes costs sensitivity.
-- [ ] **Preferences**: the search range (a quarter of the bandwidth), the
-      edge tones before and after a transmission and the two-block hold have
-      no setting.
-- [ ] **Waterfall**: no snap to the signal on a click, and nothing shows
-      which tones are in use. A tone display in place of the scope would
-      help tuning by eye.
-- [ ] **What was held when the transmitter is keyed** is printed at once
-      (`OliviaDemod::finish`), but a block still being received is lost.
-- [ ] **Contestia** is Olivia with a 6-bit character set and a shorter
-      block: `olivia.cpp` would take the block length and scrambling code as
-      parameters.
-- [ ] **`gtty-cli encode`** for PSK and Olivia (the tests use the modulators
-      directly).
-- [ ] **Macros per mode**, the cluster filter and the Skimmer: as for PSK31
-      above.
+- [x] **Band frequencies**: a column of its own in Preferences → Bands, with
+      the 8/250 calling frequencies as dial frequencies (signal 1500 Hz up)
+      and its own memory. 6 m is a guess from where 16/500 is spotted.
+- [x] **Lower sideband**: tones turned over on receive and transmit while the
+      rig is in LSB or PKTLSB (`--lsb` in gtty-cli).
+- [x] **Stray blocks on noise in the 4-tone modes**: a signal must score for
+      three blocks running. Eight hours of noise: 4/125 49 → 9 stray blocks,
+      4/250 70 → 12, 8/250 10 → 0, with no loss at -16 dB.
+- [x] **Preferences**: search range, edge tones, and the hold (two blocks,
+      one or none).
+- [x] **Waterfall**: a click lands on the middle of a signal's band, and a
+      tone display takes the scope's place.
+- [x] **The block in progress when the transmitter is keyed** is printed if
+      half of it is in and it reads clearly.
+- [x] **Contestia**, the same seven combinations.
+- [x] **`gtty-cli encode`** for PSK, Olivia and Contestia.
+- [x] **Macros per mode** and the cluster filter. The Skimmer is PSK's and
+      RTTY's only.
+
+Open:
+
+- [ ] **Contestia's strays**: with blocks half as long it prints more on noise
+      than Olivia (28, 47 and 3 stray blocks in eight hours for 4/125, 4/250
+      and 8/250).
+- [ ] **A transmission of fewer than three blocks** is never confirmed and so
+      not printed with the full hold (six seconds in 8/250; a real one is
+      longer, with its edge tones not counted).
+- [ ] **Less hold, more noise**: how many strays the one-block and no-hold
+      settings print has not been measured.
+- [ ] **An Olivia Skimmer** is not planned: the modes are too many to try at once.
+- [ ] **Band frequencies** are from published lists (2026-12), not from
+      listening; 40 m differs by region (7.0715 here, 7.0385 also used).

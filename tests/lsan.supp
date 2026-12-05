@@ -1,0 +1,10 @@
+# LeakSanitizer: what the libraries under the GTK test keep for the life of the process.
+# Use with LSAN_OPTIONS=suppressions=tests/lsan.supp (see docs/development.md).
+leak:libfontconfig
+leak:libpango
+leak:libgtk-4
+leak:libglib-2.0
+leak:libgobject-2.0
+leak:libEGL
+leak:libGLX
+leak:_mesa
