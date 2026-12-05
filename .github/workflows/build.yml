@@ -223,8 +223,9 @@ jobs:
               cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=/usr
               cmake --build build
               file build/src/cli/gtty-cli | grep -q "RISC-V"
-              # emulation is slow: give each test more than the default time
-              ctest --test-dir build --output-on-failure --timeout 600
+              # Emulation is slow, and how slow depends on the runner: test_ml has taken
+              # from 400 to over 600 seconds. Give each test far more than it needs.
+              ctest --test-dir build --output-on-failure --timeout 1800
               ./build/src/cli/gtty-cli encode "CQ CQ DE N0CALL K" /tmp/cq.wav
               ./build/src/cli/gtty-cli decode /tmp/cq.wav | tee /tmp/decoded.txt
               grep -q "CQ CQ DE N0CALL K" /tmp/decoded.txt
