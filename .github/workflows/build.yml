@@ -7,6 +7,12 @@ on:
   pull_request:
   workflow_dispatch:
 
+# A newer push to the same branch or pull request replaces the run in progress (the
+# emulated riscv64 jobs take over an hour). Runs on main and on tags are left to finish.
+concurrency:
+  group: build-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' && !startsWith(github.ref, 'refs/tags/') }}
+
 env:
   # GTK without a GPU or an accessibility bus (the tests run under Xvfb).
   GSK_RENDERER: cairo
@@ -120,7 +126,9 @@ jobs:
           fetch-depth: 0   # all tags: the version is taken from git describe
       - name: Install dependencies
         run: |
-          brew update
+          # Not fatal: "brew update" also fetches taps the runner image came with, and one
+          # of those not answering is no reason to stop.
+          brew update || echo "::warning::brew update failed; installing from the formulae already here"
           # sqlite3 and libcurl come from the macOS SDK.
           brew install ninja pkg-config gtk4 libadwaita hamlib portaudio \
             fftw libsamplerate libsndfile codec2
@@ -363,7 +371,9 @@ jobs:
           fetch-depth: 0   # all tags: the version is taken from git describe
       - name: Install dependencies
         run: |
-          brew update
+          # Not fatal: "brew update" also fetches taps the runner image came with, and one
+          # of those not answering is no reason to stop.
+          brew update || echo "::warning::brew update failed; installing from the formulae already here"
           # sqlite3 and libcurl come from the macOS SDK.
           brew install ninja pkg-config gtk4 libadwaita hamlib portaudio \
             fftw libsamplerate libsndfile codec2 \
