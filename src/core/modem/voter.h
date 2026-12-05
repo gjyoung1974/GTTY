@@ -20,6 +20,8 @@ class Voter {
   // (max engine latency + a margin). charSamples: one character period.
   void configure(int nSlots, double charSamples, uint64_t holdSamples, BaudotVariant v, bool unshiftOnSpace);
   void setVoting(int slot, bool votes);    // engines that are disabled or excluded do not vote
+  // How much an engine's opinion counts beside the others' (1 unless set).
+  void setWeight(int slot, float weight);
   void add(int slot, const CodeEvent& e);  // from the engines, in sample-time order per slot
   void advance(uint64_t now);              // closes groups whose hold time has passed
   // Decides every open group now, late engines or not, and prints what was held back: the
@@ -30,8 +32,9 @@ class Voter {
   std::function<void(char)> onChar;
   std::function<void(uint8_t code, float confidence, int agree, int total)> onCode;
   // How sure the engines were of the character just decided, 0..1: the confidence of
-  // those that agreed on it, averaged over all that may vote. Unlike the share of the
-  // vote above it stays low on noise, where engines disagree or stay silent.
+  // those that agreed on it, averaged over all that may vote (plainly or by weight,
+  // whichever is the larger). Unlike the share of the vote above it stays low on
+  // noise, where engines disagree or stay silent.
   float lastStrength() const { return strength_; }
 
  private:
@@ -57,6 +60,7 @@ class Voter {
 
   int nSlots_ = 0;
   std::vector<bool> votes_;
+  std::vector<float> slotWeight_;
   double charSamples_ = 1;
   uint64_t hold_ = 0;
   std::deque<Group> groups_;

@@ -145,5 +145,30 @@ int main() {
   CHECK_EQ(tonePresetIndex(1955, 2125), 0);   // not a preset: Custom
   CHECK_EQ(tonePresetIndex(1000, 1170), 0);
 
+  // Decoder slots. A file from before the ML engine has four: slot 3 was codec2's. What
+  // it says about codec2 stays with codec2 (now slot 4); the ML engine gets its defaults.
+  {
+    const std::string old = std::string(tmp) + "/before-ml.conf";
+    {
+      std::ofstream f(old);
+      f << "[decoders]\nenabled_2=false\nenabled_3=true\nshow_3=true\nvotes_3=true\n";
+    }
+    Settings s;
+    CHECK(s.loadFrom(old));
+    CHECK_EQ(s.decoders.size(), size_t(5));
+    CHECK(!s.decoders[2].enabled);                                                    // the Correlator, as saved
+    CHECK(s.decoders[3].enabled && s.decoders[3].votes && !s.decoders[3].show);       // ML: defaults
+    CHECK(s.decoders[4].enabled && s.decoders[4].votes && s.decoders[4].show);        // codec2, as saved for slot 3
+    // Saved again it has five slots and reads back the same.
+    s.decoders[3].show = true;
+    s.decoders[4].votes = false;
+    CHECK(s.saveTo(old));
+    Settings again;
+    CHECK(again.loadFrom(old));
+    CHECK(!again.decoders[2].enabled);
+    CHECK(again.decoders[3].enabled && again.decoders[3].show);
+    CHECK(again.decoders[4].enabled && !again.decoders[4].votes);
+  }
+
   TEST_MAIN_END();
 }

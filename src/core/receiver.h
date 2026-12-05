@@ -76,8 +76,8 @@ class Receiver {
   // Direct injection (file decoding / tests) at `inRate`.
   void processSamples(const float* in, size_t n, double inRate);
   void flushEvents();  // emit pending text/status/scope events now
-  // At the end of a recording: text a decoder is still holding back is printed (Olivia
-  // keeps its last two blocks until two more have come).
+  // At the end of a recording: text still held back is printed (the vote waits for its
+  // slowest engine, Olivia keeps its last two blocks until two more have come).
   void finish();
 
  private:

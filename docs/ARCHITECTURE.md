@@ -13,7 +13,7 @@ code (GPLv3, tied to fldigi's framework); minimodem is a program; libcodec2 and
 liquid-dsp provide synchronous M-FSK demodulators without start/stop framing.
 So gtty uses libraries for primitives (FFTW, libsamplerate, PortAudio, Hamlib,
 libsndfile, SQLite) and owns the RTTY-specific DSP, which is what makes parallel
-decoders, a future ML character decoder and skimmer-style decoding possible.
+decoders, the maximum-likelihood character decoder and skimmer-style decoding possible.
 
 ## Signal path
 
@@ -25,7 +25,8 @@ sound card ──PortAudio──▶ SPSC ring ──▶ Receiver thread
                                           │     ├─ 0 MatchedFilterDemod "A" (Normal preset)
                                           │     ├─ 1 MatchedFilterDemod "B" (Flutter preset)
                                           │     ├─ 2 CorrelatorDemod (joint-timing character correlator)
-                                          │     └─ 3 Codec2Demod (libcodec2 FSK; optional, off by default)
+                                          │     ├─ 3 MlDemod (maximum-likelihood characters, timing kept through fades)
+                                          │     └─ 4 Codec2Demod (libcodec2 FSK; optional, off by default)
                                           │           │ chars per engine + CodeEvent{code, confidence, end sample}
                                           │           ▼
                                           │       Voter ──▶ "best guess" text slot (= bank.size())
@@ -60,11 +61,11 @@ Measured in `tests/test_modem.cpp`: error-free at 10 dB SNR (3 kHz noise
 bandwidth), a few errors at 3 dB, 40 Hz offset pulled in by AFC, clean at
 48 k / 44.1 k / 8 k input rates, 75 baud / 850 Hz reverse.
 
-Tuned on off-air recordings with `tools/bench_rtty.py` (2026-11-08): on a 40 m
-beacon with deep QSB a 0.7-bit Hann filter with a 1 s ATC time constant gave
-CER 9.5% against 11.2% for a 1.0-bit filter with 0.25 s, and the boxcar filter
-was far worse (30%+), so the default bank is now "Fast (0.7 bit)" plus
-"Narrow (1.0 bit)". Bit integration over the middle third of the bit was best.
+Tuned on off-air recordings with `tools/bench_rtty.py` (2026-11-08): a Hann
+window did far better than a boxcar on a 40 m beacon with deep QSB (the boxcar
+lost 30 % and more), and bit integration over the middle third of the bit was
+best. The filter lengths and ATC time constants that came out of it are the
+presets under Decoder modes below; the bank runs Normal and Flutter.
 
 ### Transmit (src/core/transmitter.cpp)
 
@@ -126,11 +127,16 @@ growing string so `text.get_rx(start, len)` offsets stay stable within a session
 
 `applyDecoderMode()` holds the presets for the matched-filter engines, measured
 with tools/bench_rtty.py on the W6IWI off-air recordings (CER 40 m / 20 m):
-Normal 0.6-bit Hann, 0.3 s ATC (9.0 % / 4.3 %); Selective 1.0-bit Hann, 0.25 s
-ATC (12.5 % / 3.4 %, narrower, best on the stronger signal); Flutter 0.5-bit
-Hann, 0.3 s ATC, 25 % decision cell (12.3 % / 5.6 %, for flutter paths). Custom
+Normal 0.6-bit Hann, 0.3 s ATC (5.4 % / 1.5 %); Selective 1.0-bit Hann, 0.25 s
+ATC (7.3 % / 1.4 %, narrower, best on the stronger signal); Flutter 0.5-bit
+Hann, 0.3 s ATC, 25 % decision cell (6.7 % / 1.8 %, for flutter paths). Custom
 takes the three values from Preferences. Each engine's pane header has the
 selector.
+
+All error rates in this file are over the whole transmission (see Measurements
+below). Figures from before December 2026, in commit messages and old comments,
+counted only the lines a decoder printed and are higher: 9.0 % / 4.3 % for
+Normal, for one.
 
 ### CorrelatorDemod (src/core/modem/correlator_demod.cpp)
 
@@ -146,6 +152,84 @@ correlation in it wins, and the search resumes seven bits later. AFC averages th
 frequency discriminator over the accepted character. Reported end time =
 start + 7 bits, so the voter can align it with the other engines.
 
+### MlDemod (src/core/modem/ml_demod.cpp)
+
+The other engines find every character on its own, by a start edge or a
+correlation above a threshold. In a deep fade there is neither: the character is
+lost, and the next "start" is often a space bit inside a character, so a fade
+costs more characters than it lasted. This engine uses what the others ignore: a
+machine sends its characters back to back, each a fixed time after the last.
+
+1. Front end: complex mixers at mark and space and one-bit Hann filters, computed
+   16 times a bit into a ring. A bit is read as mark envelope minus space envelope
+   at the instant it ends. There is no ATC: nothing is compared with a level from
+   before the fade. (Weighting the tones by their amplitudes, the textbook
+   metric under selective fading, did worse on both recordings and was dropped.)
+2. Character: the start bit must be space, the stop bit mark; the likeliest of the
+   32 codes is the sign of each data bit. Score = sum over the seven bits;
+   quality = score over the energy in them, about 0.2 on noise and 1 on a clean
+   signal at any level.
+3. Timing: the next character is expected one character period after the last.
+   The period starts at 7.5 bits and follows the signal (7 to 8). Instants within
+   0.6 bit of the expected one are scored, less 1.5 bits of score per bit of
+   distance, and the best is taken however weak. With a stop bit of 1.5 bits or
+   more, the half bit after the first stop bit counts in the timing too: without
+   it a run of blanks reads nearly as well one bit late, as the letter T.
+4. Doubt: a character whose start or stop bit reads wrong, or with a quality under
+   0.35, does not move the timing and is held back. A sound one after it prints
+   what was held (a fade); twelve in a row, or start and stop bits that read at
+   random for a while (their running fit under 0.25), end the transmission and
+   drop them.
+5. Pause: a mark at 0.4 of the signal's level where the start bit should be means
+   the sender paused (typing by hand, or a machine stretching a stop bit, as DWD
+   does). The engine then waits for the next start edge like any teleprinter. A
+   fade does not look like that, so it keeps the timing.
+6. Framing: text like RYRY, or a run of blanks, reads well in more than one
+   framing. When a character is doubtful after at least three in step, and for
+   the first five after every search, the start and stop bits of the last five
+   characters are tried at every other instant of the period; a framing that fits
+   0.6 or better and 0.4 better than the one in use is taken. The same check on
+   what was received before picks the framing when the receiver is tuned to a
+   signal in mid-transmission.
+7. Noise: one character out of nothing (quality 0.65 or more) is held until a
+   second sound one follows it, or a steady mark does.
+
+The thresholds are the `Tuning` struct in `ml_demod.h`. `tests/test_ml.cpp` covers
+one, 1.5 and two stop bits, 75 baud, text typed by hand with pauses, a 40 Hz
+offset, tuning in during RYRY, steady noise, fades and silence between
+transmissions.
+
+### Measurements
+
+`tools/bench_rtty.py`, 2026-12-04. CER is the edit distance between all a decoder
+printed and the whole transmission (the W6IWI beacon numbers its lines, so lost
+lines count), over the transmission's length.
+
+| | A Normal | B Flutter | Correlator | ML | Vote |
+|---|---:|---:|---:|---:|---:|
+| 40 m W6IWI, 14 min, weak with deep QSB | 5.4 % | 6.7 % | 3.3 % | 2.1 % | 2.2 % |
+| 20 m W6IWI, 39 min, fades | 1.5 % | 1.8 % | 1.8 % | 0.8 % | 0.9 % |
+| DWD 50 baud, framing errors | 5 | 3 | 0 | 0 | 0 |
+| 10 min of noise, characters printed | 1481 | 1591 | 80 | 0 | 1 |
+
+codec2 gives 9.2 % and 2.3 %. Before the ML engine the vote gave 4.3 % and 1.4 %.
+
+On simulated signals (`tests/test_ml.cpp`, 852 characters sent with diddles, noise
+12 dB under the signal in 3 kHz), a fade of 0.4 s every 2.5 s costs:
+
+| Fade depth | Correlator | ML |
+|---|---:|---:|
+| 15 dB | 77 errors | 0 |
+| 25 dB | 183 errors | 77 |
+
+On a steady signal the two are alike down to 0 dB SNR.
+
+What these numbers do not show: both off-air recordings are of one station, sent
+by machine with blanks between the lines, and the ML engine's thresholds were
+chosen on them. Selective fading that takes out one tone for seconds, a strong
+neighbour and a station typing by hand in a contest are not in the set; MMTTY
+and 2Tone have not been run on it.
+
 ### Voter (src/core/modem/voter.cpp)
 
 Every engine emits `CodeEvent{code, valid, confidence, sample}` where `sample`
@@ -155,6 +239,15 @@ decided once the slowest voting engine's latency plus 0.75 character has passed:
 the code with the largest confidence sum wins; a lone opinion with confidence
 below 0.2 (squelched) is dropped. The merged stream has its own Baudot shift
 state and is the GUI's primary text (GridTracker, XML-RPC, session file).
+
+The ML engine's confidence counts three times (`Voter::setWeight`, set in
+`Receiver::rebuildVoter`). In a fade it is the one engine still reading, and one
+vote in four was lost to the noise gate or to two engines wrong in the same way:
+with a weight of one the vote gave 3.1 % and 1.0 % on the W6IWI recordings, with
+three 2.2 % and 0.9 %, with five 2.1 % and 0.9 % but six characters on ten minutes
+of noise instead of one. The gate's strength is the larger of the plain and the
+weighted mean of the agreeing confidences, so the ML engine can carry a character
+alone, and its silence takes nothing from what the others agree on.
 
 ### Codec2Demod (src/core/modem/codec2_demod.cpp)
 
@@ -268,7 +361,8 @@ strongest bin will not do, since an idling signal is two lines with nothing at t
 ## Roadmap
 
 1. **Comparative benchmark** against MMTTY and 2Tone on shared off-air
-   recordings (tools/bench_rtty.py exists; the numbers do not yet).
+   recordings. `tools/bench_rtty.py --score-file` scores their text with the same
+   measure; both are Windows programs and have not been run on the set.
 2. **Contest integration**: contest definitions (exchange templates,
    multipliers, scoring), Enter-sends-message, automatic exchange grab, Cabrillo
    export, N1MM-style UDP broadcast, Cloudlog/Wavelog upload.
