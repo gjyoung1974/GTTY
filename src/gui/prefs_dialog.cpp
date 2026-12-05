@@ -37,6 +37,7 @@ struct Prefs {
   GtkWidget *baud, *mark, *space, *preset, *stopBits, *variant, *uos, *afcRange, *netTx, *followSideband;
   bool applyingPreset = false;
   GtkWidget *txMethod, *fskDevice, *fskInvert, *diddle, *afskLevel, *pttViaRig, *txMode, *preamble, *pttLead;
+  GtkWidget *pskTxMode, *pskPreamble;
   GtkWidget *autoRx, *autoRxDelay, *clearTxOnRx, *wordMode, *autoCqInterval, *autoCqMacro;
   GtkWidget *rxTimestamps, *rxLogToFile, *rxLogDir;
   GtkWidget *rpcEnabled, *rpcBind, *rpcPort;
@@ -47,7 +48,7 @@ struct Prefs {
   GtkWidget *myCall, *myName, *myQth, *myGrid;
   GtkWidget *scpPath, *logPath, *wfLo, *wfHi, *wfDir, *fontSize, *theme, *modemOnly;
   GtkWidget *gtEnabled, *gtHost, *gtPort, *gtDecodes, *gtLogged, *gtReply;
-  std::vector<GtkWidget*> bandRows;
+  std::vector<GtkWidget*> bandRows, pskBandRows;
 };
 
 // The pages sit in a view stack in a window of their own: an AdwPreferencesDialog is
@@ -327,6 +328,8 @@ gboolean onCloseRequest(GtkWindow*, gpointer p) {
   s.tx.pttViaRig = active(pr->pttViaRig);
   static const char* modes[] = {"", "RTTY", "RTTYR", "LSB", "USB", "PKTLSB", "PKTUSB"};
   s.tx.txMode = modes[selected(pr->txMode)];
+  s.tx.pskTxMode = modes[selected(pr->pskTxMode)];
+  s.tx.pskPreamble = static_cast<int>(value(pr->pskPreamble));
   s.tx.ltrsPreamble = static_cast<int>(value(pr->preamble));
   s.tx.pttLeadMs = static_cast<int>(value(pr->pttLead));
   s.autoRx = active(pr->autoRx);
@@ -373,6 +376,8 @@ gboolean onCloseRequest(GtkWindow*, gpointer p) {
   s.gtAcceptReply = active(pr->gtReply);
   for (size_t i = 0; i < pr->bandRows.size() && i < s.bands.size(); ++i)
     s.bands[i].hz = value(pr->bandRows[i]) * 1000.0;
+  for (size_t i = 0; i < pr->pskBandRows.size() && i < s.bands.size(); ++i)
+    s.bands[i].pskHz = value(pr->pskBandRows[i]) * 1000.0;
   if (pr->onApply) pr->onApply();
   return FALSE;   // close the window
 }
@@ -572,6 +577,12 @@ void showPrefsDialog(GtkWidget* parent, Settings& s, std::function<void()> onApp
     pr->txMode = combo(g2, "Rig mode on TX", {"(leave)", "RTTY", "RTTYR", "LSB", "USB", "PKTLSB", "PKTUSB"}, modeSel);
     pr->preamble = spin(g2, "LTRS preamble characters", 0, 10, 1, s.tx.ltrsPreamble);
     pr->pttLead = spin(g2, "PTT lead time (ms)", 0, 1000, 10, s.tx.pttLeadMs);
+    // PSK31 goes out as audio whatever the keying method above, at the AFSK level.
+    GtkWidget* gp = group(pg, "PSK31");
+    int pskModeSel = 0;
+    for (int i = 0; i < 7; ++i) if (s.tx.pskTxMode == modes[i]) pskModeSel = i;
+    pr->pskTxMode = combo(gp, "Rig mode on TX", {"(leave)", "RTTY", "RTTYR", "LSB", "USB", "PKTLSB", "PKTUSB"}, pskModeSel);
+    pr->pskPreamble = spin(gp, "Preamble (phase reversals)", 8, 128, 1, s.tx.pskPreamble);
     GtkWidget* g3 = group(pg, "After transmitting");
     pr->autoRx = toggle(g3, "Auto RX", s.autoRx,
                         "Return to receive once the TX buffer has been empty for the delay below. Off: stay keyed and idle until RX is pressed");
@@ -666,6 +677,9 @@ void showPrefsDialog(GtkWidget* parent, Settings& s, std::function<void()> onApp
     GtkWidget* g = group(pg, "Band button dial frequencies (kHz)");
     for (const auto& b : s.bands)
       pr->bandRows.push_back(spin(g, b.label.c_str(), 100, 500000, 0.5, b.hz / 1000.0, 1));
+    GtkWidget* gpsk = group(pg, "In PSK31 (kHz, upper sideband)");
+    for (const auto& b : s.bands)
+      pr->pskBandRows.push_back(spin(gpsk, b.label.c_str(), 100, 500000, 0.5, b.pskHz / 1000.0, 1));
   }
   // --- GridTracker
   {

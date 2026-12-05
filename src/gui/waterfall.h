@@ -20,6 +20,12 @@ class Waterfall {
   void setRange(double loHz, double hiHz);
   void setTones(double markHz, double spaceHz);  // cursor positions (AFC-tracked)
   void setNominalTones(double markHz, double spaceHz);
+  // One carrier instead of a mark and space pair (PSK31): the two "tones" are then the
+  // edges of the signal, drawn alike, and the radio frequency shown is that of their middle.
+  void setCarrierMode(bool on);
+  // The centre of the signal nearest `hz` in the spectrum of the last second or so; `hz`
+  // itself when nothing stands out of the noise there.
+  double signalCenterNear(double hz) const;
   // Draw high audio frequencies on the left, so the display matches a rig's
   // RF scope in a lower-sideband mode (RTTY-L, LSB).
   void setReversed(bool reversed);
@@ -32,6 +38,8 @@ class Waterfall {
   // Left click or drag: desired center of the tone pair (Hz). Right click: same, for rig retune.
   // Scroll wheel: nudge by deltaHz.
   std::function<void(double hz)> onClickTune;
+  // A plain click, when set: it then goes here and only drags go to onClickTune.
+  std::function<void(double hz)> onClick;
   std::function<void(double hz)> onRightClickTune;
   std::function<void(double deltaHz)> onNudge;
   std::function<void(double hz)> onMiddleClick;   // toggle a notch
@@ -101,6 +109,8 @@ class Waterfall {
   double mark_ = 2125, space_ = 2295;
   double nomMark_ = 2125, nomSpace_ = 2295;
   std::vector<float> lastDb_;
+  std::vector<float> avgPower_;   // linear, smoothed over about a second: for signalCenterNear
+  bool carrierMode_ = false;
   double binHz_ = 1;
   float floorDb_ = -80, rangeDb_ = 60;  // auto-tracked
   NoiseFloorTracker noise_;

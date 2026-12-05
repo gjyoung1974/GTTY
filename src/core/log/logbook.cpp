@@ -1,5 +1,7 @@
 #include "core/log/logbook.h"
 
+#include "core/log/adif.h"
+
 #include <sqlite3.h>
 
 #include <chrono>
@@ -143,7 +145,10 @@ bool Logbook::exportAdif(const std::string& path, std::string& err) const {
     field("QSO_DATE", date);
     field("TIME_ON", time);
     field("BAND", q.band);
-    field("MODE", q.mode);
+    std::string mode, submode;
+    adifMode(q.mode, mode, submode);
+    field("MODE", mode);
+    if (!submode.empty()) field("SUBMODE", submode);
     if (q.freqHz > 0) {
       char buf[32];
       snprintf(buf, sizeof buf, "%.6f", q.freqHz / 1e6);

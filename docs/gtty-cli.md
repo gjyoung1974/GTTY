@@ -36,6 +36,7 @@ gtty-cli record out.wav --in 7 --seconds 600    # record ten minutes of the band
 gtty-cli rigs yaesu                             # Hamlib model numbers for Yaesu
 gtty-cli rig --model 1049 --device /dev/ttyUSB0 --serial-baud 38400
 gtty-cli decode --iq --center 1000 sdr.wav      # a stereo I/Q SDR recording
+gtty-cli decode psk.wav --psk31 --carrier 1437  # a PSK31 recording, carrier at 1437 Hz
 ```
 
 Decoding a recording prints one block per engine:
@@ -90,6 +91,8 @@ An option gtty-cli does not know is an error (exit status 2), not a file name. O
 | `--in N`, `--out N` | PortAudio device index from `gtty-cli devices`; `--in` also takes a device name as `devices` prints it, e.g. `server:alsa_input.usb-…` for a PipeWire/PulseAudio input |
 | `--seconds N` | Recording length |
 | `--iq` | Treat a stereo file as I/Q baseband (an SDR recording) |
+| `--psk31` | `decode` and `listen`: decode PSK31 instead of RTTY. The RTTY options do not apply; `--no-afc` and `--squelch` do |
+| `--carrier HZ` | Audio frequency of the PSK31 carrier (1500). It has to be within about 8 Hz of the signal |
 | `--center HZ` | Audio frequency the I/Q center is shifted to (default a quarter of the sample rate) |
 
 ### Rig

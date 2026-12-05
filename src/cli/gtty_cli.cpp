@@ -13,6 +13,7 @@
 //          decoder knobs: --filter-bits F --window 0|1 --atc-tau S --bit-window F --afc-gain G
 //                         --mode normal|selective|flutter --engines all --corr-edge F --corr-accept F
 //          --iq [--center HZ]  treat a stereo file as I/Q baseband (SDR recording)
+//          --psk31 [--carrier HZ]  decode / listen: PSK31 at this audio carrier (1500) instead of RTTY
 #include <cctype>
 #include <chrono>
 #include <cstdio>
@@ -58,6 +59,8 @@ struct Opts {
   bool debug = false;
   bool quiet = false;
   bool iq = false;        // treat a stereo file as I/Q baseband
+  bool psk31 = false;     // decode / listen: PSK31 instead of RTTY
+  double carrier = 1500;  // PSK31 audio carrier
   double iqCenter = 0;    // audio frequency the baseband center is shifted to (0 = rate/4)
   std::vector<std::string> positional;
   std::string badOption;  // the first unrecognised --option, if any
@@ -105,6 +108,8 @@ Opts parse(int argc, char** argv) {
     else if (a == "--quiet") o.quiet = true;
     else if (a == "--iq") o.iq = true;
     else if (a == "--center") o.iqCenter = atof(next().c_str());
+    else if (a == "--psk31") o.psk31 = true;
+    else if (a == "--carrier") o.carrier = atof(next().c_str());
     // A mistyped option must not be taken for a file name ("No such file or directory").
     else if (a.size() > 1 && a[0] == '-' && !isdigit(static_cast<unsigned char>(a[1])) && a[1] != '.') {
       if (o.badOption.empty()) o.badOption = a;
@@ -125,6 +130,17 @@ DemodConfig demodConfig(const Opts& o) {
   if (o.corrEdge > 0) c.corrEdgeThreshold = o.corrEdge;
   if (o.corrAccept > 0) c.corrAcceptScore = o.corrAccept;
   return c;
+}
+
+// Switch the receiver to PSK31 when asked to.
+void applyPsk(Receiver& rx, const Opts& o) {
+  if (!o.psk31) return;
+  PskConfig c = rx.pskConfig();
+  c.carrierHz = o.carrier;
+  c.afc = o.afc;
+  c.squelch = static_cast<float>(o.squelch);
+  rx.configurePsk(c);
+  rx.setMode(RxMode::Psk31);
 }
 
 // Apply per-slot filter overrides after the bank has been configured.
@@ -220,6 +236,7 @@ int cmdDecode(const Opts& o) {
   Receiver rx(nullptr, &q);
   rx.configure(demodConfig(o));
   applyFilterOverrides(rx, o);
+  applyPsk(rx, o);
   size_t pos = 0;
   std::vector<std::string> text;
   while (pos < samples.size()) {
@@ -230,6 +247,13 @@ int cmdDecode(const Opts& o) {
   }
   rx.flushEvents();
   drainText(q, text);
+  if (o.psk31) {
+    const DemodStatus st = rx.pskStatus();
+    std::cout << "== PSK31 (chars " << st.chars << ", AFC " << st.afcOffsetHz << " Hz, quality " << st.quality << ") ==\n";
+    const size_t slot = static_cast<size_t>(rx.primarySlot());
+    if (slot < text.size() && !o.quiet) std::cout << text[slot] << "\n";
+    return 0;
+  }
   for (size_t i = 0; i < rx.bank().size(); ++i) {
     auto st = rx.bank().slot(i).demod->status();
     std::cout << "== " << rx.bank().slot(i).label << " (chars " << st.chars << ", framing errors "
@@ -261,13 +285,15 @@ int cmdListen(const Opts& o) {
   EventQueue q;
   Receiver rx(&engine, &q);
   rx.configure(demodConfig(o));
+  applyPsk(rx, o);
   rx.start();
+  const size_t slot = o.psk31 ? static_cast<size_t>(rx.primarySlot()) : 0;
   std::vector<std::string> text;
   for (;;) {
     std::this_thread::sleep_for(std::chrono::milliseconds(100));
     text.clear();
     drainText(q, text);
-    if (!text.empty() && !text[0].empty()) { std::cout << text[0] << std::flush; }
+    if (slot < text.size() && !text[slot].empty()) { std::cout << text[slot] << std::flush; }
   }
 }
 

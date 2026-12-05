@@ -22,6 +22,37 @@ Receiver::Receiver(AudioEngine* engine, EventQueue* events)
   };
   voter_.onChar = [this](char c) { trailing_[voteSlot()].feed(c, voter_.lastStrength(), samplePos_, pendingText_[voteSlot()]); };
   rebuildVoter();
+  pskCfg_.sampleRate = kInternalRate;
+  psk_.configure(pskCfg_);
+  // Varicode carries all of ASCII; the panes take printable text and line ends.
+  psk_.onChar = [this](char c) {
+    if (c == '\t') c = ' ';
+    if ((c >= 32 && c < 127) || c == '\n' || c == '\r') pendingText_[voteSlot()].push_back(c);
+  };
+}
+
+void Receiver::setMode(RxMode m) {
+  std::lock_guard<std::mutex> lk(mu_);
+  if (m == mode_) return;
+  // Nothing half decoded in one mode is finished in the other.
+  for (auto& t : pendingText_) t.clear();
+  voter_.reset();
+  for (auto& t : trailing_) t.reset();
+  if (skimmerOn_) skimmer_.collect([](double, float, const std::string&) {});
+  psk_.reset();
+  mode_ = m;
+}
+
+void Receiver::configurePsk(const PskConfig& c) {
+  std::lock_guard<std::mutex> lk(mu_);
+  pskCfg_ = c;
+  pskCfg_.sampleRate = kInternalRate;
+  psk_.configure(pskCfg_);
+}
+
+DemodStatus Receiver::pskStatus() const {
+  std::lock_guard<std::mutex> lk(mu_);
+  return psk_.status();
 }
 
 void Receiver::rebuildVoter() {
@@ -117,12 +148,15 @@ void Receiver::processSamples(const float* in, size_t n, double inRate) {
 // Back on receive: what the vote and the trailing filters built on the silence is dropped.
 void Receiver::muteChanged(bool muted) {
   if (muted) {
-    voter_.finish();
-    for (size_t i = 0; i < trailing_.size(); ++i) trailing_[i].finish(pendingText_[i]);
+    if (mode_ == RxMode::Rtty) {
+      voter_.finish();
+      for (size_t i = 0; i < trailing_.size(); ++i) trailing_[i].finish(pendingText_[i]);
+    }
     flushEvents();
   } else {
     voter_.reset();
     for (auto& t : trailing_) t.reset();
+    psk_.reset();
   }
   mutedNow_ = muted;
 }
@@ -136,7 +170,7 @@ void Receiver::setNotches(const std::vector<double>& freqsHz, double bwHz) {
 }
 
 std::vector<double> Receiver::notches() const {
-  std::lock_guard<std::mutex> lk(const_cast<std::mutex&>(mu_));
+  std::lock_guard<std::mutex> lk(mu_);
   return notchFreqs_;
 }
 
@@ -148,12 +182,16 @@ void Receiver::processInternal(const float* inConst, size_t n) {
       for (size_t i = 0; i < n; ++i) filtered_[i] = f.process(filtered_[i]);
     in = filtered_.data();
   }
-  bank_.process(in, n);
-  samplePos_ += n;
-  voter_.advance(samplePos_);
-  double charSamples = cfg_.params.charPeriod() * kInternalRate;
-  for (size_t i = 0; i < trailing_.size(); ++i) trailing_[i].idle(samplePos_, charSamples, pendingText_[i]);
-  if (skimmerOn_) skimmer_.process(in, n);
+  if (mode_ == RxMode::Psk31) {
+    psk_.process(in, n);   // samplePos_ is the RTTY engines' clock and stands still with them
+  } else {
+    bank_.process(in, n);
+    samplePos_ += n;
+    voter_.advance(samplePos_);
+    double charSamples = cfg_.params.charPeriod() * kInternalRate;
+    for (size_t i = 0; i < trailing_.size(); ++i) trailing_[i].idle(samplePos_, charSamples, pendingText_[i]);
+    if (skimmerOn_) skimmer_.process(in, n);
+  }
   if (spectrum_.process(in, n, spectrumDb_) && events_) {
     events_->push(SpectrumEvent{spectrumDb_, spectrum_.binHz()});
   }
@@ -175,6 +213,14 @@ void Receiver::flushEvents() {
       events_->push(RxTextEvent{static_cast<int>(i), pendingText_[i]});
       pendingText_[i].clear();
     }
+  }
+  if (mode_ == RxMode::Psk31) {
+    std::vector<ScopePoint> pts;
+    psk_.takeScope(pts);
+    if (!pts.empty()) events_->push(ScopeEvent{kStatusSlot, std::move(pts)});
+    events_->push(DemodStatusEvent{kStatusSlot, psk_.status()});
+    if (engine_) events_->push(LevelEvent{engine_->inputPeak(), engine_->inputOverruns()});
+    return;
   }
   if (skimmerOn_)
     skimmer_.collect([this](double hz, float q, const std::string& t) { events_->push(SkimmerTextEvent{hz, q, t}); });

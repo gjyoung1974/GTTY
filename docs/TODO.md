@@ -141,3 +141,50 @@ ADIF. Missing:
       estimated, on Linux and macOS.
 - [ ] CAT text keying on the rigs named in the README (K3, K4, KX3, TS-890).
 - [ ] Rig filter width and IF shift on rigs other than the IC-7610 (#8, #33).
+- [ ] PSK31 receive (branch `feat/psk31`) off-air on the FT-710 in USB or
+      DATA-U: so far it has decoded simulated signals only.
+- [ ] PSK31 in the window, by hand: switching **Mode** between RTTY and PSK31
+      while receiving, a click on the waterfall landing on the centre of the
+      signal clicked near (the snap is unit-tested, not tried in the GUI), the
+      band buttons going to the PSK31 frequencies, and the two new entries in
+      Preferences (Transmit → PSK31, Bands → In PSK31).
+- [ ] PSK31 transmit on the air: so far it has gone into a virtual sound
+      device only, where gtty-cli decodes it. With the FT-710 in DATA-U: PTT
+      and the lead time, the drive level with **Tune** (no ALC), a report or
+      an IMD reading from another station, **Net** against a station a few Hz
+      off, and the rig mode on TX being put back afterwards when one is set.
+
+## 8. PSK31
+
+Receive and transmit work (2026-11-29, `feat/psk31`: Varicode, BPSK31
+demodulator and modulator, Mode drop-down, single cursor with click snap, phase
+scope, one receive pane, band buttons and rig mode on TX per mode, logging and
+ADIF as PSK31, the XML-RPC modem calls, `gtty-cli --psk31`). Open:
+
+- [ ] **Rig mode warning**: gtty says the rig is in RTTY when switching to
+      PSK31 and when starting to transmit, in a toast. Keep it in the header
+      bar while it holds, also when the rig changes mode later.
+- [ ] **Keying method warning**: with FSK or CAT text keying set for RTTY,
+      PSK31 still goes out as audio and says nothing about it. Say once that
+      the rig has to take audio.
+- [ ] **Preferences**: the default carrier (1500 Hz), the AFC range (fixed at
+      20 Hz) and the postamble length have no setting; the transmit level is
+      the AFSK level.
+- [ ] **Macros per mode**: the same twelve macros serve both modes. RTTY
+      macros are upper case and open with a line break, which PSK31 sends as
+      typed.
+- [ ] **`modem.get_id`** over XML-RPC answers 0 in both modes; fldigi's
+      numbers for RTTY and BPSK31 are not looked up yet.
+- [ ] **`gtty-cli encode --psk31`**, to make test recordings without the
+      test helper in `tests/psk_sim.h`.
+- [ ] **IMD readout** beside the phase scope, measured while the other station
+      idles.
+- [ ] **Waterfall zoom** or a longer FFT. The 4096-point FFT (about 3 Hz bins)
+      resolves a PSK31 signal, which is some ten pixels wide at the default
+      range; a zoom would make tuning by eye easier.
+- [ ] **Stray characters before a signal** with the squelch off (as in RTTY).
+      fldigi opens its DCD on the preamble of reversals; the same would do here.
+- [ ] **Cluster "RTTY only" filter** should follow the mode.
+- [ ] **PSK Skimmer**: decoders across the passband, like fldigi's signal
+      browser, feeding the Skimmer list, the waterfall labels and the spot feed.
+- [ ] **PSK63 and QPSK31.**
