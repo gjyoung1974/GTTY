@@ -101,7 +101,7 @@ std::vector<Qso> Logbook::recent(int limit) const {
 std::vector<Qso> Logbook::find(const std::string& call) const {
   std::vector<Qso> v;
   if (!db_) return v;
-  std::string sql = std::string(kSelect) + " WHERE call = ? ORDER BY id DESC";
+  std::string sql = std::string(kSelect) + " WHERE call = ? COLLATE NOCASE ORDER BY id DESC";
   sqlite3_stmt* st = nullptr;
   if (sqlite3_prepare_v2(db_, sql.c_str(), -1, &st, nullptr) != SQLITE_OK) return v;
   sqlite3_bind_text(st, 1, call.c_str(), -1, SQLITE_TRANSIENT);
@@ -113,7 +113,8 @@ std::vector<Qso> Logbook::find(const std::string& call) const {
 bool Logbook::isDupe(const std::string& call, const std::string& band, const std::string& mode) const {
   if (!db_) return false;
   sqlite3_stmt* st = nullptr;
-  const char* sql = "SELECT COUNT(*) FROM qsos WHERE call=? AND band=? AND mode=?";
+  // Case-blind here, so that no caller has to remember to upper-case the call first.
+  const char* sql = "SELECT COUNT(*) FROM qsos WHERE call=? COLLATE NOCASE AND band=? COLLATE NOCASE AND mode=? COLLATE NOCASE";
   if (sqlite3_prepare_v2(db_, sql, -1, &st, nullptr) != SQLITE_OK) return false;
   sqlite3_bind_text(st, 1, call.c_str(), -1, SQLITE_TRANSIENT);
   sqlite3_bind_text(st, 2, band.c_str(), -1, SQLITE_TRANSIENT);
