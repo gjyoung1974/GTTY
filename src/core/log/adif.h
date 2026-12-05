@@ -3,6 +3,7 @@
 #include <string>
 
 #include "core/log/logbook.h"
+#include "core/modem/modem_mode.h"
 
 namespace gtty {
 
@@ -12,10 +13,13 @@ enum class AdifStyle {
 };
 
 // ADIF's mode and submode for a mode as the logbook stores it: "PSK31" is MODE PSK,
-// SUBMODE PSK31; "RTTY" is itself and has no submode.
+// SUBMODE PSK31; "RTTY" is itself and has no submode. A mode gtty has no modem for (from
+// an older log, or a logger) stands as it is.
 inline void adifMode(const std::string& mode, std::string& adif, std::string& submode) {
-  if (mode == "PSK31") { adif = "PSK"; submode = "PSK31"; }
-  else { adif = mode; submode.clear(); }
+  for (const auto& i : kModemTable)
+    if (mode == i.name) { adif = i.adifMode; submode = i.adifSubmode; return; }
+  adif = mode;
+  submode.clear();
 }
 
 // The fields of `q` followed by the end-of-record tag; no header. Empty fields are left out.

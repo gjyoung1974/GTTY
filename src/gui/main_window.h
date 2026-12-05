@@ -65,16 +65,21 @@ class MainWindow {
   // The radio's built-in decoder has the text slot after the engines and the vote.
   int radioSlot() const { return rx_.voteSlot() + 1; }
   void applyRttyParams(bool resetAfc);   // the modem parameters of both modes, and the waterfall cursors
-  // PSK31 is being received instead of RTTY.
-  bool psk() const { return settings_.rxMode == RxMode::Psk31; }
-  const char* modeName() const { return psk() ? "PSK31" : "RTTY"; }
-  // Audio frequency of the signal tuned in: the RTTY mark, or the PSK31 carrier, as AFC has it.
+  // The mode in use is PSK; is PSK or Olivia, the modes sent as audio and tuned by one
+  // frequency (settings_.pskCarrierHz: the PSK carrier, the middle of Olivia's band).
+  bool psk() const { return isPsk(settings_.rxMode); }
+  bool audioMode() const { return isAudioMode(settings_.rxMode); }
+  const char* modeName() const { return modemModeName(settings_.rxMode); }
+  // Half the width of the PSK or Olivia signal: where the waterfall cursors go either side of its middle.
+  double signalHalfWidthHz() const { return modemWidthHz(settings_.rxMode) / 2.0; }
+  // Audio frequency of the signal tuned in: the RTTY mark, or the PSK carrier or the middle
+  // of the Olivia signal, as AFC has it.
   double tunedAudioHz() const;
   void setPskCarrier(double hz, bool resetAfc);
   void updateModeUi();                   // show the controls and panes of the mode in use
-  // Change between RTTY and PSK31 (the Mode control, or a logger). False while transmitting.
+  // Change the mode (the Mode control, or a logger). False while transmitting.
   bool setModem(RxMode m);
-  // The rig is in a mode PSK31 cannot be sent in (its FSK RTTY) and nothing changes that on TX.
+  // The rig is in a mode PSK and Olivia cannot be sent in (its FSK RTTY) and nothing changes that on TX.
   bool rigModeWrongForPsk() const;
   static void onModemNotify(GObject*, GParamSpec*, gpointer self);
   void syncControlsFromSettings();
@@ -363,8 +368,8 @@ class MainWindow {
   bool txSentAny_ = false;     // something was sent in this transmission (arms Auto RX)
   bool rxWhenTxEmpty_ = false; // a logger sent "^r": return to receive once the TX text has gone out
   GtkWidget* squelchScale_ = nullptr;
-  GtkWidget* modemDrop_ = nullptr;       // RTTY / PSK31
-  GtkWidget* rttyControls_ = nullptr;    // Baud and Shift/Tones: hidden in PSK31
+  GtkWidget* modemDrop_ = nullptr;       // RTTY, PSK31, PSK63, Olivia ...
+  GtkWidget* rttyControls_ = nullptr;    // Baud and Shift/Tones: hidden in PSK and Olivia
   GtkWidget* voteTitle_ = nullptr;       // header of the primary receive pane
   GtkWidget* baudDrop_ = nullptr;
   GtkWidget* shiftDrop_ = nullptr;

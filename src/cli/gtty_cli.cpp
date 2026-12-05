@@ -13,7 +13,9 @@
 //          decoder knobs: --filter-bits F --window 0|1 --atc-tau S --bit-window F --afc-gain G
 //                         --mode normal|selective|flutter --engines all --corr-edge F --corr-accept F
 //          --iq [--center HZ]  treat a stereo file as I/Q baseband (SDR recording)
-//          --psk31 [--carrier HZ]  decode / listen: PSK31 at this audio carrier (1500) instead of RTTY
+//          --psk31 | --psk63 | --olivia T/BW [--carrier HZ]
+//                         decode / listen: PSK31, PSK63 or Olivia (tones/bandwidth, as 8/250) instead of
+//                         RTTY, at this audio frequency (1500): the PSK carrier, the middle of Olivia's tones
 #include <cctype>
 #include <chrono>
 #include <cstdio>
@@ -59,8 +61,8 @@ struct Opts {
   bool debug = false;
   bool quiet = false;
   bool iq = false;        // treat a stereo file as I/Q baseband
-  bool psk31 = false;     // decode / listen: PSK31 instead of RTTY
-  double carrier = 1500;  // PSK31 audio carrier
+  ModemMode modem = ModemMode::Rtty;   // decode / listen: PSK or Olivia instead of RTTY
+  double carrier = 1500;  // PSK audio carrier, or the middle of Olivia's tones
   double iqCenter = 0;    // audio frequency the baseband center is shifted to (0 = rate/4)
   std::vector<std::string> positional;
   std::string badOption;  // the first unrecognised --option, if any
@@ -108,7 +110,12 @@ Opts parse(int argc, char** argv) {
     else if (a == "--quiet") o.quiet = true;
     else if (a == "--iq") o.iq = true;
     else if (a == "--center") o.iqCenter = atof(next().c_str());
-    else if (a == "--psk31") o.psk31 = true;
+    else if (a == "--psk31") o.modem = ModemMode::Psk31;
+    else if (a == "--psk63") o.modem = ModemMode::Psk63;
+    else if (a == "--olivia") {
+      const std::string v = next();
+      if (!modemFromName("OLIVIA " + v, o.modem) && o.badOption.empty()) o.badOption = "--olivia " + v;
+    }
     else if (a == "--carrier") o.carrier = atof(next().c_str());
     // A mistyped option must not be taken for a file name ("No such file or directory").
     else if (a.size() > 1 && a[0] == '-' && !isdigit(static_cast<unsigned char>(a[1])) && a[1] != '.') {
@@ -132,15 +139,15 @@ DemodConfig demodConfig(const Opts& o) {
   return c;
 }
 
-// Switch the receiver to PSK31 when asked to.
+// Switch the receiver to PSK or Olivia when asked to.
 void applyPsk(Receiver& rx, const Opts& o) {
-  if (!o.psk31) return;
+  if (!isAudioMode(o.modem)) return;
   PskConfig c = rx.pskConfig();
   c.carrierHz = o.carrier;
   c.afc = o.afc;
   c.squelch = static_cast<float>(o.squelch);
   rx.configurePsk(c);
-  rx.setMode(RxMode::Psk31);
+  rx.setMode(o.modem);
 }
 
 // Apply per-slot filter overrides after the bank has been configured.
@@ -245,11 +252,15 @@ int cmdDecode(const Opts& o) {
     pos += n;
     drainText(q, text);   // the queue keeps only the newest 10000 events; do not let text fall off the end
   }
-  rx.flushEvents();
+  // Where the signal was and how good, before the decoder lets go of it.
+  const DemodStatus last = rx.audioStatus();
+  rx.finish();
   drainText(q, text);
-  if (o.psk31) {
-    const DemodStatus st = rx.pskStatus();
-    std::cout << "== PSK31 (chars " << st.chars << ", AFC " << st.afcOffsetHz << " Hz, quality " << st.quality << ") ==\n";
+  if (isAudioMode(o.modem)) {
+    DemodStatus st = rx.audioStatus();
+    st.afcOffsetHz = last.afcOffsetHz;
+    st.quality = last.quality;
+    std::cout << "== " << modemModeName(o.modem) << " (chars " << st.chars << ", AFC " << st.afcOffsetHz << " Hz, quality " << st.quality << ") ==\n";
     const size_t slot = static_cast<size_t>(rx.primarySlot());
     if (slot < text.size() && !o.quiet) std::cout << text[slot] << "\n";
     return 0;
@@ -287,7 +298,7 @@ int cmdListen(const Opts& o) {
   rx.configure(demodConfig(o));
   applyPsk(rx, o);
   rx.start();
-  const size_t slot = o.psk31 ? static_cast<size_t>(rx.primarySlot()) : 0;
+  const size_t slot = isAudioMode(o.modem) ? static_cast<size_t>(rx.primarySlot()) : 0;
   std::vector<std::string> text;
   for (;;) {
     std::this_thread::sleep_for(std::chrono::milliseconds(100));

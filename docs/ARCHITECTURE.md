@@ -174,10 +174,21 @@ absolute level within one shift reports (ties go to the lower channel). The GUI
 merges text per channel, extracts callsigns, shows the RF frequency (dial ±
 tone, by sideband) and tunes the main decoders to a clicked entry.
 
-### PSK31 (src/core/modem/psk_demod.cpp)
+### Modes (src/core/modem/modem_mode.h)
+
+`kModemTable` has one row per mode: its kind (RTTY, PSK or Olivia), the names it goes by
+in the window, over XML-RPC (fldigi's) and in ADIF, and the parameter that sets it apart
+from the other modes of its kind (the PSK symbol rate; Olivia's tones and bandwidth). The
+Mode control, the settings file, `modem.get_names` and the ADIF export read the table, so
+a mode whose modem exists is added as a row. PSK and Olivia are the "audio modes": tuned
+by one audio frequency, sent as audio through a `TextModulator`, one decoder on the
+primary slot.
+
+### PSK31 and PSK63 (src/core/modem/psk_demod.cpp)
 
 `Receiver::setMode(RxMode::Psk31)` rests the RTTY bank, the voter and the skimmer
-and runs one `Psk31Demod`, whose text goes to the primary slot:
+and runs one `PskDemod`, whose text goes to the primary slot. The numbers are PSK31's;
+in PSK63 the symbol rate is doubled and every frequency below with it:
 
 1. Complex mixer at the carrier plus the AFC offset.
 2. Hann-windowed sinc low-pass (80 Hz) decimating 12 kHz to 500 Hz, 16 samples per symbol.
@@ -196,7 +207,50 @@ and runs one `Psk31Demod`, whose text goes to the primary slot:
    near 0 for noise, and not affected by a frequency offset. The squelch gates on it.
 
 Measured in `tests/test_psk31.cpp` on simulated signals: error-free at -5 dB SNR (3 kHz
-noise bandwidth), 2 character errors in 261 at -9 dB, offsets of +-6 Hz pulled in.
+noise bandwidth), 2 character errors in 261 at -9 dB, offsets of +-6 Hz pulled in; PSK63
+error-free at -2 dB, offsets of +-12 Hz pulled in.
+
+### Olivia (src/core/modem/olivia.cpp, olivia_demod.cpp, olivia_modulator.cpp)
+
+The block code (`olivia.cpp`): a block is 64 symbols and carries one 7-bit character per
+bit of a symbol. A character is one of 64 Walsh functions or its inverse; its 64 values
+are scrambled by a fixed sequence and spread over the block, one per symbol, moving up one
+bit position from symbol to symbol. A symbol goes out as one of 2^n tones, Gray coded.
+`encodeBlock` gives what fldigi's encoder gives, bit for bit (two vectors are in
+`tests/test_olivia.cpp`).
+
+The modulator: each symbol is a tone under a raised-cosine envelope two symbol periods
+long, overlapping the next by half; the phase of a new tone is a quarter turn from the old
+one where the two cross. Two alternating tones at the band edges lead in and out.
+
+The demodulator, on `Receiver::setMode` to an Olivia mode:
+
+1. Complex mixer at the centre of the band; Blackman-windowed sinc low-pass decimating to
+   four times the bandwidth (twice where the rate does not divide).
+2. A spectrum four times per symbol: an FFT two symbol periods long under the transmit
+   envelope as window, so its bins are half a tone spacing apart.
+3. Per symbol a soft value per bit: the tones with the bit clear against those with it
+   set, weighted by the square of their power.
+4. Nothing marks where a symbol or a block starts, or exactly where the tones are, so
+   every candidate is decoded: 4 timings x 64 block starts x the frequency offsets within
+   the search range (a quarter of the bandwidth either side, in half tone spacings). A
+   decode is a fast Hadamard transform per character; the peak names the character.
+5. The score of a block is how far its peaks stand out of the rest of their transforms.
+   Noise scores 2.76 on average with a spread of 0.425 / sqrt(characters per block). Each
+   candidate's score is averaged over the last few blocks; the best one above 3.5
+   deviations is taken for the signal.
+6. Its blocks are printed two blocks late, each only if it scores 2 deviations by itself,
+   so that a signal found on its second or third block is printed from its first and the
+   noise before and after it is not printed. Two blocks in a row below 1.5 deviations end
+   it. `finish()` prints what is held (end of a recording, keying).
+
+Measured in `tests/test_olivia.cpp` on simulated signals: OLIVIA 8/250 error-free at
+-12 dB SNR (3 kHz noise bandwidth), 32/1000 at -10 dB; four minutes of noise print
+nothing. Against fldigi 4.2.13's transmitter and receiver classes (not part of the tests):
+every mode decodes in both directions, and in noise gtty's decoder makes about as many
+errors as fldigi's on the same signal, fewer in most of the cases tried. The 4-tone
+modes print a stray block on noise about once in ten minutes. The decoder takes under
+1 % of a core.
 
 Transmit (`src/core/modem/psk_modulator.cpp`): `Transmitter::setMode()` routes text to a
 `PskModulator` as the audio TX source, whatever the RTTY keying method. Each symbol is

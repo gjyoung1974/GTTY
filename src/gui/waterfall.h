@@ -20,12 +20,12 @@ class Waterfall {
   void setRange(double loHz, double hiHz);
   void setTones(double markHz, double spaceHz);  // cursor positions (AFC-tracked)
   void setNominalTones(double markHz, double spaceHz);
-  // One carrier instead of a mark and space pair (PSK31): the two "tones" are then the
+  // One carrier instead of a mark and space pair (PSK): the two "tones" are then the
   // edges of the signal, drawn alike, and the radio frequency shown is that of their middle.
   void setCarrierMode(bool on);
   // The centre of the signal nearest `hz` in the spectrum of the last second or so; `hz`
-  // itself when nothing stands out of the noise there.
-  double signalCenterNear(double hz) const;
+  // itself when nothing stands out of the noise there. `widthHz` is the signal's width.
+  double signalCenterNear(double hz, double widthHz) const;
   // Draw high audio frequencies on the left, so the display matches a rig's
   // RF scope in a lower-sideband mode (RTTY-L, LSB).
   void setReversed(bool reversed);

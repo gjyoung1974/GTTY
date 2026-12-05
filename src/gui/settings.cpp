@@ -59,7 +59,7 @@ int tonePresetIndex(double mark, double space) {
 
 std::vector<BandPreset> defaultBands() {
   // Centers of the customary RTTY segments (dial frequency, LSB/RTTY mode).
-  // With them the customary PSK31 dial frequencies (USB; the activity sits 1 to 2 kHz above).
+  // With them the customary PSK dial frequencies (USB; the activity sits 1 to 2 kHz above).
   return {{"160m", 1838000, 0, 1838000},  {"80m", 3580000, 0, 3580000},   {"40m", 7040000, 0, 7070000},
           {"30m", 10142000, 0, 10142000}, {"20m", 14080000, 0, 14070000}, {"17m", 18100000, 0, 18100000},
           {"15m", 21080000, 0, 21070000}, {"12m", 24920000, 0, 24920000}, {"10m", 28080000, 0, 28120000},
@@ -285,7 +285,7 @@ bool Settings::loadFrom(const std::string& path) {
   squelch = static_cast<float>(dbl(kf, "rtty", "squelch", squelch));
   netTx = boolean(kf, "rtty", "net_tx", netTx);
   followRigSideband = boolean(kf, "rtty", "follow_sideband", followRigSideband);
-  rxMode = str(kf, "modem", "mode", "RTTY") == "PSK31" ? RxMode::Psk31 : RxMode::Rtty;
+  if (!modemFromName(str(kf, "modem", "mode", "RTTY"), rxMode)) rxMode = RxMode::Rtty;
   pskCarrierHz = dbl(kf, "psk", "carrier", pskCarrierHz);
   for (size_t i = 0; i < decoders.size(); ++i) {
     std::string k = std::to_string(i);
@@ -429,7 +429,7 @@ bool Settings::saveTo(const std::string& path) const {
   g_key_file_set_double(kf, "rtty", "squelch", squelch);
   g_key_file_set_boolean(kf, "rtty", "net_tx", netTx);
   g_key_file_set_boolean(kf, "rtty", "follow_sideband", followRigSideband);
-  g_key_file_set_string(kf, "modem", "mode", rxMode == RxMode::Psk31 ? "PSK31" : "RTTY");
+  g_key_file_set_string(kf, "modem", "mode", modemModeName(rxMode));
   g_key_file_set_double(kf, "psk", "carrier", pskCarrierHz);
   for (size_t i = 0; i < decoders.size(); ++i) {
     std::string k = std::to_string(i);

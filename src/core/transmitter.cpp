@@ -30,6 +30,7 @@ bool Transmitter::configure(const TxConfig& cfg, const RttyParams& params, std::
   mod_.setAmplitude(cfg_.method == TxConfig::Method::Afsk ? cfg_.afskLevel : cfg_.monitorLevel);
   mod_.setIdleMode(cfg_.diddle ? RttyModulator::Idle::Diddle : RttyModulator::Idle::Mark);
   psk_.setAmplitude(cfg_.afskLevel);
+  olivia_.setAmplitude(cfg_.afskLevel);
   encoder_.setVariant(params_.variant);
   encoder_.setUnshiftOnSpace(params_.unshiftOnSpace);
   echoDecoder_.setVariant(params_.variant);
@@ -59,11 +60,14 @@ void Transmitter::setMode(ModemMode m) {
   if (m == mode_) return;
   if (txOn_) abortTx();
   mode_ = m;
+  psk_.setBaud(pskBaud(m));
+  if (isOlivia(m)) olivia_.setParams({modemInfo(m).tones, modemInfo(m).bandwidthHz});
 }
 
 void Transmitter::setPskCarrier(double hz) {
   pskCarrier_ = hz;
   psk_.setCarrier(hz);
+  olivia_.setCarrier(hz);
 }
 
 void Transmitter::attachAudio() {
@@ -71,11 +75,12 @@ void Transmitter::attachAudio() {
   const double fs = engine_->outputRate() > 0 ? engine_->outputRate() : 48000.0;
   mod_.setSampleRate(fs);
   psk_.setSampleRate(fs);
+  olivia_.setSampleRate(fs);
   engine_->setTxSource(this);
 }
 
 size_t Transmitter::pending() const {
-  if (psk()) return psk_.pending() + (psk_.sendingChar() ? 1 : 0);
+  if (audio()) return textMod().pending() + (textMod().sendingChar() ? 1 : 0);
   switch (method()) {
     case TxConfig::Method::Afsk: return mod_.pending() + (mod_.busy() ? 1 : 0);
     case TxConfig::Method::CatText: { std::lock_guard<std::mutex> lk(catMu_); return catPending_.size(); }
@@ -85,12 +90,12 @@ size_t Transmitter::pending() const {
 
 void Transmitter::sendText(const std::string& text) {
   lastTxActivity_ = std::chrono::steady_clock::now();
-  if (psk()) {
-    // Varicode carries ASCII as typed. A line end goes out as CR LF, as fldigi sends it.
+  if (audio()) {
+    // Varicode and Olivia carry ASCII as typed. A line end goes out as CR LF, as fldigi sends it.
     for (unsigned char c : text) {
       if (c == '\r') continue;
-      if (c == '\n') psk_.queueChar('\r');
-      if (psk_.queueChar(c)) sentText_ = true;
+      if (c == '\n') textMod().queueChar('\r');
+      if (textMod().queueChar(c)) sentText_ = true;
     }
     return;
   }
@@ -127,7 +132,7 @@ void Transmitter::startTx() {
   if (tuning_) abortTx();
   if (txOn_) {
     stopping_ = false;
-    if (psk()) psk_.setIdleMode(PskModulator::Idle::Reversals);   // a stop had set it to run out
+    if (audio()) textMod().setIdleMode(TextModulator::Idle::Keepalive);   // a stop had set it to run out
     return;
   }
   stopping_ = false;
@@ -144,11 +149,11 @@ void Transmitter::startTx() {
   setPtt(true);
   txStart_ = std::chrono::steady_clock::now();
   lastTxActivity_ = txStart_;
-  if (psk()) {
-    psk_.setCarrier(pskCarrier_);
+  if (audio()) {
     psk_.setPreamble(cfg_.pskPreamble);
-    psk_.setIdleMode(PskModulator::Idle::Reversals);
-    psk_.restart();
+    textMod().setCarrier(pskCarrier_);
+    textMod().setIdleMode(TextModulator::Idle::Keepalive);
+    textMod().restart();
     attachAudio();
     txOn_ = true;
     return;
@@ -183,12 +188,12 @@ bool Transmitter::startTune() {
   mod_.clearQueue();
   mod_.setIdleMode(RttyModulator::Idle::Mark);
   keyer_.setDiddle(false);
-  if (psk()) {   // a steady carrier
-    psk_.clearQueue();
-    psk_.setCarrier(pskCarrier_);
+  if (audio()) {   // a steady carrier: in Olivia in the middle of the band
     psk_.setPreamble(0);
-    psk_.setIdleMode(PskModulator::Idle::Carrier);
-    psk_.restart();
+    textMod().clearQueue();
+    textMod().setCarrier(pskCarrier_);
+    textMod().setIdleMode(TextModulator::Idle::Carrier);
+    textMod().restart();
   }
   if (method() == TxConfig::Method::Afsk || monitorActive()) attachAudio();
   if (method() != TxConfig::Method::Afsk && method() != TxConfig::Method::CatText) keyer_.start();
@@ -210,7 +215,7 @@ void Transmitter::sendCwId() {
 }
 
 void Transmitter::beginCwId() {
-  double tone = cfg_.cwIdToneHz > 0 ? cfg_.cwIdToneHz : psk() ? pskCarrier_ : params_.markFreq;
+  double tone = cfg_.cwIdToneHz > 0 ? cfg_.cwIdToneHz : audio() ? pskCarrier_ : params_.markFreq;
   auto el = morseElements(cfg_.cwIdText, cfg_.cwIdWpm);
   float amp = method() == TxConfig::Method::Afsk ? cfg_.afskLevel : cfg_.monitorLevel;
   bool audio = method() == TxConfig::Method::Afsk || monitorActive();
@@ -239,7 +244,9 @@ void Transmitter::finishTx() {
   if (engine_) engine_->setTxSource(nullptr);
   mod_.clearQueue();     // anything queued after the stop (e.g. during the CW ID) must not leak into the next TX
   psk_.clearQueue();
-  psk_.setIdleMode(PskModulator::Idle::Silence);
+  psk_.setIdleMode(TextModulator::Idle::Silence);
+  olivia_.clearQueue();
+  olivia_.setIdleMode(TextModulator::Idle::Silence);
   keyer_.clearQueue();
   keyer_.stop();
   keyer_.setDiddle(cfg_.diddle);
@@ -260,10 +267,11 @@ void Transmitter::stopTx() {
   if (cwActive_) return;
   stopping_ = true;
   drainedAt_ = {};
-  if (psk()) {
-    // A second of steady carrier tells the far end the transmission is over; then the carrier runs out.
-    psk_.queueCarrier(cfg_.pskPostamble);
-    psk_.setIdleMode(PskModulator::Idle::Silence);
+  if (audio()) {
+    // PSK: a stretch of steady carrier tells the far end the transmission is over; then the
+    // carrier runs out. Olivia finishes its block and ends by itself.
+    if (psk()) psk_.queueCarrier(cfg_.pskPostamble);
+    textMod().setIdleMode(TextModulator::Idle::Silence);
     tick();
     return;
   }
@@ -276,6 +284,7 @@ void Transmitter::stopTx() {
 void Transmitter::cancelPending() {
   if (!txOn_ || tuning_) return;
   psk_.clearQueue();
+  olivia_.clearQueue();
   mod_.clearQueue();
   keyer_.clearQueue();
   { std::lock_guard<std::mutex> lk(catMu_); catPending_.clear(); }
@@ -288,6 +297,7 @@ void Transmitter::abortTx() {
   if (cwThread_.joinable()) cwThread_.join();
   mod_.clearQueue();
   psk_.clearQueue();
+  olivia_.clearQueue();
   keyer_.clearQueue();
   { std::lock_guard<std::mutex> lk(catMu_); catPending_.clear(); }
   if (method() == TxConfig::Method::CatText && rig_) rig_->stopText();
@@ -314,8 +324,8 @@ void Transmitter::tick() {
   uint8_t codes[64];
   size_t n = mod_.takeSentCodes(codes, sizeof codes);
   for (size_t i = 0; i < n; ++i) echoCode(codes[i]);
-  if (psk()) {
-    n = psk_.takeSentChars(codes, sizeof codes);
+  if (audio()) {
+    n = textMod().takeSentChars(codes, sizeof codes);
     if (n > 0 && events_) events_->push(TxEchoEvent{std::string(reinterpret_cast<const char*>(codes), n)});
   }
 
@@ -325,7 +335,7 @@ void Transmitter::tick() {
     bool done = false;
     switch (method()) {
       case TxConfig::Method::Afsk:
-        done = psk() ? psk_.pending() == 0 && !psk_.busy() : mod_.pending() == 0 && !mod_.busy();
+        done = audio() ? textMod().pending() == 0 && !textMod().busy() : mod_.pending() == 0 && !mod_.busy();
         if (done) {
           // Let the last stop bit and the envelope ramp reach the sound card.
           if (drainedAt_ == std::chrono::steady_clock::time_point{}) drainedAt_ = now;
@@ -383,7 +393,7 @@ void Transmitter::generate(float* out, size_t n) {
     return;
   }
   if (cwActive_) { cw_.generate(out, n); return; }
-  if (psk()) psk_.generate(out, n);
+  if (audio()) textMod().generate(out, n);
   else mod_.generate(out, n);
 }
 

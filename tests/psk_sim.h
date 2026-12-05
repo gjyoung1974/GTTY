@@ -1,4 +1,4 @@
-// PSK31 signal generator for the modem tests: Varicode, cosine-shaped phase reversals.
+// PSK31 / PSK63 signal generator for the modem tests: Varicode, cosine-shaped phase reversals.
 #pragma once
 #include <cmath>
 #include <string>
@@ -8,9 +8,10 @@
 
 namespace gtty {
 
-// Unit-amplitude BPSK31 at `carrierHz`: `preamble` reversals, the text, a steady carrier
-// as postamble, with 0.3 s of silence before and after.
-inline std::vector<float> modulatePsk31(const std::string& text, double carrierHz, double fs, int preamble = 32) {
+// Unit-amplitude BPSK at `carrierHz` and `baud`: `preamble` reversals, the text, a steady
+// carrier as postamble, with 0.3 s of silence before and after.
+inline std::vector<float> modulatePsk(const std::string& text, double carrierHz, double fs, int preamble = 32,
+                                      double baud = 31.25) {
   std::vector<int> bits(preamble, 0);
   for (unsigned char c : text) {
     const uint16_t code = varicode::encode(c);
@@ -19,7 +20,7 @@ inline std::vector<float> modulatePsk31(const std::string& text, double carrierH
     bits.push_back(0);
   }
   bits.insert(bits.end(), 32, 1);
-  const double spb = fs / 31.25;
+  const double spb = fs / baud;
   std::vector<float> out(static_cast<size_t>(fs * 0.3), 0.f);
   const size_t total = static_cast<size_t>(bits.size() * spb);
   double sign = 1.0;
@@ -36,6 +37,13 @@ inline std::vector<float> modulatePsk31(const std::string& text, double carrierH
   }
   out.insert(out.end(), static_cast<size_t>(fs * 0.3), 0.f);
   return out;
+}
+
+inline std::vector<float> modulatePsk31(const std::string& text, double carrierHz, double fs, int preamble = 32) {
+  return modulatePsk(text, carrierHz, fs, preamble, 31.25);
+}
+inline std::vector<float> modulatePsk63(const std::string& text, double carrierHz, double fs, int preamble = 32) {
+  return modulatePsk(text, carrierHz, fs, preamble, 62.5);
 }
 
 }  // namespace gtty

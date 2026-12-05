@@ -1,0 +1,59 @@
+// Olivia (Pawel Jalocha SP9VRC): the block code under the tones.
+// A block is 64 symbols and carries one 7-bit character per bit of a symbol (three
+// characters with 8 tones, five with 32). A character is one of 64 Walsh functions, or its
+// inverse, 64 values long: one value goes into each symbol of the block, moving up one bit
+// position from symbol to symbol, after a fixed pseudo-random sequence has inverted about
+// half of them. A symbol is sent as one tone, Gray coded so that the neighbouring tone is
+// one bit away. The receiver undoes the steps with a soft value per bit and a fast
+// Hadamard transform per character, whose peak names the character.
+#pragma once
+#include <cstdint>
+
+namespace gtty::olivia {
+
+constexpr int kBlockSymbols = 64;
+constexpr int kMaxBitsPerSymbol = 8;   // 256 tones
+
+struct Params {
+  int tones = 8;           // a power of two, 2..256
+  int bandwidthHz = 250;   // 125, 250, 500, 1000 or 2000
+
+  int bitsPerSymbol() const {
+    int b = 0;
+    while ((1 << (b + 1)) <= tones) ++b;
+    return b;
+  }
+  // The tones are as far apart as there are symbols in a second.
+  double baud() const { return static_cast<double>(bandwidthHz) / tones; }
+  double blockSeconds() const { return kBlockSymbols / baud(); }
+  // The tones sit evenly either side of the centre, half a spacing inside the band edges.
+  double toneHz(double centerHz, int tone) const { return centerHz + (tone - (tones - 1) / 2.0) * baud(); }
+};
+
+inline unsigned gray(unsigned binary) { return binary ^ (binary >> 1); }
+inline unsigned grayInverse(unsigned g) {
+  g ^= g >> 4;
+  g ^= g >> 2;
+  g ^= g >> 1;
+  return g & 0xFFu;
+}
+
+// `bitsPerSymbol` characters (7 bits each) into the 64 symbols of a block. A symbol is
+// sent on tone gray(symbol).
+void encodeBlock(const uint8_t* chars, int bitsPerSymbol, uint8_t symbols[kBlockSymbols]);
+
+struct BlockResult {
+  uint8_t chars[kMaxBitsPerSymbol] = {};
+  // How far the characters' peaks stand out of the rest of their transforms: about 2.5 on
+  // noise, where the "peak" is the largest of 64 random values, and tens on a clean signal.
+  float score = 0;
+};
+
+// The reverse. `soft` holds 64 x bitsPerSymbol values, symbol by symbol, positive for a 0
+// bit; `start` is the symbol the block begins with, the others following it cyclically.
+void decodeBlock(const float* soft, int start, int bitsPerSymbol, BlockResult& out);
+
+// In place, 64 values: out[j] = sum of in[i] * (-1)^popcount(j & ~i).
+void hadamard64(float* v);
+
+}  // namespace gtty::olivia

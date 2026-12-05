@@ -92,6 +92,16 @@ int main() {
   CHECK_EQ(again.tx.pskTxMode, std::string("PKTUSB"));
   CHECK(again.tx.txMode.empty());
   CHECK_EQ(again.tx.pskPreamble, 48);
+  // Every mode comes back as it was saved.
+  for (const auto& i : kModemTable) {
+    again.rxMode = i.mode;
+    again.save();
+    Settings back;
+    back.load();
+    CHECK(back.rxMode == i.mode);
+  }
+  again.rxMode = RxMode::Psk31;
+  again.save();
   Settings def;
   CHECK(def.loadProfile("Default"));
   CHECK_EQ(def.rtty.baud, 50.0);                       // the source is untouched
