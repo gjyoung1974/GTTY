@@ -59,9 +59,11 @@ int tonePresetIndex(double mark, double space) {
 
 std::vector<BandPreset> defaultBands() {
   // Centers of the customary RTTY segments (dial frequency, LSB/RTTY mode).
-  return {{"160m", 1838000},  {"80m", 3580000},   {"40m", 7040000},   {"30m", 10142000},
-          {"20m", 14080000},  {"17m", 18100000},  {"15m", 21080000},  {"12m", 24920000},
-          {"10m", 28080000},  {"6m", 50300000}};
+  // With them the customary PSK31 dial frequencies (USB; the activity sits 1 to 2 kHz above).
+  return {{"160m", 1838000, 0, 1838000},  {"80m", 3580000, 0, 3580000},   {"40m", 7040000, 0, 7070000},
+          {"30m", 10142000, 0, 10142000}, {"20m", 14080000, 0, 14070000}, {"17m", 18100000, 0, 18100000},
+          {"15m", 21080000, 0, 21070000}, {"12m", 24920000, 0, 24920000}, {"10m", 28080000, 0, 28120000},
+          {"6m", 50300000, 0, 50290000}};
 }
 
 std::vector<DecoderSlotSettings> defaultDecoderSettings() {
@@ -266,6 +268,8 @@ bool Settings::loadFrom(const std::string& path) {
   for (auto& b : bands) {
     b.hz = dbl(kf, "bands", b.label.c_str(), b.hz);
     b.lastHz = dbl(kf, "band_memory", b.label.c_str(), 0);
+    b.pskHz = dbl(kf, "bands_psk", b.label.c_str(), b.pskHz);
+    b.pskLastHz = dbl(kf, "band_memory_psk", b.label.c_str(), 0);
   }
 
   rtty.baud = dbl(kf, "rtty", "baud", rtty.baud);
@@ -281,6 +285,8 @@ bool Settings::loadFrom(const std::string& path) {
   squelch = static_cast<float>(dbl(kf, "rtty", "squelch", squelch));
   netTx = boolean(kf, "rtty", "net_tx", netTx);
   followRigSideband = boolean(kf, "rtty", "follow_sideband", followRigSideband);
+  rxMode = str(kf, "modem", "mode", "RTTY") == "PSK31" ? RxMode::Psk31 : RxMode::Rtty;
+  pskCarrierHz = dbl(kf, "psk", "carrier", pskCarrierHz);
   for (size_t i = 0; i < decoders.size(); ++i) {
     std::string k = std::to_string(i);
     auto& d = decoders[i];
@@ -309,6 +315,8 @@ bool Settings::loadFrom(const std::string& path) {
   tx.afskLevel = static_cast<float>(dbl(kf, "tx", "afsk_level", tx.afskLevel));
   tx.pttViaRig = boolean(kf, "tx", "ptt_via_rig", tx.pttViaRig);
   tx.txMode = str(kf, "tx", "tx_mode", tx.txMode);
+  tx.pskTxMode = str(kf, "tx", "psk_tx_mode", tx.pskTxMode);
+  tx.pskPreamble = integer(kf, "tx", "psk_preamble", tx.pskPreamble);
   tx.ltrsPreamble = integer(kf, "tx", "preamble", tx.ltrsPreamble);
   tx.pttLeadMs = integer(kf, "tx", "ptt_lead_ms", tx.pttLeadMs);
   autoRx = boolean(kf, "tx", "auto_rx", autoRx);
@@ -404,6 +412,8 @@ bool Settings::saveTo(const std::string& path) const {
   for (const auto& b : bands) {
     g_key_file_set_double(kf, "bands", b.label.c_str(), b.hz);
     if (b.lastHz > 0) g_key_file_set_double(kf, "band_memory", b.label.c_str(), b.lastHz);
+    g_key_file_set_double(kf, "bands_psk", b.label.c_str(), b.pskHz);
+    if (b.pskLastHz > 0) g_key_file_set_double(kf, "band_memory_psk", b.label.c_str(), b.pskLastHz);
   }
 
   g_key_file_set_double(kf, "rtty", "baud", rtty.baud);
@@ -419,6 +429,8 @@ bool Settings::saveTo(const std::string& path) const {
   g_key_file_set_double(kf, "rtty", "squelch", squelch);
   g_key_file_set_boolean(kf, "rtty", "net_tx", netTx);
   g_key_file_set_boolean(kf, "rtty", "follow_sideband", followRigSideband);
+  g_key_file_set_string(kf, "modem", "mode", rxMode == RxMode::Psk31 ? "PSK31" : "RTTY");
+  g_key_file_set_double(kf, "psk", "carrier", pskCarrierHz);
   for (size_t i = 0; i < decoders.size(); ++i) {
     std::string k = std::to_string(i);
     const auto& d = decoders[i];
@@ -447,6 +459,8 @@ bool Settings::saveTo(const std::string& path) const {
   g_key_file_set_double(kf, "tx", "afsk_level", tx.afskLevel);
   g_key_file_set_boolean(kf, "tx", "ptt_via_rig", tx.pttViaRig);
   g_key_file_set_string(kf, "tx", "tx_mode", tx.txMode.c_str());
+  g_key_file_set_string(kf, "tx", "psk_tx_mode", tx.pskTxMode.c_str());
+  g_key_file_set_integer(kf, "tx", "psk_preamble", tx.pskPreamble);
   g_key_file_set_integer(kf, "tx", "preamble", tx.ltrsPreamble);
   g_key_file_set_integer(kf, "tx", "ptt_lead_ms", tx.pttLeadMs);
   g_key_file_set_boolean(kf, "tx", "auto_rx", autoRx);

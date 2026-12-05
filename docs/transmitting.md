@@ -33,7 +33,7 @@ Many rigs with a built-in USB sound card present two serial ports. One carries C
 ## Sequencing
 
 - **Key PTT through the rig**: use Hamlib PTT (the method chosen under *Preferences → Rig*). Untick it to rely on VOX or an external keying interface.
-- **Rig mode on TX**: the mode to select when PTT is keyed. Leave it empty to leave the rig alone, or choose RTTY, RTTYR, LSB, USB, PKTLSB or PKTUSB. Use RTTY for FSK, a data mode or SSB for AFSK.
+- **Rig mode on TX**: the mode to select when PTT is keyed. Leave it empty to leave the rig alone, or choose RTTY, RTTYR, LSB, USB, PKTLSB or PKTUSB. Use RTTY for FSK, a data mode or SSB for AFSK. PSK31 has its own setting in the **PSK31** group of the same page, with the length of its preamble: see [Tuning](tuning.md#transmitting-psk31).
 - **LTRS preamble characters**: letters-shift characters sent before the text to let the far end's decoder lock. Two by default.
 - **PTT lead time**: the delay in milliseconds between keying PTT and the first character, so the rig's relays have settled. 100 ms by default.
 - **Diddle**: send LTRS while the transmitter is keyed and nothing is queued, so the signal keeps its bit clock and the far end keeps its lock. On by default.

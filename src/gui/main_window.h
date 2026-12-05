@@ -64,7 +64,19 @@ class MainWindow {
   void openRadioDecoder();
   // The radio's built-in decoder has the text slot after the engines and the vote.
   int radioSlot() const { return rx_.voteSlot() + 1; }
-  void applyRttyParams(bool resetAfc);
+  void applyRttyParams(bool resetAfc);   // the modem parameters of both modes, and the waterfall cursors
+  // PSK31 is being received instead of RTTY.
+  bool psk() const { return settings_.rxMode == RxMode::Psk31; }
+  const char* modeName() const { return psk() ? "PSK31" : "RTTY"; }
+  // Audio frequency of the signal tuned in: the RTTY mark, or the PSK31 carrier, as AFC has it.
+  double tunedAudioHz() const;
+  void setPskCarrier(double hz, bool resetAfc);
+  void updateModeUi();                   // show the controls and panes of the mode in use
+  // Change between RTTY and PSK31 (the Mode control, or a logger). False while transmitting.
+  bool setModem(RxMode m);
+  // The rig is in a mode PSK31 cannot be sent in (its FSK RTTY) and nothing changes that on TX.
+  bool rigModeWrongForPsk() const;
+  static void onModemNotify(GObject*, GParamSpec*, gpointer self);
   void syncControlsFromSettings();
   void poll();
   void handle(const Event& e);
@@ -351,6 +363,9 @@ class MainWindow {
   bool txSentAny_ = false;     // something was sent in this transmission (arms Auto RX)
   bool rxWhenTxEmpty_ = false; // a logger sent "^r": return to receive once the TX text has gone out
   GtkWidget* squelchScale_ = nullptr;
+  GtkWidget* modemDrop_ = nullptr;       // RTTY / PSK31
+  GtkWidget* rttyControls_ = nullptr;    // Baud and Shift/Tones: hidden in PSK31
+  GtkWidget* voteTitle_ = nullptr;       // header of the primary receive pane
   GtkWidget* baudDrop_ = nullptr;
   GtkWidget* shiftDrop_ = nullptr;
   GtkWidget* tonesDrop_ = nullptr;

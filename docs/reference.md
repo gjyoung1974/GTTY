@@ -65,7 +65,7 @@ nav_order: 16
 | **Station** | Callsign, name, QTH, grid; logbook and SCP paths; waterfall range and direction; font size; timestamps; session file; appearance |
 | **Cluster** | Host, port, login, commands; RTTY only, this band, maximum age |
 | **Callbook** | Service, username, password, auto-fill |
-| **Bands** | Dial frequency per band button |
+| **Bands** | Dial frequency per band button, for RTTY and for PSK31 |
 | **Integration** | WSJT-X UDP (GridTracker, QLog, KLog, Wavelog) host, port and what to exchange; XML-RPC bind address and port; logbook server (fllog, QLog) host and port; Xlog host and port; skimmer spot feed bind address and port; PSK Reporter |
 
 ## Defaults

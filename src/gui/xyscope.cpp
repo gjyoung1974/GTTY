@@ -15,7 +15,18 @@ XyScope::XyScope() {
 
 void XyScope::addPoints(const std::vector<ScopePoint>& pts) {
   for (const auto& p : pts) pts_.push_back(p);
-  while (pts_.size() > kMaxPoints) pts_.pop_front();
+  const size_t keep = mode_ == Mode::Phase ? kMaxVectors : kMaxPoints;
+  while (pts_.size() > keep) pts_.pop_front();
+  gtk_widget_queue_draw(area_);
+}
+
+void XyScope::setMode(Mode m) {
+  if (m == mode_) return;
+  mode_ = m;
+  pts_.clear();
+  gtk_widget_set_tooltip_text(area_, m == Mode::Phase
+      ? "Phase scope: a signal tuned in draws an upright line; a leaning one is off frequency, a fan is noise"
+      : nullptr);
   gtk_widget_queue_draw(area_);
 }
 
@@ -36,7 +47,17 @@ void XyScope::draw(GtkDrawingArea*, cairo_t* cr, int w, int h, gpointer p) {
   cairo_stroke(cr);
   // trace with fading persistence
   size_t n = self->pts_.size();
-  if (n > 1) {
+  if (self->mode_ == Mode::Phase) {
+    cairo_set_line_width(cr, 1.5);
+    size_t i = 0;
+    for (const auto& pt : self->pts_) {
+      double a = 0.1 + 0.9 * (static_cast<double>(++i) / n);
+      cairo_set_source_rgba(cr, 0.4, 1.0, 0.4, a);
+      cairo_move_to(cr, cx, cy);
+      cairo_line_to(cr, cx + std::clamp(pt.x, -1.f, 1.f) * r, cy - std::clamp(pt.y, -1.f, 1.f) * r);
+      cairo_stroke(cr);
+    }
+  } else if (n > 1) {
     cairo_set_line_width(cr, 1.2);
     size_t i = 0;
     for (auto it = self->pts_.begin(); std::next(it) != self->pts_.end(); ++it, ++i) {
@@ -53,6 +74,7 @@ void XyScope::draw(GtkDrawingArea*, cairo_t* cr, int w, int h, gpointer p) {
   cairo_set_source_rgba(cr, 1, 0.3, 0.3, 0.9);
   cairo_rectangle(cr, 4, h - 8, bw * std::clamp(self->mark_, 0.f, 1.f), 3);
   cairo_fill(cr);
+  if (self->mode_ == Mode::Phase) return;   // one signal level, no second channel
   cairo_set_source_rgba(cr, 0.3, 0.6, 1, 0.9);
   cairo_rectangle(cr, 4, h - 4, bw * std::clamp(self->space_, 0.f, 1.f), 3);
   cairo_fill(cr);

@@ -20,7 +20,10 @@ std::string adifRecord(const Qso& q, const std::string& myCall, const std::strin
   std::string time = q.timeUtc.size() >= 19 ? q.timeUtc.substr(11, 2) + q.timeUtc.substr(14, 2) + q.timeUtc.substr(17, 2) : "";
   f("call", q.call);
   f("gridsquare", q.grid);
-  f("mode", q.mode);
+  std::string mode, submode;
+  adifMode(q.mode, mode, submode);
+  f("mode", mode);
+  f("submode", submode);
   f("rst_sent", q.rstSent);
   f("rst_rcvd", q.rstRcvd);
   f("qso_date", date);

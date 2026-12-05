@@ -27,6 +27,8 @@ const double kBaudValues[] = {45.45, 50, 75, 100};
 const char* kShifts[] = {"170", "200", "425", "450", "850", nullptr};
 const char* kManualUrl = "https://github.com/gjyoung1974/GTTY/wiki";
 const double kShiftValues[] = {170, 200, 425, 450, 850};
+const char* kModems[] = {"RTTY", "PSK31", nullptr};
+const double kPskHalfWidthHz = Psk31Demod::kBaud / 2.0;   // the cursors mark the signal's edges
 
 int indexOf(const double* vals, int n, double v) {
   for (int i = 0; i < n; ++i) if (std::fabs(vals[i] - v) < 0.01) return i;
@@ -179,6 +181,7 @@ void MainWindow::buildUi(AdwApplication* app) {
   adw_application_window_set_content(ADW_APPLICATION_WINDOW(window_), toolbar);
 
   wf_.onClickTune = [this](double hz) {
+    if (psk()) { setPskCarrier(hz, true); return; }
     double half = settings_.rtty.shift / 2.0;
     double mark = settings_.rtty.reverse ? hz + half : hz - half;
     double lo = 100 + half, hi = Receiver::kInternalRate / 2 - 100 - half;
@@ -186,16 +189,23 @@ void MainWindow::buildUi(AdwApplication* app) {
     settings_.rtty.markFreq = std::round(mark);
     applyRttyParams(true);
   };
+  // A PSK31 signal is a few pixels wide and has to be tuned to within some 8 Hz: a click
+  // near one lands on its centre. Dragging places the cursor freely.
+  wf_.onClick = [this](double hz) {
+    if (psk()) setPskCarrier(wf_.signalCenterNear(hz), true);
+    else wf_.onClickTune(hz);
+  };
   wf_.onMiddleClick = [this](double hz) { toggleNotch(hz); };
   wf_.radioFrequency = [this](double audioHz) { return dialFreqHz() > 0 ? audioMarkRadioFrequency(audioHz) : -1.0; };
   wf_.onLabelClick = [this](double markHz, const std::string& call) { tuneToSkimmed(markHz, call); };
   wf_.onNudge = [this](double deltaHz) {
+    if (psk()) { setPskCarrier(settings_.pskCarrierHz + deltaHz / 5.0, true); return; }   // 2 Hz steps
     settings_.rtty.markFreq = std::round(settings_.rtty.markFreq + deltaHz);
     applyRttyParams(true);
   };
   wf_.onRightClickTune = [this](double hz) {
     if (!rig_.isOpen()) { toast("Rig not connected"); return; }
-    double delta = hz - settings_.rtty.centerFreq();
+    double delta = hz - (psk() ? settings_.pskCarrierHz : settings_.rtty.centerFreq());
     double f = rigState_.freqHz + (lsbLike() ? -delta : delta);
     rig_.setFreq(std::round(f));
     rx_.resetAfc();
@@ -403,6 +413,7 @@ GtkWidget* MainWindow::buildRxPanes() {
     bool isRadio = i == static_cast<size_t>(radioSlot());
     std::string title = isVote ? "Best guess (vote of the engines)" : isRadio ? "Radio (its built-in decoder)" : rx_.bank().slot(i).label;
     GtkWidget* label = gtk_label_new(title.c_str());
+    if (isVote) voteTitle_ = label;
     gtk_widget_add_css_class(label, "caption");
     gtk_widget_add_css_class(label, "dim-label");
     gtk_label_set_xalign(GTK_LABEL(label), 0.f);
@@ -537,10 +548,13 @@ void MainWindow::onBandClicked(GtkButton* b, gpointer p) {
   if (idx < 0 || idx >= static_cast<int>(self->settings_.bands.size())) return;
   // Return to where the dial last was on that band. A click on the band you
   // are already on goes to the preset, so the segment center is one more click away.
+  // Each mode has its own preset and its own memory: PSK31 is not where RTTY is.
   const BandPreset& band = self->settings_.bands[idx];
+  const double last = self->psk() ? band.pskLastHz : band.lastHz;
+  const double preset = self->psk() && band.pskHz > 0 ? band.pskHz : band.hz;
   bool onThisBand = bandForFrequency(self->dialFreqHz()) == band.label;
-  bool remembered = band.lastHz > 0 && bandForFrequency(band.lastHz) == band.label;
-  self->setDial(!onThisBand && remembered ? band.lastHz : band.hz);
+  bool remembered = last > 0 && bandForFrequency(last) == band.label;
+  self->setDial(!onThisBand && remembered ? last : preset);
 }
 
 void MainWindow::setDial(double hz) {
@@ -571,11 +585,11 @@ void MainWindow::updateBandHighlight() {
   if (band != bandMapBand_) { bandMapBand_ = band; bandMapDirty_ = true; }
   for (size_t i = 0; i < bandButtons_.size() && i < settings_.bands.size(); ++i) {
     bool on = !band.empty() && settings_.bands[i].label == band;
-    if (on) settings_.bands[i].lastHz = dialFreqHz();   // per-band memory for the band buttons
+    if (on) (psk() ? settings_.bands[i].pskLastHz : settings_.bands[i].lastHz) = dialFreqHz();   // per-band, per-mode memory for the band buttons
     if (on) gtk_widget_add_css_class(bandButtons_[i], "band-active");
     else gtk_widget_remove_css_class(bandButtons_[i], "band-active");
     char tip[48];
-    snprintf(tip, sizeof tip, "%.1f kHz", settings_.bands[i].hz / 1000.0);
+    snprintf(tip, sizeof tip, "%.1f kHz", (psk() && settings_.bands[i].pskHz > 0 ? settings_.bands[i].pskHz : settings_.bands[i].hz) / 1000.0);
     setTooltipIfChanged(bandButtons_[i], tip);
   }
 }
@@ -665,6 +679,15 @@ GtkWidget* MainWindow::buildControlRow() {
   gtk_box_append(GTK_BOX(row), clearTextBtn);
 
   group();
+  gtk_box_append(GTK_BOX(row), gtk_label_new("Mode"));
+  modemDrop_ = gtk_drop_down_new_from_strings(kModems);
+  gtk_widget_set_tooltip_text(modemDrop_, "RTTY or PSK31. The band buttons, the log and the rig mode on TX follow it");
+  g_signal_connect(modemDrop_, "notify::selected", G_CALLBACK(onModemNotify), this);
+  gtk_box_append(GTK_BOX(row), modemDrop_);
+  // The RTTY-only controls share a box, so PSK31 can put them away together.
+  rttyControls_ = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
+  gtk_box_append(GTK_BOX(row), rttyControls_);
+  row = rttyControls_;
   gtk_box_append(GTK_BOX(row), gtk_label_new("Baud"));
   baudDrop_ = gtk_drop_down_new_from_strings(kBauds);
   g_signal_connect(baudDrop_, "notify::selected", G_CALLBACK(onControlNotify), this);
@@ -940,8 +963,22 @@ void MainWindow::applyRttyParams(bool resetAfc) {
   rx_.configure(c);
   if (resetAfc) rx_.resetAfc();
   tx_.setParams(active);
-  wf_.setNominalTones(active.markFreq, active.spaceFreq());
-  wf_.setTones(active.markFreq, active.spaceFreq());
+  PskConfig pc = rx_.pskConfig();
+  pc.carrierHz = settings_.pskCarrierHz;
+  pc.afc = settings_.afc;
+  pc.squelch = settings_.squelch;
+  rx_.configurePsk(pc);
+  rx_.setMode(settings_.rxMode);
+  if (!tx_.transmitting()) tx_.setMode(settings_.rxMode);
+  if (!tx_.transmitting() || !settings_.netTx) tx_.setPskCarrier(pc.carrierHz);
+  wf_.setCarrierMode(psk());
+  if (psk()) {
+    wf_.setNominalTones(pc.carrierHz - kPskHalfWidthHz, pc.carrierHz + kPskHalfWidthHz);
+    wf_.setTones(pc.carrierHz - kPskHalfWidthHz, pc.carrierHz + kPskHalfWidthHz);
+  } else {
+    wf_.setNominalTones(active.markFreq, active.spaceFreq());
+    wf_.setTones(active.markFreq, active.spaceFreq());
+  }
   wf_.setRange(settings_.waterfallLoHz, settings_.waterfallHiHz);
   updateWaterfallDirection();
   if (tonesDrop_) {
@@ -952,8 +989,70 @@ void MainWindow::applyRttyParams(bool resetAfc) {
   }
 }
 
+double MainWindow::tunedAudioHz() const {
+  return (psk() ? settings_.pskCarrierHz : activeRtty().markFreq) + primaryAfc_;
+}
+
+void MainWindow::setPskCarrier(double hz, bool resetAfc) {
+  const double edge = 100 + kPskHalfWidthHz;
+  settings_.pskCarrierHz = std::round(std::clamp(hz, edge, Receiver::kInternalRate / 2 - edge));
+  applyRttyParams(resetAfc);
+}
+
+// The controls and panes that belong to one mode only. The RTTY engines, their vote and
+// the Skimmer rest in PSK31, where one decoder prints in the primary pane.
+void MainWindow::updateModeUi() {
+  const bool p = psk();
+  gtk_widget_set_visible(rttyControls_, !p);
+  gtk_widget_set_visible(atcCheck_, !p);
+  gtk_widget_set_visible(revCheck_, !p);
+  setTooltipIfChanged(tuneButton_, p ? "Key the transmitter with a steady carrier to set the drive: PSK31 wants no ALC action at all. Switches off after the time-out set in Preferences → Transmit"
+                                     : "Key the transmitter with a steady mark tone to set drive and ALC; switches off after the time-out set in Preferences → Transmit");
+  setTooltipIfChanged(netCheck_, p ? "Transmit where AFC has the received signal" : "Transmit on the AFC-tracked receive tones");
+  scope_.setMode(p ? XyScope::Mode::Phase : XyScope::Mode::Xy);
+  if (voteTitle_) gtk_label_set_text(GTK_LABEL(voteTitle_), p ? "PSK31" : "Best guess (vote of the engines)");
+  if (engineRow_) gtk_widget_set_visible(engineRow_, !p);
+  updateWaterfallDirection();
+}
+
+bool MainWindow::rigModeWrongForPsk() const {
+  return rigState_.connected && (rigState_.mode == "RTTY" || rigState_.mode == "RTTYR") && settings_.tx.pskTxMode.empty();
+}
+
+bool MainWindow::setModem(RxMode m) {
+  if (m == settings_.rxMode) return true;
+  if (tx_.transmitting()) { toast("Stop transmitting first"); return false; }
+  // The dial stays where it is: a signal found off its usual segment is still there. The
+  // band buttons go to the new mode's frequencies from now on.
+  settings_.rxMode = m;
+  // A word or line begun in one mode is not finished by the other.
+  for (auto& w : rxWord_) w.clear();
+  rxLine_.clear();
+  pskrRxText_.clear();
+  primaryAfc_ = 0;
+  applyRttyParams(true);
+  syncControlsFromSettings();
+  applyDecoderSettings();
+  updateDupe();
+  bandMapDirty_ = true;   // dupes are per mode
+  if (psk() && rigModeWrongForPsk())
+    toast("PSK31 needs the rig in USB or a data mode; it is in " + rigState_.mode);
+  return true;
+}
+
+void MainWindow::onModemNotify(GObject*, GParamSpec*, gpointer p) {
+  auto* self = static_cast<MainWindow*>(p);
+  if (self->suppressControlEvents_) return;
+  const RxMode m = gtk_drop_down_get_selected(GTK_DROP_DOWN(self->modemDrop_)) == 1 ? RxMode::Psk31 : RxMode::Rtty;
+  if (self->setModem(m)) return;
+  self->suppressControlEvents_ = true;
+  gtk_drop_down_set_selected(GTK_DROP_DOWN(self->modemDrop_), self->psk() ? 1 : 0);
+  self->suppressControlEvents_ = false;
+}
+
 void MainWindow::syncControlsFromSettings() {
   suppressControlEvents_ = true;
+  gtk_drop_down_set_selected(GTK_DROP_DOWN(modemDrop_), psk() ? 1 : 0);
   gtk_drop_down_set_selected(GTK_DROP_DOWN(baudDrop_), indexOf(kBaudValues, 4, settings_.rtty.baud));
   gtk_drop_down_set_selected(GTK_DROP_DOWN(shiftDrop_), indexOf(kShiftValues, 5, settings_.rtty.shift));
   gtk_drop_down_set_selected(GTK_DROP_DOWN(tonesDrop_), tonePresetIndex(settings_.rtty.markFreq, settings_.rtty.spaceFreq()));
@@ -970,6 +1069,7 @@ void MainWindow::syncControlsFromSettings() {
     setTooltipIfChanged(macroButtons_[i], settings_.macros[i].text.c_str());
   }
   suppressControlEvents_ = false;
+  updateModeUi();
 }
 
 void MainWindow::onControlChanged(GtkWidget*, gpointer p) {
@@ -1100,9 +1200,9 @@ void MainWindow::handle(const Event& e) {
     wf_.setTransmitting(tx_.transmitting() || (rigState_.connected && rigState_.ptt));
     wf_.addSpectrum(s->db, s->binHz);
   } else if (auto* sc = std::get_if<ScopeEvent>(&e)) {
-    if (sc->slot == 0) scope_.addPoints(sc->points);
+    if (sc->slot == Receiver::kStatusSlot) scope_.addPoints(sc->points);
   } else if (auto* st = std::get_if<DemodStatusEvent>(&e)) {
-    if (st->slot == 0) {
+    if (st->slot == Receiver::kStatusSlot) {
       primaryAfc_ = st->status.afcOffsetHz;
       char buf[64];
       snprintf(buf, sizeof buf, "AFC %+.0f Hz%s", std::round(st->status.afcOffsetHz) + 0.0, st->status.squelched ? "  SQL" : "");
@@ -1112,8 +1212,13 @@ void MainWindow::handle(const Event& e) {
       gtk_widget_queue_draw(qualityBar_);
       updateQualityTooltip();
       scope_.setLevels(st->status.markLevel, st->status.spaceLevel);
-      const RttyParams active = activeRtty();
-      wf_.setTones(active.markFreq + primaryAfc_, active.spaceFreq() + primaryAfc_);
+      if (psk()) {
+        const double c = settings_.pskCarrierHz + primaryAfc_;
+        wf_.setTones(c - kPskHalfWidthHz, c + kPskHalfWidthHz);
+      } else {
+        const RttyParams active = activeRtty();
+        wf_.setTones(active.markFreq + primaryAfc_, active.spaceFreq() + primaryAfc_);
+      }
     }
   } else if (auto* lv = std::get_if<LevelEvent>(&e)) {
     gtk_level_bar_set_value(GTK_LEVEL_BAR(levelBar_), std::clamp(lv->rxPeak, 0.f, 1.f));
@@ -1128,7 +1233,7 @@ void MainWindow::handle(const Event& e) {
     // The rig changed sideband (or came, or went): the tones follow it.
     if (sidebandSwap() != sidebandSwapped_) {
       applyRttyParams(true);
-      toast(sidebandSwapped_ ? "Rig on the upper sideband: mark and space swapped" : "Mark and space as configured");
+      if (!psk()) toast(sidebandSwapped_ ? "Rig on the upper sideband: mark and space swapped" : "Mark and space as configured");
     }
     if (wasConnected != rigState_.connected) updateRigControls();
   } else if (auto* ptt = std::get_if<PttEvent>(&e)) {
@@ -1155,7 +1260,7 @@ void MainWindow::handle(const Event& e) {
 }
 
 bool MainWindow::lsbLike() const {
-  if (!rigState_.connected) return true;
+  if (!rigState_.connected) return !psk();   // PSK31 is worked on the upper sideband
   const std::string& m = rigState_.mode;
   return m == "LSB" || m == "RTTY" || m == "PKTLSB" || m == "CWR";
 }
@@ -1359,9 +1464,16 @@ void MainWindow::clearText() {
 
 void MainWindow::startTx() {
   if (tx_.transmitting() && !tx_.stopping()) return;
+  if (psk() && !tx_.transmitting()) {
+    // PSK31 is audio whatever RTTY is keyed with: without an output device nothing goes out.
+    if (!engine_.outputOpen()) { toast("PSK31 needs an audio output device (Preferences → Audio)"); return; }
+    if (rigModeWrongForPsk())
+      toast("The rig is in " + rigState_.mode + ", which takes no audio: set USB or a data mode, or a rig mode on TX for PSK31 in Preferences → Transmit");
+  }
   RttyParams p = activeRtty();
   if (settings_.netTx) p.markFreq += primaryAfc_;
   tx_.setParams(p);
+  tx_.setPskCarrier(settings_.pskCarrierHz + (settings_.netTx ? primaryAfc_ : 0.0));
   txSentAny_ = false;
   txEmptySince_ = 0;
   tx_.startTx();
@@ -1616,7 +1728,7 @@ bool MainWindow::rxTokenAt(GtkTextView* view, double x, double y, GtkTextIter* s
 
 gboolean MainWindow::onRxQueryTooltip(GtkWidget* view, int x, int y, gboolean keyboard, GtkTooltip* tip, gpointer p) {
   auto* self = static_cast<MainWindow*>(p);
-  if (keyboard) return FALSE;
+  if (keyboard || self->psk()) return FALSE;   // Varicode has no shifts to lose
   GtkTextIter a, b;
   std::string word;
   if (!self->rxTokenAt(GTK_TEXT_VIEW(view), x, y, &a, &b, &word)) return FALSE;
@@ -1653,6 +1765,7 @@ void MainWindow::prepareOtherShift(GtkTextView* view, double x, double y) {
   }
   for (GtkWidget* v : rxViews_)
     if (v) gtk_text_view_set_extra_menu(GTK_TEXT_VIEW(v), nullptr);
+  if (psk()) return;   // Varicode has no shifts to lose
   GtkTextIter a, b;
   std::string word;
   if (!rxTokenAt(view, x, y, &a, &b, &word)) return;
@@ -1702,7 +1815,7 @@ void MainWindow::onCallChanged(GtkEditable*, gpointer p) {
 void MainWindow::updateDupe() {
   std::string call = upper(gtk_editable_get_text(GTK_EDITABLE(callEntry_)));
   std::string band = bandForFrequency(dialFreqHz());
-  bool dupe = !call.empty() && log_.isDupe(call, band, "RTTY");
+  bool dupe = !call.empty() && log_.isDupe(call, band, modeName());
   gtk_label_set_text(GTK_LABEL(dupeLabel_), dupe ? "DUPE" : "");
   if (!call.empty() && scp_.loaded() && call.size() >= 3) {
     auto partials = scp_.partials(call, 12);
@@ -1718,6 +1831,7 @@ void MainWindow::logQso() {
   if (q.call.empty()) { toast("No callsign to log"); return; }
   q.freqHz = dialFreqHz();
   q.band = bandForFrequency(q.freqHz);
+  q.mode = modeName();
   q.rstSent = gtk_editable_get_text(GTK_EDITABLE(rstSEntry_));
   q.rstRcvd = gtk_editable_get_text(GTK_EDITABLE(rstREntry_));
   q.exchRcvd = gtk_editable_get_text(GTK_EDITABLE(exchEntry_));
@@ -2133,11 +2247,16 @@ void MainWindow::applyDecoderSettings() {
     }
   }
   if (rxPanes_[radioSlot()]) gtk_widget_set_visible(rxPanes_[radioSlot()], settings_.radioDecoderEnabled);
+  if (psk()) {   // one decoder, one pane; the radio's own decoder reads RTTY
+    if (GtkWidget* vote = rxPanes_[rx_.voteSlot()]) gtk_widget_set_visible(vote, TRUE);
+  }
   rx_.setSkimmer(settings_.skimmerEnabled, settings_.waterfallLoHz, settings_.waterfallHiHz, settings_.skimmerStepHz);
   if (skimmerAction_) g_simple_action_set_state(skimmerAction_, g_variant_new_boolean(settings_.skimmerEnabled));
   if (!settings_.skimmerEnabled || !settings_.skimmerWaterfallCalls) { wf_.clearCallLabels(); wfLabels_.clear(); }
-  if (!settings_.skimmerEnabled) { skim_.clear(); skimDirty_ = true; }
-  gtk_label_set_text(GTK_LABEL(skimStatus_), settings_.skimmerEnabled ? "listening across the passband" : "skimmer off (menu or Preferences → Decoders)");
+  if (psk()) { wf_.clearCallLabels(); wfLabels_.clear(); }
+  if (!settings_.skimmerEnabled || psk()) { skim_.clear(); skimDirty_ = true; }
+  gtk_label_set_text(GTK_LABEL(skimStatus_), psk() ? "the Skimmer reads RTTY only"
+                     : settings_.skimmerEnabled ? "listening across the passband" : "skimmer off (menu or Preferences → Decoders)");
 }
 
 void MainWindow::onModeNotify(GObject* drop, GParamSpec*, gpointer p) {
@@ -2207,7 +2326,7 @@ void MainWindow::labelSkimmed(const std::string& text, double markHz) {
   K kind = K::Normal;
   if (!my.empty() && upper(recent).find(my) != std::string::npos) kind = K::ToMe;
   else if (cq) kind = K::Cq;
-  else if (log_.isOpen() && log_.isDupe(call, bandForFrequency(dialFreqHz()), "RTTY")) kind = K::Dupe;
+  else if (log_.isOpen() && log_.isDupe(call, bandForFrequency(dialFreqHz()), modeName())) kind = K::Dupe;
   int64_t now = g_get_monotonic_time();
   auto it = wfLabels_.find(call);
   if (it != wfLabels_.end() && it->second.kind == static_cast<int>(kind) && std::fabs(it->second.markHz - markHz) < 30 &&
@@ -2290,8 +2409,8 @@ void MainWindow::pskReportRx(char c) {
   if (pskrRxText_.back() != ' ' || tx_.transmitting()) return;
   std::string call = spottableCall(pskrRxText_, settings_.myCall);
   if (call.empty()) return;
-  double rf = audioMarkRadioFrequency(activeRtty().markFreq + primaryAfc_);
-  if (rf > 0) pskr_.add(call, rf, "RTTY", static_cast<uint32_t>(g_get_real_time() / G_USEC_PER_SEC));
+  double rf = audioMarkRadioFrequency(tunedAudioHz());
+  if (rf > 0) pskr_.add(call, rf, modeName(), static_cast<uint32_t>(g_get_real_time() / G_USEC_PER_SEC));
 }
 
 void MainWindow::ageSkim() {
@@ -2347,7 +2466,7 @@ void MainWindow::rebuildSkimList() {
     gtk_list_box_row_set_child(GTK_LIST_BOX_ROW(row), box);
     g_object_set_data(G_OBJECT(row), "skim-index", GINT_TO_POINTER(static_cast<int>(i)));
     if (!shownCall.empty() && log_.isOpen()) {
-      if (log_.isDupe(shownCall, bandForFrequency(dialFreqHz()), "RTTY")) gtk_widget_add_css_class(row, "spot-dupe");
+      if (log_.isDupe(shownCall, bandForFrequency(dialFreqHz()), modeName())) gtk_widget_add_css_class(row, "spot-dupe");
       else if (log_.find(shownCall).empty()) gtk_widget_add_css_class(row, "spot-new");
     }
     gtk_widget_set_tooltip_text(row, inAudio ? "Click: tune the decoders to this signal and take the callsign"
@@ -2495,7 +2614,7 @@ void MainWindow::rebuildBandMap() {
     gtk_list_box_row_set_child(GTK_LIST_BOX_ROW(row), box);
     g_object_set_data(G_OBJECT(row), "spot-index", GINT_TO_POINTER(static_cast<int>(i)));
     if (log_.isOpen()) {
-      if (log_.isDupe(s.call, spotBand, "RTTY")) gtk_widget_add_css_class(row, "spot-dupe");
+      if (log_.isDupe(s.call, spotBand, modeName())) gtk_widget_add_css_class(row, "spot-dupe");
       else if (log_.find(s.call).empty()) gtk_widget_add_css_class(row, "spot-new");
     }
     gtk_widget_set_tooltip_text(row, "Click: QSY to the spot and take the callsign");
@@ -2582,9 +2701,11 @@ void MainWindow::sendCwId() {
 
 void MainWindow::startTune() {
   if (tx_.transmitting() && !tx_.tuning()) { toast("Stop transmitting first"); return; }
+  if (psk() && !engine_.outputOpen()) { toast("PSK31 needs an audio output device (Preferences → Audio)"); return; }
   RttyParams p = activeRtty();
   if (settings_.netTx) p.markFreq += primaryAfc_;
   tx_.setParams(p);
+  tx_.setPskCarrier(settings_.pskCarrierHz + (settings_.netTx ? primaryAfc_ : 0.0));
   if (!tx_.startTune()) toast("Tune failed");
 }
 
@@ -2844,13 +2965,29 @@ xmlrpc::Value MainWindow::rpcDispatch(const std::string& m, const std::vector<xm
   }
   if (m == "fldigi.terminate") return V::nil();
 
-  if (m == "modem.get_name" || m == "modem.get_mode") return V::string("RTTY");   // get_mode: the ADIF mode
-  if (m == "modem.get_submode") return V::string("");
-  if (m == "modem.get_names") return V::array({V::string("RTTY")});
-  if (m == "modem.set_by_name") return V::string("RTTY");
+  // The modem by fldigi's names: RTTY and BPSK31. get_mode and get_submode are ADIF's.
+  if (m == "modem.get_name") return V::string(fldigiModemName(settings_.rxMode));
+  if (m == "modem.get_mode" || m == "modem.get_submode") {
+    std::string mode, submode;
+    adifMode(modeName(), mode, submode);
+    return V::string(m == "modem.get_mode" ? mode : submode);
+  }
+  if (m == "modem.get_names") return V::array({V::string(fldigiModemName(RxMode::Rtty)), V::string(fldigiModemName(RxMode::Psk31))});
+  if (m == "modem.set_by_name") {   // returns the name it had
+    const std::string old = fldigiModemName(settings_.rxMode), want = upper(arg(0).asString());
+    if (want == "RTTY") setModem(RxMode::Rtty);
+    else if (want == "BPSK31" || want == "PSK31") setModem(RxMode::Psk31);
+    else throw std::runtime_error("No such modem: " + arg(0).asString());
+    return V::string(old);
+  }
   if (m == "modem.get_id") return V::integer(0);
-  if (m == "modem.get_bandwidth") return V::integer(static_cast<int>(settings_.rtty.shift));
-  if (m == "modem.get_afc_search_range") return V::integer(static_cast<int>(settings_.afcRangeHz));
+  if (m == "modem.get_bandwidth") return V::integer(psk() ? 31 : static_cast<int>(settings_.rtty.shift));
+  if (m == "modem.get_afc_search_range") return V::integer(static_cast<int>(psk() ? rx_.pskConfig().afcRangeHz : settings_.afcRangeHz));
+  if (psk() && m == "modem.get_carrier") return V::integer(static_cast<int64_t>(std::lround(tunedAudioHz())));
+  if (psk() && (m == "modem.set_carrier" || m == "modem.inc_carrier")) {
+    setPskCarrier(m == "modem.inc_carrier" ? settings_.pskCarrierHz + arg(0).asDouble() : arg(0).asDouble(), true);
+    return V::integer(static_cast<int64_t>(std::lround(settings_.pskCarrierHz)));
+  }
   if (m == "modem.get_carrier") return V::integer(static_cast<int64_t>(std::lround(settings_.rtty.centerFreq() + primaryAfc_)));
   if (m == "modem.set_carrier" || m == "modem.inc_carrier") {
     double center = m == "modem.inc_carrier" ? settings_.rtty.centerFreq() + arg(0).asDouble() : arg(0).asDouble();
@@ -2939,8 +3076,9 @@ xmlrpc::Value MainWindow::rpcDispatch(const std::string& m, const std::vector<xm
   // (its mark), not the dial, as text in kHz. TLF takes it for the rig's frequency and
   // CQRLOG logs it.
   if (m == "log.get_frequency") {
-    double hz = markRadioFrequency(dialFreqHz(), rigState_.connected ? rigState_.mode : "", lsbLike(),
-                                   activeRtty().markFreq, primaryAfc_);
+    double hz = psk() ? audioMarkRadioFrequency(tunedAudioHz())   // the carrier's
+                      : markRadioFrequency(dialFreqHz(), rigState_.connected ? rigState_.mode : "", lsbLike(),
+                                           activeRtty().markFreq, primaryAfc_);
     char buf[32];
     snprintf(buf, sizeof buf, "%.3f", hz / 1000.0);
     return V::string(buf);
@@ -3015,18 +3153,18 @@ void MainWindow::gtSendStatus() {
   if (!gt_.isOpen()) return;
   WsjtxStatus st;
   st.dialFreqHz = static_cast<uint64_t>(std::llround(dialFreqHz()));
-  st.mode = "RTTY";
-  st.txMode = "RTTY";
+  st.mode = modeName();
+  st.txMode = modeName();
   st.dxCall = upper(gtk_editable_get_text(GTK_EDITABLE(callEntry_)));
   st.report = gtk_editable_get_text(GTK_EDITABLE(rstSEntry_));
   st.transmitting = tx_.transmitting();
   st.txEnabled = st.transmitting;
   st.decoding = !st.transmitting;
-  st.rxDf = static_cast<uint32_t>(std::lround(activeRtty().markFreq + primaryAfc_));
+  st.rxDf = static_cast<uint32_t>(std::lround(tunedAudioHz()));
   st.txDf = st.rxDf;
   st.deCall = settings_.myCall;
   st.deGrid = settings_.myGrid;
-  std::string key = std::to_string(st.dialFreqHz) + "|" + st.dxCall + "|" + (st.transmitting ? "T" : "R") + "|" + std::to_string(st.rxDf / 10);
+  std::string key = st.mode + "|" + std::to_string(st.dialFreqHz) + "|" + st.dxCall + "|" + (st.transmitting ? "T" : "R") + "|" + std::to_string(st.rxDf / 10);
   int64_t now = g_get_monotonic_time();
   if (key == gtLastStatusKey_ && now - gtLastStatus_ < 15 * G_USEC_PER_SEC) return;
   gtLastStatusKey_ = key;
@@ -3049,10 +3187,11 @@ void MainWindow::gtReportLine(const std::string& line) {
     WsjtxDecode d;
     d.timeMsSinceMidnightUtc = wsjtx::msSinceMidnightUtc(nowUnix);
     float q = 0;
-    if (rx_.bank().size() > 0) q = rx_.bank().slot(0).demod->status().quality;
+    if (psk()) q = quality_;
+    else if (rx_.bank().size() > 0) q = rx_.bank().slot(0).demod->status().quality;
     d.snr = static_cast<int32_t>(std::lround(q * 30.0f - 15.0f));
-    d.deltaFreq = static_cast<uint32_t>(std::lround(activeRtty().markFreq + primaryAfc_));
-    d.mode = "RTTY";
+    d.deltaFreq = static_cast<uint32_t>(std::lround(tunedAudioHz()));
+    d.mode = modeName();
     // Shape it like a WSJT-X message so GridTracker's parser finds the call and grid.
     d.message = (toMe ? my : std::string("CQ")) + " " + call + (grid.empty() ? "" : " " + grid);
     gt_.send(wsjtx::encodeDecode(gt_.id(), d));

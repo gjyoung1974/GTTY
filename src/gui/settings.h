@@ -10,6 +10,7 @@
 
 #include "core/macros.h"
 #include "core/modem/rtty_demodulator.h"
+#include "core/receiver.h"
 #include "core/rig/rig_control.h"
 #include "core/rtty_params.h"
 #include "core/transmitter.h"
@@ -28,6 +29,8 @@ struct BandPreset {
   std::string label;  // "20m"
   double hz;          // typical RTTY dial frequency
   double lastHz = 0;  // where the dial last was on this band (0 = not visited yet)
+  double pskHz = 0;      // typical PSK31 dial frequency (upper sideband)
+  double pskLastHz = 0;  // where the dial last was on this band in PSK31
 };
 std::vector<BandPreset> defaultBands();
 
@@ -75,6 +78,9 @@ struct Settings {
   double manualDialHz = 14080000;  // used for band/GridTracker/logging when no rig is connected
   int rigFilterHz = 0;             // receiver filter width to select when the rig connects (0 = leave)
   std::vector<BandPreset> bands = defaultBands();
+  // What is being received: RTTY, or PSK31 (receive only so far)
+  RxMode rxMode = RxMode::Rtty;
+  double pskCarrierHz = 1500;      // audio frequency the PSK31 decoder is tuned to
   // rtty / demod
   RttyParams rtty;
   bool afc = true;
