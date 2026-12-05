@@ -1,7 +1,7 @@
 // TX pipeline: text -> Baudot codes -> one of several keying back ends
 // (AFSK audio, FSK via UART / DTR / RTS, or the rig's own CAT text keyer),
-// with PTT sequencing through Hamlib. In PSK31 the text goes out in Varicode
-// as audio, whatever keying method RTTY uses.
+// with PTT sequencing through Hamlib. In PSK and Olivia the text goes out as audio
+// (Varicode on a carrier, or Olivia's tones), whatever keying method RTTY uses.
 #pragma once
 #include <functional>
 #include <atomic>
@@ -15,6 +15,7 @@
 #include "core/events.h"
 #include "core/modem/cw.h"
 #include "core/modem/modem_mode.h"
+#include "core/modem/olivia_modulator.h"
 #include "core/modem/psk_modulator.h"
 #include "core/modem/rtty_modulator.h"
 #include "core/rig/fsk_keyer.h"
@@ -32,9 +33,9 @@ struct TxConfig {
   float afskLevel = 0.5f;     // 0..1
   bool pttViaRig = true;      // key PTT through the rig backend (CAT, or DTR/RTS on the rig's port); else VOX / external
   std::string txMode;         // rig mode to select on TX start (empty = leave)
-  std::string pskTxMode;      // the same for PSK31, which needs USB or a data mode
-  int pskPreamble = 32;       // PSK31: phase reversals before the text, for the far end to lock on
-  int pskPostamble = 32;      // PSK31: symbols of steady carrier after it, which close its squelch
+  std::string pskTxMode;      // the same for PSK and Olivia, which need USB or a data mode
+  int pskPreamble = 32;       // PSK: phase reversals before the text, for the far end to lock on
+  int pskPostamble = 32;      // PSK: symbols of steady carrier after it, which close its squelch
   int ltrsPreamble = 2;       // LTRS characters before the text
   int pttLeadMs = 100;        // delay between PTT on and first character
   // TX monitor for the FSK / CAT keying methods: an AFSK copy of what is being
@@ -60,10 +61,10 @@ class Transmitter : private TxSource {
   bool configure(const TxConfig& cfg, const RttyParams& params, std::string& err);
   const TxConfig& config() const { return cfg_; }
   void setParams(const RttyParams& p);
-  // RTTY or PSK31. A transmission in progress is aborted.
+  // Any of the modes. A transmission in progress is aborted.
   void setMode(ModemMode m);
   ModemMode mode() const { return mode_; }
-  void setPskCarrier(double hz);   // audio frequency of the PSK31 carrier
+  void setPskCarrier(double hz);   // audio frequency of the PSK carrier, or of the middle of Olivia's band
 
   void sendText(const std::string& text);  // queues (may be called before startTx)
   void startTx();
@@ -98,10 +99,14 @@ class Transmitter : private TxSource {
   void echoCode(uint8_t code);
   void pumpCatText();
   bool keyedCwId() const;        // CW ID goes out by keying PTT (non-AFSK methods)
-  bool psk() const { return mode_ == ModemMode::Psk31; }
-  // The keying method in use: PSK31 is audio whatever RTTY is keyed with.
-  TxConfig::Method method() const { return psk() ? TxConfig::Method::Afsk : cfg_.method; }
-  const std::string& rigTxMode() const { return psk() ? cfg_.pskTxMode : cfg_.txMode; }
+  bool psk() const { return isPsk(mode_); }
+  bool audio() const { return isAudioMode(mode_); }   // PSK or Olivia
+  // The modulator of the audio mode in use.
+  TextModulator& textMod() { return isOlivia(mode_) ? static_cast<TextModulator&>(olivia_) : psk_; }
+  const TextModulator& textMod() const { return isOlivia(mode_) ? static_cast<const TextModulator&>(olivia_) : psk_; }
+  // The keying method in use: PSK and Olivia are audio whatever RTTY is keyed with.
+  TxConfig::Method method() const { return audio() ? TxConfig::Method::Afsk : cfg_.method; }
+  const std::string& rigTxMode() const { return audio() ? cfg_.pskTxMode : cfg_.txMode; }
   void attachAudio();            // make this the sound card's TX source at its sample rate
   void beginCwId();
   void finishTx();               // PTT off, restore rig mode, idle
@@ -114,6 +119,7 @@ class Transmitter : private TxSource {
   RttyModulator mod_;
   ModemMode mode_ = ModemMode::Rtty;
   PskModulator psk_;
+  OliviaModulator olivia_;
   double pskCarrier_ = 1500.0;
   std::string activeTxMode_;              // the rig mode this transmission selected, to undo it
   CwTone cw_;

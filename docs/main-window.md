@@ -83,9 +83,9 @@ The pane is cleared when the transmitter returns to receive unless *Clear the TX
 
 ## Band buttons
 
-One button per band from 160 m to 6 m, each tuned to the customary RTTY segment, or in PSK31 to the customary PSK31 frequency (14.070 MHz on 20 m). The current band is highlighted. With a rig connected the button QSYs the rig; without one it sets the manual dial frequency. Edit the frequencies under *Preferences → Bands*. Hovering a button shows its frequency.
+One button per band from 160 m to 6 m, each tuned to the customary RTTY segment, or in PSK and Olivia to the customary PSK frequency (14.070 MHz on 20 m). The current band is highlighted. With a rig connected the button QSYs the rig; without one it sets the manual dial frequency. Edit the frequencies under *Preferences → Bands*. Hovering a button shows its frequency.
 
-Each band remembers where the dial last was, for RTTY and for PSK31 separately and across restarts, and its button returns you there. Click the button of the band you are already on to go to the preset frequency instead.
+Each band remembers where the dial last was, for RTTY and for PSK and Olivia separately and across restarts, and its button returns you there. Click the button of the band you are already on to go to the preset frequency instead.
 
 ## Modem-only view
 
@@ -120,7 +120,7 @@ The controls sit in one row when the window is wide enough and wrap onto further
 | **Tune** | Key a steady mark tone to set the drive level; switches off after the configured time-out |
 | **Abort** | Drop PTT immediately and discard unsent text (**Esc**) |
 | **Clear text** | Clear the receive and transmit panes (**Ctrl+K**) |
-| **Mode** | **RTTY** or **PSK31**. The band buttons, the log and the rig mode on TX follow it: see [Tuning](tuning.md#psk31) |
+| **Mode** | **RTTY**, **PSK31**, **PSK63** or one of seven **OLIVIA** modes (tones/bandwidth). The band buttons, the log and the rig mode on TX follow it: see [Tuning](tuning.md#psk31-and-psk63) and [Olivia](tuning.md#olivia) |
 | **Baud** | 45.45, 50, 75 or 100 baud |
 | **Shift/Tones ⋮** | Opens **Shift** (170, 200, 425, 450 or 850 Hz) and **Tones** (mark/space presets; *Custom* when the tones were set freely in Preferences). The menu closes when a value is chosen |
 | **AFC** | Automatic frequency control follows the signal within the AFC range |
@@ -130,7 +130,7 @@ The controls sit in one row when the window is wide enough and wrap onto further
 | **Auto RX** | Return to receive automatically once the transmit buffer has been empty for the configured delay |
 | **Auto CQ** | Repeat the CQ macro with a pause between calls until a callsign is entered. Not shown in modem-only view, where the logger sends the CQs |
 
-In PSK31 the row shows only what applies: **Baud**, **Shift/Tones**, **ATC** and **Rev** are put away. **Tune** keys a steady carrier and **Net** transmits where AFC has the received signal.
+In PSK and Olivia the row shows only what applies: **Baud**, **Shift/Tones**, **ATC** and **Rev** are put away. **Tune** keys a steady carrier and **Net** transmits where AFC has the received signal.
 
 ## Status line
 

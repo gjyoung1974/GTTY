@@ -1,6 +1,7 @@
-// Where a narrow signal sits in a power spectrum: for tuning to a PSK31 signal that was
-// clicked near. The strongest bin will not do: an idling PSK31 signal is two lines 31 Hz
-// apart with nothing between them, and its carrier is the middle of the two.
+// Where a narrow signal sits in a power spectrum: for tuning to a PSK signal that was
+// clicked near. The strongest bin will not do: an idling PSK signal is two lines one
+// symbol rate apart (31 Hz in PSK31) with nothing between them, and its carrier is the
+// middle of the two.
 #pragma once
 #include <algorithm>
 #include <cmath>
@@ -28,11 +29,12 @@ inline double spectralCentroid(const std::vector<float>& power, double binHz, do
 
 // The centre of the signal nearest `hz`: a wide look to find it, then narrower ones that
 // leave its neighbours out. `noiseFloor` is the noise power per bin; only what stands
-// 3 dB above it counts.
-inline double signalCenterNear(const std::vector<float>& power, double binHz, double hz, float noiseFloor) {
+// 3 dB above it counts. `widthHz` is how wide the signal is: its symbol rate.
+inline double signalCenterNear(const std::vector<float>& power, double binHz, double hz, float noiseFloor,
+                               double widthHz = 31.25) {
   const float floor = 2.f * noiseFloor;
-  double c = spectralCentroid(power, binHz, hz, 40.0, floor);
-  for (int i = 0; i < 3; ++i) c = spectralCentroid(power, binHz, c, 25.0, floor);
+  double c = spectralCentroid(power, binHz, hz, 1.28 * widthHz, floor);
+  for (int i = 0; i < 3; ++i) c = spectralCentroid(power, binHz, c, 0.8 * widthHz, floor);
   return c;
 }
 

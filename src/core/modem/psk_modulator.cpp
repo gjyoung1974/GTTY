@@ -32,7 +32,7 @@ int PskModulator::nextBit() {
   }
   sendingChar_.store(false);
   switch (static_cast<Idle>(idle_.load())) {
-    case Idle::Reversals: return 0;
+    case Idle::Keepalive: return 0;
     case Idle::Carrier: return 1;
     default: return -1;
   }
@@ -44,7 +44,7 @@ void PskModulator::nextSymbol() {
   else if (shape_ == Shape::RampUp) on_ = true;
   else if (shape_ == Shape::RampDown) on_ = false;
 
-  const double spb = fs_.load() / kBaud;
+  const double spb = fs_.load() / baud_.load();
   const int bit = nextBit();
   if (bit < 0) {
     shape_ = on_ ? Shape::RampDown : Shape::Off;
