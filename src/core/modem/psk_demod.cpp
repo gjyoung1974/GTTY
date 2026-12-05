@@ -16,13 +16,13 @@ constexpr double kAfcGain = 0.05;      // fraction of the frequency error correc
 constexpr float kAfcMinQuality = 0.2f; // below this the phase steps are noise: hold the frequency
 }  // namespace
 
-Psk31Demod::Psk31Demod(const PskConfig& c) : cfg_(c) {
+PskDemod::PskDemod(const PskConfig& c) : cfg_(c) {
   design();
   reset();
 }
 
-void Psk31Demod::configure(const PskConfig& c) {
-  const bool redesign = c.sampleRate != cfg_.sampleRate;
+void PskDemod::configure(const PskConfig& c) {
+  const bool redesign = c.sampleRate != cfg_.sampleRate || c.baud != cfg_.baud;
   const bool moved = c.carrierHz != cfg_.carrierHz;
   cfg_ = c;
   if (redesign) { design(); reset(); }
@@ -30,12 +30,14 @@ void Psk31Demod::configure(const PskConfig& c) {
   afcOffset_ = std::clamp(afcOffset_, -cfg_.afcRangeHz, cfg_.afcRangeHz);
 }
 
-void Psk31Demod::design() {
-  decim_ = std::max(1, static_cast<int>(std::lround(cfg_.sampleRate / (kBaud * kSps))));
-  // Stage 1: Hann-windowed sinc, cut off at 80 Hz, eight decimated samples long.
+void PskDemod::design() {
+  decim_ = std::max(1, static_cast<int>(std::lround(cfg_.sampleRate / (cfg_.baud * kSps))));
+  baud_ = cfg_.sampleRate / (decim_ * kSps);
+  // Stage 1: Hann-windowed sinc, cut off at 2.56 times the symbol rate (80 Hz in PSK31),
+  // eight decimated samples long.
   const int n1 = decim_ * 8;
   taps1_.assign(n1, 0.f);
-  const double fc = 80.0 / cfg_.sampleRate;
+  const double fc = 2.56 * baud_ / cfg_.sampleRate;
   double sum = 0;
   for (int i = 0; i < n1; ++i) {
     const double t = i - (n1 - 1) / 2.0;
@@ -59,7 +61,7 @@ void Psk31Demod::design() {
   delay2_.assign(n2, cf{});
 }
 
-void Psk31Demod::reset() {
+void PskDemod::reset() {
   std::fill(delay1_.begin(), delay1_.end(), cf{});
   std::fill(delay2_.begin(), delay2_.end(), cf{});
   pos1_ = pos2_ = 0;
@@ -76,9 +78,9 @@ void Psk31Demod::reset() {
   scope_.clear();
 }
 
-void Psk31Demod::resetAfc() { afcOffset_ = 0; }
+void PskDemod::resetAfc() { afcOffset_ = 0; }
 
-void Psk31Demod::process(const float* in, size_t n) {
+void PskDemod::process(const float* in, size_t n) {
   const size_t n1 = delay1_.size();
   for (size_t i = 0; i < n; ++i) {
     phase_ += kTwoPi * (cfg_.carrierHz + afcOffset_) / cfg_.sampleRate;
@@ -97,7 +99,7 @@ void Psk31Demod::process(const float* in, size_t n) {
   }
 }
 
-void Psk31Demod::decimated(cf x) {
+void PskDemod::decimated(cf x) {
   const size_t n2 = delay2_.size();
   delay2_[pos2_] = x;
   pos2_ = (pos2_ + 1) % n2;
@@ -128,7 +130,7 @@ void Psk31Demod::decimated(cf x) {
   symbol(z);
 }
 
-void Psk31Demod::symbol(cf z) {
+void PskDemod::symbol(cf z) {
   const cf d = z * std::conj(prev_);
   prev_ = z;
   const float mag = std::abs(z);
@@ -143,7 +145,7 @@ void Psk31Demod::symbol(cf z) {
 
   if (cfg_.afc && quality_ >= kAfcMinQuality) {
     double err = bit ? phi : (phi > 0 ? phi - M_PI : phi + M_PI);   // -pi/2..pi/2
-    afcOffset_ += kAfcGain * err * kBaud / kTwoPi;
+    afcOffset_ += kAfcGain * err * baud_ / kTwoPi;
     afcOffset_ = std::clamp(afcOffset_, -cfg_.afcRangeHz, cfg_.afcRangeHz);
   }
 
@@ -160,7 +162,7 @@ void Psk31Demod::symbol(cf z) {
   if (onChar) onChar(static_cast<char>(c));
 }
 
-DemodStatus Psk31Demod::status() const {
+DemodStatus PskDemod::status() const {
   DemodStatus s;
   s.afcOffsetHz = afcOffset_;
   s.quality = quality_;
@@ -170,7 +172,7 @@ DemodStatus Psk31Demod::status() const {
   return s;
 }
 
-void Psk31Demod::takeScope(std::vector<ScopePoint>& out) {
+void PskDemod::takeScope(std::vector<ScopePoint>& out) {
   out.insert(out.end(), scope_.begin(), scope_.end());
   scope_.clear();
 }

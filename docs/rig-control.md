@@ -66,7 +66,7 @@ The radio's USB port presents two serial ports (a CP2105). Interface 00 (`/dev/t
 
 **True FSK**: *Preferences → Transmit*, method **FSK via DTR**, FSK serial device `/dev/ttyUSB1`, Rig mode on TX **RTTY** (RTTY-L). On the radio set RTTY SHIFT PORT = DTR, POLARITY TX = NOR, MARK FREQUENCY 2125, SHIFT 170. Flip gtty's **Invert FSK polarity** if the far end prints garbage. Receive in RTTY-L with gtty's **Rev** off, or in RTTY-U (Hamlib "RTTYR") with Rev on.
 
-**PSK31**: put the radio in DATA-U (Hamlib "PKTUSB") for receive and transmit and feed the USB codec; the keying method does not matter, PSK31 is always audio. Set the drive with **Tune** so the ALC does not move at all.
+**PSK31, PSK63 and Olivia**: put the radio in DATA-U (Hamlib "PKTUSB") for receive and transmit and feed the USB codec; the keying method does not matter, these modes are always audio. Set the drive with **Tune** so the ALC does not move at all.
 
 **AFSK instead**: the FT-710 ignores audio input in RTTY mode, so use Rig mode on TX **PKTUSB** (DATA-U) with Rev on, or **LSB** with Rev off, and feed the USB codec. Keep the ALC just barely moving.
 

@@ -577,12 +577,12 @@ void showPrefsDialog(GtkWidget* parent, Settings& s, std::function<void()> onApp
     pr->txMode = combo(g2, "Rig mode on TX", {"(leave)", "RTTY", "RTTYR", "LSB", "USB", "PKTLSB", "PKTUSB"}, modeSel);
     pr->preamble = spin(g2, "LTRS preamble characters", 0, 10, 1, s.tx.ltrsPreamble);
     pr->pttLead = spin(g2, "PTT lead time (ms)", 0, 1000, 10, s.tx.pttLeadMs);
-    // PSK31 goes out as audio whatever the keying method above, at the AFSK level.
-    GtkWidget* gp = group(pg, "PSK31");
+    // PSK and Olivia go out as audio whatever the keying method above, at the AFSK level.
+    GtkWidget* gp = group(pg, "PSK and Olivia");
     int pskModeSel = 0;
     for (int i = 0; i < 7; ++i) if (s.tx.pskTxMode == modes[i]) pskModeSel = i;
     pr->pskTxMode = combo(gp, "Rig mode on TX", {"(leave)", "RTTY", "RTTYR", "LSB", "USB", "PKTLSB", "PKTUSB"}, pskModeSel);
-    pr->pskPreamble = spin(gp, "Preamble (phase reversals)", 8, 128, 1, s.tx.pskPreamble);
+    pr->pskPreamble = spin(gp, "PSK preamble (phase reversals)", 8, 128, 1, s.tx.pskPreamble);
     GtkWidget* g3 = group(pg, "After transmitting");
     pr->autoRx = toggle(g3, "Auto RX", s.autoRx,
                         "Return to receive once the TX buffer has been empty for the delay below. Off: stay keyed and idle until RX is pressed");
@@ -677,7 +677,7 @@ void showPrefsDialog(GtkWidget* parent, Settings& s, std::function<void()> onApp
     GtkWidget* g = group(pg, "Band button dial frequencies (kHz)");
     for (const auto& b : s.bands)
       pr->bandRows.push_back(spin(g, b.label.c_str(), 100, 500000, 0.5, b.hz / 1000.0, 1));
-    GtkWidget* gpsk = group(pg, "In PSK31 (kHz, upper sideband)");
+    GtkWidget* gpsk = group(pg, "In PSK and Olivia (kHz, upper sideband)");
     for (const auto& b : s.bands)
       pr->pskBandRows.push_back(spin(gpsk, b.label.c_str(), 100, 500000, 0.5, b.pskHz / 1000.0, 1));
   }

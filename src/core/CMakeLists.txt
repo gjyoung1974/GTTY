@@ -14,6 +14,9 @@ add_library(gttycore STATIC
   modem/varicode.cpp
   modem/psk_demod.cpp
   modem/psk_modulator.cpp
+  modem/olivia.cpp
+  modem/olivia_modulator.cpp
+  modem/olivia_demod.cpp
   audio/audio_engine.cpp
   audio/wav_file.cpp
   rig/rig_control.cpp
