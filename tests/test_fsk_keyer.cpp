@@ -34,6 +34,21 @@ std::vector<uint8_t> readFor(int fd, int ms, size_t want = SIZE_MAX) {
   }
   return got;
 }
+
+// What arrives until `last` does, or for `ms` at most: for something that is due but
+// whose moment depends on how fast the machine is (the riscv64 tests run under emulation).
+std::vector<uint8_t> readUntil(int fd, int ms, uint8_t last) {
+  std::vector<uint8_t> got;
+  auto until = std::chrono::steady_clock::now() + std::chrono::milliseconds(ms);
+  while (got.empty() || got.back() != last) {
+    auto left = std::chrono::duration_cast<std::chrono::milliseconds>(until - std::chrono::steady_clock::now()).count();
+    if (left <= 0) break;
+    auto more = readFor(fd, static_cast<int>(left), 1);
+    if (more.empty()) break;
+    got.insert(got.end(), more.begin(), more.end());
+  }
+  return got;
+}
 }  // namespace
 
 int main() {
@@ -96,7 +111,7 @@ int main() {
     CHECK(!k.busy());
     // Text goes out between the diddles, whole and in order.
     for (uint8_t c : {uint8_t{0x01}, uint8_t{0x02}, uint8_t{0x03}}) k.sendCode(c);
-    got = readFor(master, 500);
+    got = readUntil(master, 3000, 0x03);
     std::vector<uint8_t> text;
     for (uint8_t c : got) if (c != 0x1f) text.push_back(c);
     CHECK(text == std::vector<uint8_t>({0x01, 0x02, 0x03}));
@@ -105,7 +120,7 @@ int main() {
     k.sendCode(0x0a);
     k.stop();
     CHECK(!k.active());
-    got = readFor(master, 300);
+    got = readUntil(master, 3000, 0x0a);
     CHECK(!got.empty() && got.back() == 0x0a);
     CHECK(readFor(master, 150).empty());
 

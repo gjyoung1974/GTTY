@@ -33,12 +33,43 @@ inline std::vector<float> modulate(const std::string& text, const RttyParams& p,
 }
 
 // Adds white noise for a given SNR in a 3 kHz bandwidth (contest convention).
+// Gaussian noise that is the same on every platform. std::normal_distribution is not:
+// the standard leaves its method open, so libstdc++ (Linux) and libc++ (macOS) turn one
+// seed into two different noises, and limits measured with one (so many errors, so many
+// stray characters) do not hold with the other. This is libstdc++'s method (Marsaglia's
+// polar method on 32-bit draws), so the numbers measured on Linux stay as they were.
+class GaussianNoise {
+ public:
+  explicit GaussianNoise(float sigma) : sigma_(sigma) {}
+  float operator()(std::mt19937& rng) {
+    if (have_) { have_ = false; return saved_ * sigma_ + 0.f; }   // + 0: no negative zero, as with a mean of 0
+    float x, y, r2;
+    do {
+      x = static_cast<float>(2.0f * unit(rng) - 1.0);
+      y = static_cast<float>(2.0f * unit(rng) - 1.0);
+      r2 = x * x + y * y;
+    } while (r2 > 1.0 || r2 == 0.0);
+    const float mult = std::sqrt(-2 * std::log(r2) / r2);
+    saved_ = x * mult;
+    have_ = true;
+    return y * mult * sigma_ + 0.f;
+  }
+
+ private:
+  static float unit(std::mt19937& rng) {   // [0, 1)
+    const float u = static_cast<float>(rng()) / 4294967296.0f;
+    return u < 1.0f ? u : std::nextafter(1.0f, 0.0f);
+  }
+  float sigma_, saved_ = 0.f;
+  bool have_ = false;
+};
+
 inline void addNoise(std::vector<float>& x, double snrDb, double fs, unsigned seed) {
   double sigPow = 0.5;  // unit-amplitude tone
   double noiseDensity = sigPow / std::pow(10.0, snrDb / 10.0) / 3000.0;  // per Hz
   double sigma = std::sqrt(noiseDensity * fs / 2.0);
   std::mt19937 rng(seed);
-  std::normal_distribution<float> n(0.f, static_cast<float>(sigma));
+  GaussianNoise n(static_cast<float>(sigma));
   for (auto& v : x) v += n(rng);
 }
 

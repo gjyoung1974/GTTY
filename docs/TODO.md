@@ -170,11 +170,17 @@ ADIF. Missing:
 
 Written on 2026-12-05. What is ticked has run on GitHub's runners (#85).
 
-- [ ] **macOS arm64: `test_ml` and `test_olivia` fail** in the `test-macos`
-      job, on `main` as well: `test_ml.cpp:221` (more characters printed than
-      allowed) and `test_olivia.cpp:254` (a stray block). They pass on Linux
-      on x86_64, arm64 and riscv64. The job is not among those a release
-      waits for, so nothing has stopped on it.
+- [x] **macOS arm64: `test_ml` and `test_olivia` failed** in the `test-macos`
+      job, on `main` as well. The tests' noise came from
+      `std::normal_distribution`, which libc++ and libstdc++ compute
+      differently, so limits measured on Linux were tried against another
+      noise on macOS. `GaussianNoise` in `tests/rtty_sim.h` is the same
+      everywhere, and bit for bit what libstdc++ gave, so no number measured on
+      Linux moved.
+- [x] `test_fsk_keyer` failed now and then under riscv64 emulation: it gave a
+      queued character 300 ms to arrive. It waits for the character now.
+- [x] `brew update` not answering for a tap no longer fails the macOS jobs, and
+      a newer push cancels the run before it (not on `main` or a tag).
 - [x] **Integration tests in CI.** `tlf_integration`, `cqrlog_integration`,
       `log_forwarding`, `online_logs` and `spot_feed` run on every push in the
       `test` job, under Xvfb with `rigctld` and PulseAudio's null output (a
