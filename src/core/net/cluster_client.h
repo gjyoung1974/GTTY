@@ -9,6 +9,8 @@
 #include <thread>
 #include <vector>
 
+#include "core/modem/modem_mode.h"
+
 namespace gtty {
 
 struct Spot {
@@ -31,6 +33,10 @@ std::string toDisplayText(const std::string& in);
 // True if the spot is plausibly RTTY: the comment mentions RTTY, or it names no
 // other mode and the frequency lies in a customary RTTY/digital segment.
 bool looksLikeRtty(const Spot& s);
+// The same for the kind of mode in use. PSK: the comment mentions PSK, or it names no other
+// mode and the frequency is within a few kHz of where PSK is worked. Olivia and Contestia
+// have no segment of their own: only a spot that names one of them is theirs.
+bool spotMatchesMode(const Spot& s, ModemKind kind);
 
 struct ClusterConfig {
   bool enabled = false;

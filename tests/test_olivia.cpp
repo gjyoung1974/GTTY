@@ -6,6 +6,7 @@
 #include <thread>
 
 #include "check.h"
+#include "core/dsp/signal_center.h"
 #include "core/dsp/spectrum.h"
 #include "core/log/adif.h"
 #include "core/modem/olivia.h"
@@ -21,9 +22,10 @@ namespace {
 // What the modulator sends for `text`, with half a second of silence before it and
 // `tailSeconds` after it.
 std::vector<float> modulateOlivia(const std::string& text, const olivia::Params& p, double centerHz, double fs,
-                                  double tailSeconds, bool edgeTones = true) {
+                                  double tailSeconds, bool edgeTones = true, bool reverse = false) {
   OliviaModulator m(fs);
   m.setParams(p);
+  m.setReverse(reverse);
   m.setCarrier(centerHz);
   m.setAmplitude(1.f);
   m.setEdgeTones(edgeTones);
@@ -68,6 +70,7 @@ OliviaConfig configFor(const olivia::Params& p, double centerHz) {
   OliviaConfig c;
   c.tones = p.tones;
   c.bandwidthHz = p.bandwidthHz;
+  c.contestia = p.contestia;
   c.centerHz = centerHz;
   return c;
 }
@@ -119,7 +122,7 @@ int main() {
     // The transform: a Walsh function in, one value out.
     float v[64];
     for (int t = 0; t < 64; ++t) v[t] = __builtin_parity(21u & ~static_cast<unsigned>(t) & 63u) ? -1.f : 1.f;
-    olivia::hadamard64(v);
+    olivia::hadamard(v, 64);
     for (int j = 0; j < 64; ++j) CHECK_EQ(v[j], j == 21 ? 64.f : 0.f);
   }
 
@@ -132,21 +135,42 @@ int main() {
     CHECK_EQ(p.toneHz(1500, 0), 1500 - 109.375);   // half a spacing inside the band edge
     CHECK_EQ(p.toneHz(1500, 7), 1500 + 109.375);
     CHECK_EQ((olivia::Params{32, 1000}).bitsPerSymbol(), 5);
-    int n = 0;
+    int n = 0, nc = 0;
     for (const auto& i : kModemTable) {
       if (i.kind != ModemKind::Olivia) continue;
-      ++n;
       CHECK(isOlivia(i.mode) && isAudioMode(i.mode) && !isPsk(i.mode));
       CHECK_EQ(modemWidthHz(i.mode), static_cast<double>(i.bandwidthHz));
-      CHECK(std::string(i.adifMode) == "OLIVIA");
-      CHECK_EQ(std::string(i.name), "OLIVIA " + std::to_string(i.tones) + "/" + std::to_string(i.bandwidthHz));
-      CHECK_EQ(std::string(i.adifSubmode), std::string(i.name));
+      const std::string by = std::to_string(i.tones) + "/" + std::to_string(i.bandwidthHz);
+      if (i.variant) {   // Contestia: an ADIF mode (cut to eight letters) and no submodes
+        ++nc;
+        CHECK(isContestia(i.mode));
+        CHECK(std::string(i.adifMode) == "CONTESTI");
+        CHECK_EQ(std::string(i.name), "CONTESTIA " + by);
+        CHECK_EQ(std::string(i.adifSubmode), std::string(""));
+      } else {
+        ++n;
+        CHECK(!isContestia(i.mode));
+        CHECK(std::string(i.adifMode) == "OLIVIA");
+        CHECK_EQ(std::string(i.name), "OLIVIA " + by);
+        CHECK_EQ(std::string(i.adifSubmode), std::string(i.name));
+      }
     }
     CHECK_EQ(n, 7);
+    CHECK_EQ(nc, 7);
+    // fldigi's numbers for the modes (modem.get_id), from its globals.h.
+    CHECK_EQ(modemInfo(ModemMode::Rtty).fldigiId, 110);
+    CHECK_EQ(modemInfo(ModemMode::Psk31).fldigiId, 59);
+    CHECK_EQ(modemInfo(ModemMode::Qpsk31).fldigiId, 72);
+    CHECK_EQ(modemInfo(ModemMode::Olivia8_250).fldigiId, 98);
+    CHECK_EQ(modemInfo(ModemMode::Contestia4_250).fldigiId, 4);
+    for (const auto& a : kModemTable)
+      for (const auto& b : kModemTable) CHECK(&a == &b || a.fldigiId != b.fldigiId);
     ModemMode m = ModemMode::Rtty;
     CHECK(modemFromName("olivia 8/250", m) && m == ModemMode::Olivia8_250);
     CHECK(modemFromName("OLIVIA-32/1K", m) && m == ModemMode::Olivia32_1000);
     CHECK(!modemFromName("OLIVIA", m));
+    CHECK(modemFromName("contestia 8/250", m) && m == ModemMode::Contestia8_250);
+    CHECK(modemFromName("Cont-16/1K", m) && m == ModemMode::Contestia16_1000);
     CHECK(isAudioMode(ModemMode::Psk31) && !isAudioMode(ModemMode::Rtty));
     CHECK_EQ(modemWidthHz(ModemMode::Psk63), 62.5);
   }
@@ -157,12 +181,13 @@ int main() {
   // Every mode, clean, from the modulator to the demodulator.
   for (const auto& i : kModemTable) {
     if (i.kind != ModemKind::Olivia) continue;
-    const olivia::Params p{i.tones, i.bandwidthHz};
+    const olivia::Params p{i.tones, i.bandwidthHz, i.variant};
+    const std::string want = i.variant ? "CQ DE W1AW K" : brief;   // Contestia has capitals only
     DemodStatus st;
     std::string got = decodeOlivia(modulateOlivia(brief, p, 1500, 12000, holdTail(p)), 12000, configFor(p, 1500), &st);
-    if (got != brief) std::fprintf(stderr, "%s: got \"%s\"\n", i.name, got.c_str());
-    CHECK(got == brief);   // nothing before it, nothing after it
-    CHECK_EQ(st.chars, brief.size());
+    if (got != want) std::fprintf(stderr, "%s: got \"%s\"\n", i.name, got.c_str());
+    CHECK(got == want);   // nothing before it, nothing after it
+    CHECK_EQ(st.chars, want.size());
   }
 
   const olivia::Params p8{8, 250};
@@ -250,6 +275,169 @@ int main() {
     CHECK(decodeOlivia(modulateOlivia(text, olivia::Params{4, 250}, 1500, 12000, 0.0), 12000, cfg, nullptr, true).empty());
     CHECK(decodeOlivia(modulateOlivia(text, olivia::Params{16, 500}, 1500, 12000, 0.0), 12000, cfg, nullptr, true).empty());
   }
+  // Contestia. The three vectors are what fldigi 4.2.13's encoder gives.
+  {
+    const uint8_t cq8[32] = {5, 0, 1, 7, 3, 6, 2, 3, 1, 1, 0, 6, 3, 0, 0, 2, 7, 1, 6, 1, 2, 1, 5, 1, 6, 0, 5, 2, 3, 5, 5, 4};
+    const uint8_t de32[32] = {20, 0,  8,  19, 31, 22, 3, 28, 24, 20, 16, 8, 5,  30, 17, 24,
+                              25, 3,  7,  19, 12, 1,  31, 18, 26, 2,  3,  6, 15, 1,  20, 21};
+    const uint8_t k4[32] = {2, 2, 1, 1, 0, 1, 3, 1, 2, 3, 0, 3, 1, 0, 2, 1, 0, 3, 1, 2, 1, 1, 3, 2, 2, 1, 3, 0, 3, 3, 3, 1};
+    uint8_t sym[32];
+    olivia::encodeBlock(reinterpret_cast<const uint8_t*>("CQ "), 3, sym, true);
+    CHECK(std::memcmp(sym, cq8, 32) == 0);
+    olivia::encodeBlock(reinterpret_cast<const uint8_t*>("de W1"), 5, sym, true);
+    CHECK(std::memcmp(sym, de32, 32) == 0);
+    olivia::encodeBlock(reinterpret_cast<const uint8_t*>("k\r"), 2, sym, true);
+    CHECK(std::memcmp(sym, k4, 32) == 0);
+    // Its character set: capitals for small letters, a question mark for what it lacks.
+    for (int c = 32; c < 127; ++c) {
+      const int back = olivia::contestiaChar(olivia::contestiaCode(static_cast<uint8_t>(c)));
+      const int want = c >= 'a' && c <= 'z' ? c - 32 : c > 'Z' ? '?' : c;
+      CHECK_EQ(back, want);
+    }
+    CHECK_EQ(static_cast<int>(olivia::contestiaChar(olivia::contestiaCode('\r'))), static_cast<int>('\r'));
+    CHECK_EQ(static_cast<int>(olivia::contestiaChar(olivia::contestiaCode(8))), 8);
+
+    // In noise, and not read as Olivia nor Olivia as Contestia.
+    const olivia::Params c8{8, 250, true};
+    const std::string upper = "CQ CQ CQ DE W1AW W1AW W1AW PSE K";
+    int err = 0, extra = 0;
+    for (unsigned seed = 1; seed <= 3; ++seed) {
+      auto x = modulateOlivia(upper, c8, 1500, 12000, holdTail(c8));
+      addNoise(x, -8.0, 12000, seed);
+      const std::string got = decodeOlivia(x, 12000, configFor(c8, 1500));
+      err += errors(upper, got);
+      extra += static_cast<int>(got.size()) - static_cast<int>(upper.size());
+    }
+    std::printf("Contestia 8/250 SNR -8 dB: %d character errors in %zu, %d characters too many\n", err, 3 * upper.size(), extra);
+    CHECK(err == 0);
+    CHECK(extra <= 3);   // a block of the noise before the signal can pass with it: one block here
+    CHECK(decodeOlivia(modulateOlivia(upper, c8, 1500, 12000, 0.0), 12000, cfg, nullptr, true).empty());
+    CHECK(decodeOlivia(modulateOlivia(text, p8, 1500, 12000, 0.0), 12000, configFor(c8, 1500), nullptr, true).empty());
+  }
+
+  // The lower sideband turns the tones upside down: read with `reverse`, and not without.
+  // (A signal sent the right way up and received on the other sideband is the same thing.)
+  // Upside down, the Gray code has one bit of every symbol wrong, which is one character
+  // of every block: the rest reads, so the text is garbled and not absent.
+  for (bool contestia : {false, true}) {
+    const olivia::Params p{8, 250, contestia};
+    const std::string want = contestia ? "CQ DE W1AW K" : brief;
+    OliviaConfig c = configFor(p, 1500);
+    auto x = modulateOlivia(brief, p, 1500, 12000, holdTail(p), true, true);
+    CHECK(decodeOlivia(x, 12000, c, nullptr, true) != want);
+    c.reverse = true;
+    CHECK(decodeOlivia(x, 12000, c) == want);
+    CHECK(decodeOlivia(modulateOlivia(brief, p, 1500, 12000, holdTail(p)), 12000, c, nullptr, true) != want);
+  }
+
+  // How long the text is held back: by two blocks, one or none after the end of a block.
+  // Whatever the setting, a transmission is printed from its first block on.
+  {
+    auto x = modulateOlivia(text, p8, 1500, 12000, 0.0);   // cut off at its last sample
+    size_t before = text.size() + 1;
+    for (int hold : {0, 1, 2}) {
+      OliviaConfig c = cfg;
+      c.holdBlocks = hold;
+      const std::string got = decodeOlivia(x, 12000, c);
+      std::printf("Olivia 8/250 held back by %d block(s): %zu of %zu characters at the end of the signal\n", hold, got.size(), text.size());
+      CHECK(text.compare(0, got.size(), got) == 0);
+      CHECK(got.size() < before);   // each block of hold is three characters later
+      before = got.size();
+      CHECK(decodeOlivia(x, 12000, c, nullptr, true) == text);
+    }
+  }
+
+  // A block cut short (the transmitter keyed, the recording at its end): finish() prints
+  // what stands out of it, and nothing of a block that had barely begun.
+  {
+    const std::string twelve = "ABCDEFGHIJKL";   // four blocks of 8/250
+    auto x = modulateOlivia(twelve, p8, 1500, 12000, 0.0, false);
+    const size_t block = static_cast<size_t>(p8.blockSeconds() * 12000);
+    x.resize(x.size() - block / 4);   // the last quarter of the fourth block is missing
+    CHECK(decodeOlivia(x, 12000, cfg, nullptr, true) == twelve);
+    x.resize(x.size() - block / 2);   // and now three quarters of it
+    CHECK(decodeOlivia(x, 12000, cfg, nullptr, true) == "ABCDEFGHI");
+  }
+
+  // The modes with four tones have the weakest block code (two characters a block), and
+  // noise used to print a burst of text every few minutes in them. A signal has to stand
+  // out for three blocks running before it is taken for one.
+  for (bool contestia : {false, true}) {
+    const olivia::Params p4{4, 250, contestia};
+    std::vector<float> noise(12000 * 1200, 0.f);
+    addNoise(noise, 0.0, 12000, contestia ? 23 : 17);
+    const std::string got = decodeOlivia(noise, 12000, configFor(p4, 1500), nullptr, true);
+    std::printf("%s 4/250, 20 minutes of noise: %zu characters\n", contestia ? "Contestia" : "Olivia", got.size());
+    CHECK(got.size() <= (contestia ? 24u : 12u));
+  }
+
+  // Tuning by eye: the levels across the band stand on the tones of a signal tuned in,
+  // and between them when it is half a tone spacing off.
+  {
+    auto levels = [&](double offHz) {
+      OliviaDemod d(cfg);
+      auto x = modulateOlivia(text, p8, 1500 + offHz, 12000, 0.0, false);
+      d.process(x.data(), x.size());
+      std::vector<float> v;
+      d.toneLevels(v);
+      return v;
+    };
+    const int m = OliviaDemod::kToneMargin;
+    auto on = levels(0);
+    CHECK_EQ(on.size(), static_cast<size_t>(2 * 8 - 1 + 4 * m));
+    float tones = 0, between = 0, outside = 0;
+    for (size_t i = 0; i < on.size(); ++i) {
+      const bool inBand = i >= static_cast<size_t>(2 * m) && i < on.size() - 2 * m;
+      if (!inBand) outside = std::max(outside, on[i]);
+      else if (i % 2 == 0) tones += on[i] / 8;
+      else between = std::max(between, on[i]);
+    }
+    std::printf("Olivia tone display: tones %.2f, between them %.2f, outside the band %.2f\n", tones, between, outside);
+    CHECK(tones > 0.5f);
+    CHECK(between < 0.5f * tones);
+    CHECK(outside < 0.2f * tones);
+    // Noise alone leaves the display nearly empty.
+    {
+      OliviaDemod d(cfg);
+      std::vector<float> noise(12000 * 20, 0.f), v;
+      addNoise(noise, 0.0, 12000, 5);
+      d.process(noise.data(), noise.size());
+      d.toneLevels(v);
+      float sum = 0;
+      for (float x : v) sum += x / v.size();
+      std::printf("Olivia tone display on noise: %.2f on average\n", sum);
+      CHECK(sum < 0.25f);
+    }
+    auto off = levels(p8.baud() / 2);
+    float odd = 0, even = 0;
+    for (size_t i = 0; i < off.size(); ++i) (i % 2 ? odd : even) += off[i];
+    CHECK(odd > even);
+  }
+
+  // A click on the waterfall near a signal lands on the middle of its band.
+  {
+    for (const olivia::Params p : {olivia::Params{8, 250}, olivia::Params{16, 500}, olivia::Params{4, 125, true}}) {
+      auto x = modulateOlivia(text + text, p, 1400, 12000, 0.0, false);
+      addNoise(x, 10.0, 12000, 3);
+      SpectrumAnalyzer sa(4096, 12000, 0.875);
+      std::vector<float> db, avg;
+      for (size_t pos = 0; pos + 512 <= x.size(); pos += 512)
+        if (sa.process(x.data() + pos, 512, db)) {
+          if (avg.empty()) avg.assign(db.size(), 0.f);
+          for (size_t k = 0; k < db.size(); ++k) avg[k] += 0.1f * (std::pow(10.f, db[k] / 10.f) - avg[k]);
+        }
+      std::vector<float> sorted = avg;
+      std::nth_element(sorted.begin(), sorted.begin() + sorted.size() / 4, sorted.end());
+      const float noise = sorted[sorted.size() / 4];
+      for (double click : {1400.0 - 0.4 * p.bandwidthHz, 1400.0 - 20, 1400.0 + 0.4 * p.bandwidthHz}) {
+        const double c = bandCenterNear(avg, sa.binHz(), click, noise, p.bandwidthHz);
+        if (std::fabs(c - 1400) > p.baud() / 2) std::fprintf(stderr, "%d/%d click %.0f: %.1f\n", p.tones, p.bandwidthHz, click, c);
+        CHECK(std::fabs(c - 1400) <= p.baud() / 2);   // within what the decoder then finds by itself
+      }
+      CHECK_EQ(bandCenterNear(avg, sa.binHz(), 2600.0, noise, p.bandwidthHz), 2600.0);   // nothing there
+    }
+  }
+
   // The squelch all the way up still passes a clean signal.
   {
     OliviaConfig c = cfg;
@@ -485,6 +673,11 @@ int main() {
     q.mode = modemModeName(ModemMode::Olivia32_1000);
     CHECK(adifRecord(q, "N0CALL", "", AdifStyle::Fldigi).find("<MODE:6>OLIVIA<SUBMODE:14>OLIVIA 32/1000") != std::string::npos);
     CHECK_EQ(std::string(fldigiModemName(ModemMode::Olivia16_1000)), std::string("OLIVIA-16/1K"));
+    // Contestia: ADIF's mode for it, and no submode.
+    q.mode = modemModeName(ModemMode::Contestia8_250);
+    const std::string rec = adifRecord(q, "N0CALL", "", AdifStyle::Fldigi);
+    CHECK(rec.find("<MODE:8>CONTESTI") != std::string::npos);
+    CHECK(rec.find("SUBMODE") == std::string::npos);
   }
 
   TEST_MAIN_END();

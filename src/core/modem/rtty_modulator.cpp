@@ -60,6 +60,7 @@ bool RttyModulator::nextBit() {
 void RttyModulator::generate(float* out, size_t n) {
   const float amp = amplitude_.load();
   const float ramp = static_cast<float>(1.0 / (0.004 * fs_));  // 4 ms attack/decay
+  if (resetPending_.exchange(false)) { bitIndex_ = -1; bitRemain_ = 0; toneOn_ = false; env_ = 0; }
   for (size_t i = 0; i < n; ++i) {
     if (bitRemain_ < 1.0) {
       if (!nextBit()) {

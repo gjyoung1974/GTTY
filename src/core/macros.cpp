@@ -98,4 +98,22 @@ std::vector<MacroDef> defaultMacros() {
   };
 }
 
+std::vector<MacroDef> defaultTextMacros() {
+  return {
+      {"CQ", "<TX>CQ CQ CQ de <MYCALL> <MYCALL> <MYCALL> pse k <RX>"},
+      {"ANS", "<TX><CALL> <CALL> de <MYCALL> <MYCALL> k <RX>"},
+      {"RPT", "<TX><CALL> de <MYCALL> Thanks for the call. Your RSQ is <RST> <RST>. Name is <MYNAME> <MYNAME>, QTH <MYQTH> <MYQTH>, "
+              "locator <MYLOC>. How copy? <CALL> de <MYCALL> k <RX>"},
+      {"73", "<TX><CALL> de <MYCALL> Thanks for the QSO, 73 and good DX. sk <RX><LOG>"},
+      {"CQ TEST", "<TX>CQ TEST <MYCALL> <MYCALL> <RX>"},
+      {"EXCH", "<TX><CALL> <RST> <CNTR> <CNTR> <RX>"},
+      {"TU QRZ", "<TX>TU <MYCALL> QRZ? <RX><LOG>"},
+      {"AGN", "<TX>agn agn <CALL> <CALL> <RX>"},
+      {"MYCALL", "<MYCALL> <MYCALL>"},
+      {"CALL", "<CALL> "},
+      {"TX", "<TX>"},
+      {"RX", "<RX>"},
+  };
+}
+
 }  // namespace gtty

@@ -18,6 +18,12 @@ class Waterfall {
   GtkWidget* widget() const { return area_; }
 
   void setRange(double loHz, double hiHz);
+  // Show 1/factor of the range (1, 2, 4 or 8), around the signal tuned in: a PSK31 signal
+  // is 31 Hz wide, a few pixels of the whole passband. The view follows the cursors when
+  // they leave its middle. Ctrl + scroll wheel asks for a change through onZoom.
+  void setZoom(int factor);
+  int zoom() const { return zoom_; }
+  std::function<void(int factor)> onZoom;
   void setTones(double markHz, double spaceHz);  // cursor positions (AFC-tracked)
   void setNominalTones(double markHz, double spaceHz);
   // One carrier instead of a mark and space pair (PSK): the two "tones" are then the
@@ -26,6 +32,8 @@ class Waterfall {
   // The centre of the signal nearest `hz` in the spectrum of the last second or so; `hz`
   // itself when nothing stands out of the noise there. `widthHz` is the signal's width.
   double signalCenterNear(double hz, double widthHz) const;
+  // The same for a band of tones `widthHz` wide (Olivia): its middle, near `hz`.
+  double bandCenterNear(double hz, double widthHz) const;
   // Draw high audio frequencies on the left, so the display matches a rig's
   // RF scope in a lower-sideband mode (RTTY-L, LSB).
   void setReversed(bool reversed);
@@ -80,6 +88,7 @@ class Waterfall {
     return (reversed_ ? 1.0 - t : t) * w;
   }
   void blankHistory();
+  void updateView(bool recenter);   // lo_ and hi_ from the range, the zoom and the cursors
   struct CallLabel {
     double hz;
     std::string text;
@@ -104,7 +113,9 @@ class Waterfall {
   GtkWidget* area_;
   cairo_surface_t* surf_ = nullptr;
   int sw_ = 0, sh_ = 0;
-  double lo_ = 300, hi_ = 3000;
+  double lo_ = 300, hi_ = 3000;           // what is shown
+  double fullLo_ = 300, fullHi_ = 3000;   // the range set, of which the zoom shows a part
+  int zoom_ = 1;
   bool reversed_ = false;
   double mark_ = 2125, space_ = 2295;
   double nomMark_ = 2125, nomSpace_ = 2295;

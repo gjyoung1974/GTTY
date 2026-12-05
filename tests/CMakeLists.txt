@@ -1,4 +1,4 @@
-foreach(t test_baudot test_modem test_ml test_macros test_callsign test_wsjtx test_xmlrpc test_sockets test_cluster test_callbook test_cw test_voter test_codec2 test_skimmer test_spots test_pskreporter test_fllog test_xlog test_ptt test_line_breaks test_noise_floor test_rx_highlight test_trailing_noise test_sideband test_rig_decode_port test_rig_width test_rx_during_tx test_serial_ports test_audio_devices test_psk31 test_olivia)
+foreach(t test_baudot test_modem test_ml test_macros test_callsign test_wsjtx test_xmlrpc test_sockets test_cluster test_callbook test_cw test_voter test_codec2 test_skimmer test_spots test_pskreporter test_fllog test_xlog test_ptt test_line_breaks test_noise_floor test_rx_highlight test_trailing_noise test_sideband test_rig_decode_port test_rig_width test_rx_during_tx test_serial_ports test_audio_devices test_psk31 test_psk_modes test_olivia test_fldigi_rpc test_log test_transmitter test_dsp_io test_fsk_keyer test_log_upload)
   add_executable(${t} ${t}.cpp)
   target_link_libraries(${t} PRIVATE gttycore)
   add_test(NAME ${t} COMMAND ${t})
@@ -11,6 +11,27 @@ if(GLIB_FOUND)
   target_include_directories(test_profiles PRIVATE ${CMAKE_SOURCE_DIR}/src/gui)
   target_link_libraries(test_profiles PRIVATE gttycore PkgConfig::GLIB)
   add_test(NAME test_profiles COMMAND test_profiles)
+endif()
+
+# The keyring behind the callbook password (src/gui/secret_store). It would write to the
+# keyring of whoever runs the tests, so it is opt-in: GTTY_TEST_KEYRING=1, see the file.
+pkg_check_modules(GIO IMPORTED_TARGET gio-2.0)
+if(GIO_FOUND)
+  add_executable(test_secret_store test_secret_store.cpp ${CMAKE_SOURCE_DIR}/src/gui/secret_store.cpp)
+  target_include_directories(test_secret_store PRIVATE ${CMAKE_SOURCE_DIR}/src/gui)
+  target_link_libraries(test_secret_store PRIVATE PkgConfig::GIO)
+  if(GTTY_KEYRING AND APPLE)
+    target_compile_definitions(test_secret_store PRIVATE GTTY_HAVE_KEYCHAIN=1)
+    target_link_libraries(test_secret_store PRIVATE "-framework Security" "-framework CoreFoundation")
+  elseif(GTTY_KEYRING)
+    pkg_check_modules(LIBSECRET IMPORTED_TARGET libsecret-1)
+    if(LIBSECRET_FOUND)
+      target_compile_definitions(test_secret_store PRIVATE GTTY_HAVE_LIBSECRET=1)
+      target_link_libraries(test_secret_store PRIVATE PkgConfig::LIBSECRET)
+    endif()
+  endif()
+  add_test(NAME test_secret_store COMMAND test_secret_store)
+  set_tests_properties(test_secret_store PROPERTIES SKIP_RETURN_CODE 77)
 endif()
 
 # GTK text buffer behaviour of the receive panes. Needs a display: skipped without one.

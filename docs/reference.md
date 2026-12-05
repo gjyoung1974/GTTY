@@ -50,6 +50,7 @@ nav_order: 16
 | Clear all text | Clear the receive and transmit panes |
 | Clear notches | Remove every notch |
 | Export ADIF… | Write the logbook to an ADIF file |
+| Upload QSOs… | Send what LoTW, QRZ.com and Wavelog have not had yet, after asking |
 | Help | Open this manual in a browser (**Ctrl+F1**) |
 | About gtty | Version and license |
 
@@ -61,11 +62,12 @@ nav_order: 16
 | **Rig** | Hamlib model, device, speed; PTT method and device, poll interval; filter width on connect; dial frequency without rig |
 | **RTTY** | Baud, tone preset, mark and space tones, follow the rig's sideband, stop bits; character set, unshift on space; AFC range, Net |
 | **Decoders** | Per engine: enabled, pane, vote, mode and custom values; best-guess pane and whether it sits below (default) or above the engine panes; Skimmer, channel step and callsigns on the waterfall; the radio's built-in decoder (serial device and speed) |
-| **Transmit** | Keying method, FSK device and polarity, diddle, word mode, AFSK level; PTT through rig, rig mode on TX, LTRS preamble, PTT lead; Auto RX and delay, clear TX pane; Auto CQ interval and macro; TX monitor level; CW ID; Tune time-out |
+| **Transmit** | Keying method, FSK device and polarity, diddle, word mode, AFSK level; PTT through rig, rig mode on TX, LTRS preamble, PTT lead; for PSK, Olivia and Contestia their audio level, rig mode on TX, PSK preamble and postamble, Olivia edge tones; Auto RX and delay, clear TX pane; Auto CQ interval and macro; TX monitor level; CW ID; Tune time-out |
 | **Station** | Callsign, name, QTH, grid; logbook and SCP paths; waterfall range and direction; font size; timestamps; session file; appearance |
-| **Cluster** | Host, port, login, commands; RTTY only, this band, maximum age |
+| **Cluster** | Host, port, login, commands; only spots of the mode in use, this band, maximum age |
 | **Callbook** | Service, username, password, auto-fill |
-| **Bands** | Dial frequency per band button, for RTTY, and for PSK and Olivia |
+| **Online logs** | For LoTW, QRZ.com and Wavelog each: upload off, as logged or on request; TQSL program and Station Location; QRZ.com logbook API key; Wavelog address, station location ID and token |
+| **Bands** | Dial frequency per band button, for RTTY, for PSK, and for Olivia and Contestia |
 | **Integration** | WSJT-X UDP (GridTracker, QLog, KLog, Wavelog) host, port and what to exchange; XML-RPC bind address and port; logbook server (fllog, QLog) host and port; Xlog host and port; skimmer spot feed bind address and port; PSK Reporter |
 
 ## Defaults
@@ -96,6 +98,7 @@ nav_order: 16
 | XML-RPC | 127.0.0.1:7362, off |
 | Logbook server | 127.0.0.1:8421, off |
 | Xlog | 127.0.0.1:7311, off |
+| Online logs (LoTW, QRZ.com, Wavelog) | off; TQSL program `tqsl` |
 | Skimmer spot feed | 127.0.0.1:7300, off; only stations calling CQ |
 | PSK Reporter | off |
 

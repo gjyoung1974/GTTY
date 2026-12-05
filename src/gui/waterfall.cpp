@@ -55,9 +55,31 @@ Waterfall::~Waterfall() {
 
 void Waterfall::setRange(double loHz, double hiHz) {
   hiHz = std::max(hiHz, loHz + 100);
-  if (loHz == lo_ && hiHz == hi_) return;
-  lo_ = loHz; hi_ = hiHz;
+  if (loHz == fullLo_ && hiHz == fullHi_) return;
+  fullLo_ = loHz; fullHi_ = hiHz;
   noise_.reset();
+  updateView(true);
+}
+
+void Waterfall::setZoom(int factor) {
+  factor = factor >= 8 ? 8 : factor >= 4 ? 4 : factor >= 2 ? 2 : 1;
+  if (factor == zoom_) return;
+  zoom_ = factor;
+  updateView(true);
+}
+
+// The part of the range shown. Zoomed in, it stays where it is while the cursors are in
+// its middle 70 %, so tuning about a signal does not move (and blank) the picture.
+void Waterfall::updateView(bool recenter) {
+  const double span = (fullHi_ - fullLo_) / zoom_;
+  const double center = (nomMark_ + nomSpace_) / 2.0;
+  double lo = lo_;
+  const bool sameSpan = std::fabs((hi_ - lo_) - span) < 0.5 && lo_ >= fullLo_ - 0.5 && hi_ <= fullHi_ + 0.5;
+  if (zoom_ == 1) lo = fullLo_;
+  else if (recenter || !sameSpan || center < lo_ + 0.15 * span || center > hi_ - 0.15 * span)
+    lo = std::clamp(center - span / 2.0, fullLo_, fullHi_ - span);
+  if (lo == lo_ && lo + span == hi_) return;
+  lo_ = lo; hi_ = lo + span;
   blankHistory();
 }
 
@@ -88,6 +110,7 @@ void Waterfall::setTones(double markHz, double spaceHz) {
 
 void Waterfall::setNominalTones(double markHz, double spaceHz) {
   nomMark_ = markHz; nomSpace_ = spaceHz;
+  if (!dragging_) updateView(false);   // a drag reads the pointer against the view: it moves when the drag ends
 }
 
 void Waterfall::setCarrierMode(bool on) {
@@ -98,6 +121,10 @@ void Waterfall::setCarrierMode(bool on) {
 
 double Waterfall::signalCenterNear(double hz, double widthHz) const {
   return gtty::signalCenterNear(avgPower_, binHz_, hz, std::pow(10.f, floorDb_ / 10.f), widthHz);
+}
+
+double Waterfall::bandCenterNear(double hz, double widthHz) const {
+  return gtty::bandCenterNear(avgPower_, binHz_, hz, std::pow(10.f, floorDb_ / 10.f), widthHz);
 }
 
 void Waterfall::resized(GtkDrawingArea*, int w, int h, gpointer p) {
@@ -145,7 +172,8 @@ void Waterfall::addSpectrum(const std::vector<float>& db, double binHz) {
   if (!surf_ || sw_ <= 0 || sh_ <= 0) { gtk_widget_queue_draw(area_); return; }
 
   // Track the noise floor and peak for auto-ranging.
-  size_t b0 = std::min(db.size() - 1, static_cast<size_t>(lo_ / binHz)), b1 = std::min(db.size() - 1, static_cast<size_t>(hi_ / binHz));
+  // Over the whole range, zoomed in or not: a view a few signals wide has no noise to measure.
+  size_t b0 = std::min(db.size() - 1, static_cast<size_t>(fullLo_ / binHz)), b1 = std::min(db.size() - 1, static_cast<size_t>(fullHi_ / binHz));
   if (b1 <= b0 + 2) return;
   gint64 now = g_get_monotonic_time();
   double dt = lastSpectrumUs_ ? (now - lastSpectrumUs_) / 1e6 : 0.0;
@@ -526,6 +554,7 @@ void Waterfall::dragEnd(GtkGestureDrag*, double dx, double, gpointer p) {
   auto* self = static_cast<Waterfall*>(p);
   if (!self->dragging_) return;
   self->dragging_ = false;
+  if (self->dragMoved_) self->updateView(false);
   if (!self->dragMoved_) {  // plain click: a callsign label, or jump to the pressed position
     int w = gtk_widget_get_width(self->area_);
     if (const CallLabel* l = self->labelAt(self->dragStartX_, self->dragStartY_, w); l && self->onLabelClick) {
@@ -539,8 +568,13 @@ void Waterfall::dragEnd(GtkGestureDrag*, double dx, double, gpointer p) {
   }
 }
 
-gboolean Waterfall::scrolled(GtkEventControllerScroll*, double, double dy, gpointer p) {
+gboolean Waterfall::scrolled(GtkEventControllerScroll* c, double, double dy, gpointer p) {
   auto* self = static_cast<Waterfall*>(p);
+  if (gtk_event_controller_get_current_event_state(GTK_EVENT_CONTROLLER(c)) & GDK_CONTROL_MASK) {
+    const int z = dy < 0 ? std::min(8, self->zoom_ * 2) : dy > 0 ? std::max(1, self->zoom_ / 2) : self->zoom_;
+    if (z != self->zoom_ && self->onZoom) self->onZoom(z);
+    return TRUE;
+  }
   if (self->onNudge && dy != 0) self->onNudge((dy > 0 ? -10.0 : 10.0) * (self->reversed_ ? -1.0 : 1.0));
   return TRUE;
 }

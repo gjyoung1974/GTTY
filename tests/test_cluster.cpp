@@ -25,6 +25,26 @@ int main() {
   // Other modes are filtered out even inside the digital segment.
   CHECK(parseSpotLine("DX de N0CALL:   14074.0  VK3ABC       FT8 -12 dB                 1500Z", s));
   CHECK(!looksLikeRtty(s));
+  CHECK(!spotMatchesMode(s, ModemKind::Psk));   // FT8 on 14074 is not PSK either
+
+  // The filter follows the mode in use.
+  CHECK(parseSpotLine("DX de N0CALL:   14070.8  VK3ABC       PSK31 cq                   1500Z", s));
+  CHECK(spotMatchesMode(s, ModemKind::Psk));
+  CHECK(!spotMatchesMode(s, ModemKind::Rtty));
+  CHECK(!spotMatchesMode(s, ModemKind::Olivia));
+  CHECK(parseSpotLine("DX de N0CALL:   14071.2  VK3ABC                                  1500Z", s));
+  CHECK(spotMatchesMode(s, ModemKind::Psk));      // no mode named, where PSK is worked
+  CHECK(parseSpotLine("DX de N0CALL:   14083.5  VK3ABC                                  1500Z", s));
+  CHECK(!spotMatchesMode(s, ModemKind::Psk));     // the RTTY part of the segment
+  CHECK(spotMatchesMode(s, ModemKind::Rtty));
+  CHECK(parseSpotLine("DX de N0CALL:   14072.5  VK3ABC       Olivia 8/250               1500Z", s));
+  CHECK(spotMatchesMode(s, ModemKind::Olivia));
+  CHECK(!spotMatchesMode(s, ModemKind::Psk));
+  CHECK(parseSpotLine("DX de N0CALL:   14072.5  VK3ABC       contestia 4/250            1500Z", s));
+  CHECK(spotMatchesMode(s, ModemKind::Olivia));
+  CHECK(parseSpotLine("DX de N0CALL:   14072.5  VK3ABC                                  1500Z", s));
+  CHECK(!spotMatchesMode(s, ModemKind::Olivia));  // nothing says so
+
   CHECK(parseSpotLine("DX de N0CALL:   14205.0  VK3ABC       cq dx                      1500Z", s));
   CHECK(!looksLikeRtty(s));   // SSB segment, no RTTY mention
   CHECK(parseSpotLine("DX de N0CALL:   14205.0  VK3ABC       rtty test                  1500Z", s));

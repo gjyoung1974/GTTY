@@ -31,11 +31,13 @@ struct TxConfig {
   bool fskInvert = false;
   bool diddle = true;         // send LTRS when idle during TX
   float afskLevel = 0.5f;     // 0..1
+  float pskLevel = 0.5f;      // 0..1, PSK and Olivia: they want less drive than RTTY (no ALC action)
   bool pttViaRig = true;      // key PTT through the rig backend (CAT, or DTR/RTS on the rig's port); else VOX / external
   std::string txMode;         // rig mode to select on TX start (empty = leave)
   std::string pskTxMode;      // the same for PSK and Olivia, which need USB or a data mode
   int pskPreamble = 32;       // PSK: phase reversals before the text, for the far end to lock on
   int pskPostamble = 32;      // PSK: symbols of steady carrier after it, which close its squelch
+  bool oliviaEdgeTones = true;   // Olivia: the two tones at the band edges before and after the text
   int ltrsPreamble = 2;       // LTRS characters before the text
   int pttLeadMs = 100;        // delay between PTT on and first character
   // TX monitor for the FSK / CAT keying methods: an AFSK copy of what is being
@@ -65,6 +67,9 @@ class Transmitter : private TxSource {
   void setMode(ModemMode m);
   ModemMode mode() const { return mode_; }
   void setPskCarrier(double hz);   // audio frequency of the PSK carrier, or of the middle of Olivia's band
+  // The transmitter is on the lower sideband: Olivia's tones and QPSK's quarter turns go
+  // out the other way round. Takes effect with the next transmission.
+  void setAudioReverse(bool lowerSideband);
 
   void sendText(const std::string& text);  // queues (may be called before startTx)
   void startTx();

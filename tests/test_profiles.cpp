@@ -75,6 +75,25 @@ int main() {
   c.tx.pskPreamble = 48;
   c.modemOnly = false;
   c.bands[4].lastHz = 14091500;
+  // Olivia has its own band frequencies and memory; PSK and Olivia their own level, macros and options.
+  CHECK_EQ(c.bands[4].oliviaHz, 14071500.0);
+  CHECK_EQ(c.bands[4].presetFor(RxMode::Rtty), 14080000.0);
+  CHECK_EQ(c.bands[4].presetFor(RxMode::Qpsk31), 14071000.0);
+  CHECK_EQ(c.bands[4].presetFor(RxMode::Contestia8_250), 14071500.0);
+  CHECK_EQ(c.tx.pskLevel, c.tx.afskLevel);   // a file from before the level existed keeps the AFSK level
+  CHECK(c.textMacros[0].text.find("de <MYCALL>") != std::string::npos);
+  CHECK(&c.macrosFor(RxMode::Olivia8_250) == &c.textMacros && &c.macrosFor(RxMode::Rtty) == &c.macros);
+  c.bands[4].oliviaHz = 14106500;
+  c.bands[4].lastFor(RxMode::Olivia8_250) = 14107000;
+  c.tx.afskLevel = 0.8f;
+  c.tx.pskLevel = 0.25f;
+  c.tx.pskPostamble = 40;
+  c.tx.oliviaEdgeTones = false;
+  c.pskAfcRangeHz = 8;
+  c.oliviaSearchHz = 100;
+  c.oliviaHoldBlocks = 1;
+  c.waterfallZoom = 4;
+  c.textMacros[0] = {"CQ psk", "<TX>cq cq de <MYCALL> k <RX>"};
   c.save();
   CHECK_EQ(Profiles::current(), std::string("Contest"));
   Settings again;
@@ -92,6 +111,19 @@ int main() {
   CHECK_EQ(again.tx.pskTxMode, std::string("PKTUSB"));
   CHECK(again.tx.txMode.empty());
   CHECK_EQ(again.tx.pskPreamble, 48);
+  CHECK_EQ(again.bands[4].oliviaHz, 14106500.0);
+  CHECK_EQ(again.bands[4].oliviaLastHz, 14107000.0);
+  CHECK_EQ(again.bands[4].pskLastHz, 14072500.0);      // PSK's memory is not Olivia's
+  CHECK_EQ(again.tx.pskLevel, 0.25f);
+  CHECK_EQ(again.tx.afskLevel, 0.8f);
+  CHECK_EQ(again.tx.pskPostamble, 40);
+  CHECK(!again.tx.oliviaEdgeTones);
+  CHECK_EQ(again.pskAfcRangeHz, 8.0);
+  CHECK_EQ(again.oliviaSearchHz, 100.0);
+  CHECK_EQ(again.oliviaHoldBlocks, 1);
+  CHECK_EQ(again.waterfallZoom, 4);
+  CHECK_EQ(again.textMacros[0].label, std::string("CQ psk"));
+  CHECK_EQ(again.macros[0].label, std::string("CQ"));   // RTTY's set is untouched
   // Every mode comes back as it was saved.
   for (const auto& i : kModemTable) {
     again.rxMode = i.mode;
@@ -168,6 +200,49 @@ int main() {
     CHECK(!again.decoders[2].enabled);
     CHECK(again.decoders[3].enabled && again.decoders[3].show);
     CHECK(again.decoders[4].enabled && !again.decoders[4].votes);
+  }
+
+  // Online logbooks: read back as saved; a key that is in the keyring is not written.
+  {
+    const std::string path = std::string(tmp) + "/uploads.conf";
+    Settings s;
+    CHECK_EQ(s.lotwUpload, 0);
+    CHECK_EQ(s.qrzLogUpload, 0);
+    CHECK_EQ(s.wavelogUpload, 0);                       // nothing is sent anywhere until it is asked for
+    s.lotwUpload = 1;
+    s.tqslPath = "/opt/tqsl/bin/tqsl";
+    s.lotwLocation = "Home QTH";
+    s.qrzLogUpload = 2;
+    s.qrzLogKey = "ABCD-1234";
+    s.wavelogUpload = 1;
+    s.wavelogUrl = "https://log.example.org";
+    s.wavelogKey = "wl2_secret";
+    s.wavelogKeyInKeyring = true;
+    s.wavelogStationId = 3;
+    CHECK(s.saveTo(path));
+    Settings r;
+    CHECK(r.loadFrom(path));
+    CHECK_EQ(r.lotwUpload, 1);
+    CHECK_EQ(r.tqslPath, std::string("/opt/tqsl/bin/tqsl"));
+    CHECK_EQ(r.lotwLocation, std::string("Home QTH"));
+    CHECK_EQ(r.qrzLogUpload, 2);
+    CHECK_EQ(r.qrzLogKey, std::string("ABCD-1234"));    // no keyring said to hold it: it is in the file
+    CHECK(!r.qrzLogKeyInKeyring);
+    CHECK_EQ(r.wavelogUpload, 1);
+    CHECK_EQ(r.wavelogUrl, std::string("https://log.example.org"));
+    CHECK(r.wavelogKeyInKeyring && r.wavelogKey.empty());
+    CHECK_EQ(r.wavelogStationId, 3);
+    std::ifstream f(path);
+    const std::string file((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
+    CHECK(file.find("wl2_secret") == std::string::npos);
+    {
+      std::ofstream bad(path);
+      bad << "[lotw]\nupload=7\n[wavelog]\nstation_id=0\n";
+    }
+    Settings b;
+    CHECK(b.loadFrom(path));
+    CHECK_EQ(b.lotwUpload, 2);
+    CHECK_EQ(b.wavelogStationId, 1);
   }
 
   TEST_MAIN_END();

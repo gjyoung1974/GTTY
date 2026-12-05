@@ -35,5 +35,9 @@ TxControlText extractTxControls(const std::string& text);
 // Default F1..F12 macro set for casual RTTY QSOs / contesting.
 struct MacroDef { std::string label, text; };
 std::vector<MacroDef> defaultMacros();
+// The same buttons for PSK, Olivia and Contestia: upper and lower case, and no line of its
+// own to end a transmission on (these modes print nothing on noise, and Olivia sends a
+// character in about a third of a second).
+std::vector<MacroDef> defaultTextMacros();
 
 }  // namespace gtty
