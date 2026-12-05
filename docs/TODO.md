@@ -1,7 +1,7 @@
 # gtty: open items
 
 Reviewed 2026-11-15 at `0d27bd1` (v0.3.2 plus the merges up to #36). The unit
-tests pass (26 of 26; the six integration tests are opt-in and were skipped).
+tests pass (26 of 26; the seven integration tests are opt-in and were skipped).
 Sections 2 and 5 were worked through on 2026-12-05 (47 unit tests by then).
 
 This file has no front matter on purpose: `tools/build_wiki.py` and
@@ -165,7 +165,7 @@ ADIF. Missing:
 
 ## 6. CI and packaging
 
-- [ ] **Run the integration tests in CI.** All six are skipped unless
+- [ ] **Run the integration tests in CI.** All seven are skipped unless
       `GTTY_INTEGRATION=1`. `cqrlog_integration`, `tlf_integration` and
       `log_forwarding` need only gtty, a display (xvfb) and `rigctld`, so they
       can run on every push. The Not1MM and spot-feed tests need a Not1MM
