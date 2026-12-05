@@ -1,4 +1,5 @@
 // Decoder voting: alignment by character end time and confidence-weighted majority.
+#include <cmath>
 #include <string>
 #include <vector>
 
@@ -69,5 +70,30 @@ int main() {
   v.add(2, {0x1b, true, 0.9f, 30000});     // FIGS from the excluded engine
   v.advance(32000);
   CHECK_EQ(text, std::string("ABCDEE"));
+
+  // An engine with a weight of three decides against two others that agree, unless they
+  // are much surer than it is; its silence takes nothing from what the others agree on.
+  {
+    Voter w;
+    w.configure(3, charSamples, 1500, BaudotVariant::ITA2, true);
+    w.setWeight(2, 3.f);
+    std::string out;
+    std::vector<float> strengths;
+    w.onChar = [&](char c) { out.push_back(c); strengths.push_back(w.lastStrength()); };
+    for (int s = 0; s < 3; ++s) w.add(s, {0x1f, true, 0.9f, 10000});   // LTRS: a transmission begins
+    w.add(0, {0x19, true, 0.6f, 12000});     // 'B'
+    w.add(1, {0x19, true, 0.6f, 12050});
+    w.add(2, {0x0e, true, 0.6f, 12100});     // 'C' from the heavy engine: 1.8 against 1.2
+    w.add(0, {0x19, true, 0.9f, 14000});     // 'B' again, both sure of it
+    w.add(1, {0x19, true, 0.9f, 14050});
+    w.add(2, {0x0e, true, 0.3f, 14100});     // the heavy engine in doubt: 0.9 against 1.8
+    w.add(0, {0x09, true, 0.9f, 16000});     // 'D': the heavy engine says nothing
+    w.add(1, {0x09, true, 0.9f, 16050});
+    w.add(2, {0x01, true, 0.5f, 18000});     // 'E': only the heavy engine reads it (a fade)
+    w.advance(30000);
+    CHECK_EQ(out, std::string("CBDE"));
+    CHECK(strengths.size() == 4 && std::fabs(strengths[2] - 0.6f) < 0.01f);   // two of three at 0.9, as without weights
+    CHECK(strengths.size() == 4 && std::fabs(strengths[3] - 0.3f) < 0.01f);   // 3 x 0.5 of a total weight of 5
+  }
   TEST_MAIN_END();
 }

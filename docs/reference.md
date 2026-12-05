@@ -79,7 +79,7 @@ nav_order: 16
 | AFC, ATC | On, range ±60 Hz |
 | Net | On |
 | Squelch | 0 |
-| Engine A | Normal; B: Flutter; Correlator: on, pane hidden; codec2: off |
+| Engine A | Normal; B: Flutter; Correlator and ML: on, panes hidden; codec2: off |
 | Skimmer | Off, 50 Hz step |
 | Keying | AFSK, 50 % level, diddle on, 2 LTRS preamble, 100 ms PTT lead |
 | PTT | Through the rig, CAT command |
