@@ -232,7 +232,10 @@ class Polling(TlfCase):
 
     def test_tlf_qsy_lands_on_the_requested_frequency(self):
         self.tlf.set_log_frequency(7043500)
-        self.assertTrue(wait_for(lambda: abs(self.tlf.get_log_frequency() - 7043500) < 1, 5),
+        # Within 2 Hz: log.get_frequency is a string in whole Hz, the radio keeps whole Hz,
+        # and with a sound device open AFC holds the tones a fraction of a Hz off, so each
+        # of the two readings TLF works from may be rounded the other way.
+        self.assertTrue(wait_for(lambda: abs(self.tlf.get_log_frequency() - 7043500) <= 2, 5),
                         f"TLF reads {self.tlf.get_log_frequency()} Hz")
         # The dial is beside it by what AFC has moved off the tones (the radio is in RTTY).
         self.assertAlmostEqual(station.rpc().rig.get_frequency(), 7043500.0, delta=30)
