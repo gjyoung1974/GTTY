@@ -32,11 +32,26 @@ if(NOT CMAKE_BUILD_TYPE)
   set(CMAKE_BUILD_TYPE RelWithDebInfo)
 endif()
 add_compile_options(-Wall -Wextra -Wno-unused-parameter)
+# Sanitizer builds, each in a build directory of its own:
+#   -DGTTY_SANITIZE=address   AddressSanitizer and UndefinedBehaviorSanitizer
+#   -DGTTY_SANITIZE=thread    ThreadSanitizer
+set(GTTY_SANITIZE "" CACHE STRING "Build with sanitizers: address (with undefined) or thread")
+set_property(CACHE GTTY_SANITIZE PROPERTY STRINGS "" address thread)
+if(GTTY_SANITIZE STREQUAL "address")
+  add_compile_options(-fsanitize=address,undefined -fno-sanitize-recover=undefined -fno-omit-frame-pointer)
+  add_link_options(-fsanitize=address,undefined)
+elseif(GTTY_SANITIZE STREQUAL "thread")
+  add_compile_options(-fsanitize=thread -fno-omit-frame-pointer)
+  add_link_options(-fsanitize=thread)
+elseif(GTTY_SANITIZE)
+  message(FATAL_ERROR "GTTY_SANITIZE: address or thread, not '${GTTY_SANITIZE}'")
+endif()
 set(CMAKE_INSTALL_DEFAULT_DIRECTORY_PERMISSIONS
     OWNER_READ OWNER_WRITE OWNER_EXECUTE GROUP_READ GROUP_EXECUTE WORLD_READ WORLD_EXECUTE)
 
 option(GTTY_BUILD_GUI "Build the GTK4/libadwaita GUI" ON)
 option(GTTY_BUILD_TESTS "Build unit tests" ON)
+option(GTTY_KEYRING "Keep the callbook password in the system keyring (libsecret, or the macOS Keychain)" ON)
 
 find_package(PkgConfig REQUIRED)
 find_package(Threads REQUIRED)

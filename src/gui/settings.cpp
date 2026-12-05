@@ -60,10 +60,13 @@ int tonePresetIndex(double mark, double space) {
 std::vector<BandPreset> defaultBands() {
   // Centers of the customary RTTY segments (dial frequency, LSB/RTTY mode).
   // With them the customary PSK dial frequencies (USB; the activity sits 1 to 2 kHz above).
-  return {{"160m", 1838000, 0, 1838000},  {"80m", 3580000, 0, 3580000},   {"40m", 7040000, 0, 7070000},
-          {"30m", 10142000, 0, 10142000}, {"20m", 14080000, 0, 14070000}, {"17m", 18100000, 0, 18100000},
-          {"15m", 21080000, 0, 21070000}, {"12m", 24920000, 0, 24920000}, {"10m", 28080000, 0, 28120000},
-          {"6m", 50300000, 0, 50290000}};
+  // And the Olivia calling frequencies, as dial frequencies on the upper sideband with the
+  // signal 1500 Hz up the audio (8/250 on HF; 6 m is where 16/500 is heard).
+  return {{"160m", 1838000, 0, 1838000, 0, 1837500},   {"80m", 3580000, 0, 3580000, 0, 3581500},
+          {"40m", 7040000, 0, 7070000, 0, 7071500},     {"30m", 10142000, 0, 10142000, 0, 10141500},
+          {"20m", 14080000, 0, 14070000, 0, 14071500},  {"17m", 18100000, 0, 18100000, 0, 18101500},
+          {"15m", 21080000, 0, 21070000, 0, 21071500},  {"12m", 24920000, 0, 24920000, 0, 24921500},
+          {"10m", 28080000, 0, 28120000, 0, 28121500},  {"6m", 50300000, 0, 50290000, 0, 50291500}};
 }
 
 std::vector<DecoderSlotSettings> defaultDecoderSettings() {
@@ -271,6 +274,8 @@ bool Settings::loadFrom(const std::string& path) {
     b.lastHz = dbl(kf, "band_memory", b.label.c_str(), 0);
     b.pskHz = dbl(kf, "bands_psk", b.label.c_str(), b.pskHz);
     b.pskLastHz = dbl(kf, "band_memory_psk", b.label.c_str(), 0);
+    b.oliviaHz = dbl(kf, "bands_olivia", b.label.c_str(), b.oliviaHz);
+    b.oliviaLastHz = dbl(kf, "band_memory_olivia", b.label.c_str(), 0);
   }
 
   rtty.baud = dbl(kf, "rtty", "baud", rtty.baud);
@@ -288,6 +293,9 @@ bool Settings::loadFrom(const std::string& path) {
   followRigSideband = boolean(kf, "rtty", "follow_sideband", followRigSideband);
   if (!modemFromName(str(kf, "modem", "mode", "RTTY"), rxMode)) rxMode = RxMode::Rtty;
   pskCarrierHz = dbl(kf, "psk", "carrier", pskCarrierHz);
+  pskAfcRangeHz = std::clamp(dbl(kf, "psk", "afc_range", pskAfcRangeHz), 2.0, 100.0);
+  oliviaSearchHz = std::clamp(dbl(kf, "olivia", "search", oliviaSearchHz), 0.0, 500.0);
+  oliviaHoldBlocks = std::clamp(integer(kf, "olivia", "hold_blocks", oliviaHoldBlocks), 0, 2);
   // Until the ML engine took slot 3 that was codec2's, and there was no slot 4: a file
   // from then keeps what it says about codec2, and the ML engine starts with its defaults.
   const bool beforeMl = g_key_file_has_key(kf, "decoders", "enabled_3", nullptr) &&
@@ -323,6 +331,10 @@ bool Settings::loadFrom(const std::string& path) {
   tx.txMode = str(kf, "tx", "tx_mode", tx.txMode);
   tx.pskTxMode = str(kf, "tx", "psk_tx_mode", tx.pskTxMode);
   tx.pskPreamble = integer(kf, "tx", "psk_preamble", tx.pskPreamble);
+  tx.pskPostamble = integer(kf, "tx", "psk_postamble", tx.pskPostamble);
+  // PSK and Olivia had the AFSK level before they had one of their own: a file from then keeps it.
+  tx.pskLevel = static_cast<float>(dbl(kf, "tx", "psk_level", tx.afskLevel));
+  tx.oliviaEdgeTones = boolean(kf, "tx", "olivia_edge_tones", tx.oliviaEdgeTones);
   tx.ltrsPreamble = integer(kf, "tx", "preamble", tx.ltrsPreamble);
   tx.pttLeadMs = integer(kf, "tx", "ptt_lead_ms", tx.pttLeadMs);
   autoRx = boolean(kf, "tx", "auto_rx", autoRx);
@@ -350,6 +362,7 @@ bool Settings::loadFrom(const std::string& path) {
   callbookProvider = integer(kf, "callbook", "provider", callbookProvider);
   callbookUser = str(kf, "callbook", "user", callbookUser);
   callbookPass = str(kf, "callbook", "password", callbookPass);
+  callbookPassInKeyring = boolean(kf, "callbook", "password_in_keyring", callbookPassInKeyring);
   callbookAutoFill = boolean(kf, "callbook", "auto_fill", callbookAutoFill);
   rxTimestamps = boolean(kf, "rx", "timestamps", rxTimestamps);
   rxLogToFile = boolean(kf, "rx", "log_to_file", rxLogToFile);
@@ -368,6 +381,11 @@ bool Settings::loadFrom(const std::string& path) {
     macros[i].label = str(kf, "macros", kl.c_str(), macros[i].label);
     macros[i].text = str(kf, "macros", kt.c_str(), macros[i].text);
   }
+  for (size_t i = 0; i < textMacros.size(); ++i) {
+    std::string kl = "label_" + std::to_string(i + 1), kt = "text_" + std::to_string(i + 1);
+    textMacros[i].label = str(kf, "macros_text", kl.c_str(), textMacros[i].label);
+    textMacros[i].text = str(kf, "macros_text", kt.c_str(), textMacros[i].text);
+  }
   scpPath = str(kf, "log", "scp_path", scpPath);
   logDbPath = str(kf, "log", "db_path", logDbPath);
   gtEnabled = boolean(kf, "gridtracker", "enabled", gtEnabled);
@@ -382,6 +400,18 @@ bool Settings::loadFrom(const std::string& path) {
   xlogEnabled = boolean(kf, "xlog", "enabled", xlogEnabled);
   xlogHost = str(kf, "xlog", "host", xlogHost);
   xlogPort = integer(kf, "xlog", "port", xlogPort);
+  lotwUpload = std::clamp(integer(kf, "lotw", "upload", lotwUpload), 0, 2);
+  tqslPath = str(kf, "lotw", "tqsl", tqslPath);
+  lotwLocation = str(kf, "lotw", "station_location", lotwLocation);
+  qrzLogUpload = std::clamp(integer(kf, "qrz_logbook", "upload", qrzLogUpload), 0, 2);
+  qrzLogKey = str(kf, "qrz_logbook", "key", qrzLogKey);
+  qrzLogKeyInKeyring = boolean(kf, "qrz_logbook", "key_in_keyring", qrzLogKeyInKeyring);
+  qrzLogUrl = str(kf, "qrz_logbook", "url", qrzLogUrl);
+  wavelogUpload = std::clamp(integer(kf, "wavelog", "upload", wavelogUpload), 0, 2);
+  wavelogUrl = str(kf, "wavelog", "url", wavelogUrl);
+  wavelogKey = str(kf, "wavelog", "key", wavelogKey);
+  wavelogKeyInKeyring = boolean(kf, "wavelog", "key_in_keyring", wavelogKeyInKeyring);
+  wavelogStationId = std::max(1, integer(kf, "wavelog", "station_id", wavelogStationId));
   spotServerEnabled = boolean(kf, "spots", "enabled", spotServerEnabled);
   spotServerBind = str(kf, "spots", "bind", spotServerBind);
   spotServerPort = integer(kf, "spots", "port", spotServerPort);
@@ -390,6 +420,8 @@ bool Settings::loadFrom(const std::string& path) {
   waterfallLoHz = dbl(kf, "display", "wf_lo", waterfallLoHz);
   waterfallHiHz = dbl(kf, "display", "wf_hi", waterfallHiHz);
   waterfallDirection = integer(kf, "display", "wf_direction", waterfallDirection);
+  waterfallZoom = integer(kf, "display", "wf_zoom", waterfallZoom);
+  waterfallZoom = waterfallZoom >= 8 ? 8 : waterfallZoom >= 4 ? 4 : waterfallZoom >= 2 ? 2 : 1;
   fontSize = integer(kf, "display", "font_size", fontSize);
   theme = integer(kf, "display", "theme", theme);
   g_key_file_free(kf);
@@ -420,6 +452,8 @@ bool Settings::saveTo(const std::string& path) const {
     if (b.lastHz > 0) g_key_file_set_double(kf, "band_memory", b.label.c_str(), b.lastHz);
     g_key_file_set_double(kf, "bands_psk", b.label.c_str(), b.pskHz);
     if (b.pskLastHz > 0) g_key_file_set_double(kf, "band_memory_psk", b.label.c_str(), b.pskLastHz);
+    g_key_file_set_double(kf, "bands_olivia", b.label.c_str(), b.oliviaHz);
+    if (b.oliviaLastHz > 0) g_key_file_set_double(kf, "band_memory_olivia", b.label.c_str(), b.oliviaLastHz);
   }
 
   g_key_file_set_double(kf, "rtty", "baud", rtty.baud);
@@ -437,6 +471,9 @@ bool Settings::saveTo(const std::string& path) const {
   g_key_file_set_boolean(kf, "rtty", "follow_sideband", followRigSideband);
   g_key_file_set_string(kf, "modem", "mode", modemModeName(rxMode));
   g_key_file_set_double(kf, "psk", "carrier", pskCarrierHz);
+  g_key_file_set_double(kf, "psk", "afc_range", pskAfcRangeHz);
+  g_key_file_set_double(kf, "olivia", "search", oliviaSearchHz);
+  g_key_file_set_integer(kf, "olivia", "hold_blocks", oliviaHoldBlocks);
   for (size_t i = 0; i < decoders.size(); ++i) {
     std::string k = std::to_string(i);
     const auto& d = decoders[i];
@@ -467,6 +504,9 @@ bool Settings::saveTo(const std::string& path) const {
   g_key_file_set_string(kf, "tx", "tx_mode", tx.txMode.c_str());
   g_key_file_set_string(kf, "tx", "psk_tx_mode", tx.pskTxMode.c_str());
   g_key_file_set_integer(kf, "tx", "psk_preamble", tx.pskPreamble);
+  g_key_file_set_integer(kf, "tx", "psk_postamble", tx.pskPostamble);
+  g_key_file_set_double(kf, "tx", "psk_level", tx.pskLevel);
+  g_key_file_set_boolean(kf, "tx", "olivia_edge_tones", tx.oliviaEdgeTones);
   g_key_file_set_integer(kf, "tx", "preamble", tx.ltrsPreamble);
   g_key_file_set_integer(kf, "tx", "ptt_lead_ms", tx.pttLeadMs);
   g_key_file_set_boolean(kf, "tx", "auto_rx", autoRx);
@@ -493,7 +533,9 @@ bool Settings::saveTo(const std::string& path) const {
   g_key_file_set_boolean(kf, "ui", "modem_only", modemOnly);
   g_key_file_set_integer(kf, "callbook", "provider", callbookProvider);
   g_key_file_set_string(kf, "callbook", "user", callbookUser.c_str());
-  g_key_file_set_string(kf, "callbook", "password", callbookPass.c_str());
+  // In the keyring: not in the file as well.
+  g_key_file_set_string(kf, "callbook", "password", callbookPassInKeyring ? "" : callbookPass.c_str());
+  g_key_file_set_boolean(kf, "callbook", "password_in_keyring", callbookPassInKeyring);
   g_key_file_set_boolean(kf, "callbook", "auto_fill", callbookAutoFill);
   g_key_file_set_boolean(kf, "rx", "timestamps", rxTimestamps);
   g_key_file_set_boolean(kf, "rx", "log_to_file", rxLogToFile);
@@ -512,6 +554,11 @@ bool Settings::saveTo(const std::string& path) const {
     g_key_file_set_string(kf, "macros", kl.c_str(), macros[i].label.c_str());
     g_key_file_set_string(kf, "macros", kt.c_str(), macros[i].text.c_str());
   }
+  for (size_t i = 0; i < textMacros.size(); ++i) {
+    std::string kl = "label_" + std::to_string(i + 1), kt = "text_" + std::to_string(i + 1);
+    g_key_file_set_string(kf, "macros_text", kl.c_str(), textMacros[i].label.c_str());
+    g_key_file_set_string(kf, "macros_text", kt.c_str(), textMacros[i].text.c_str());
+  }
   g_key_file_set_string(kf, "log", "scp_path", scpPath.c_str());
   g_key_file_set_string(kf, "log", "db_path", logDbPath.c_str());
   g_key_file_set_boolean(kf, "gridtracker", "enabled", gtEnabled);
@@ -526,6 +573,19 @@ bool Settings::saveTo(const std::string& path) const {
   g_key_file_set_boolean(kf, "xlog", "enabled", xlogEnabled);
   g_key_file_set_string(kf, "xlog", "host", xlogHost.c_str());
   g_key_file_set_integer(kf, "xlog", "port", xlogPort);
+  g_key_file_set_integer(kf, "lotw", "upload", lotwUpload);
+  g_key_file_set_string(kf, "lotw", "tqsl", tqslPath.c_str());
+  g_key_file_set_string(kf, "lotw", "station_location", lotwLocation.c_str());
+  g_key_file_set_integer(kf, "qrz_logbook", "upload", qrzLogUpload);
+  // The keys, like the callbook password: not written here once they are in the keyring.
+  g_key_file_set_string(kf, "qrz_logbook", "key", qrzLogKeyInKeyring ? "" : qrzLogKey.c_str());
+  g_key_file_set_boolean(kf, "qrz_logbook", "key_in_keyring", qrzLogKeyInKeyring);
+  if (!qrzLogUrl.empty()) g_key_file_set_string(kf, "qrz_logbook", "url", qrzLogUrl.c_str());
+  g_key_file_set_integer(kf, "wavelog", "upload", wavelogUpload);
+  g_key_file_set_string(kf, "wavelog", "url", wavelogUrl.c_str());
+  g_key_file_set_string(kf, "wavelog", "key", wavelogKeyInKeyring ? "" : wavelogKey.c_str());
+  g_key_file_set_boolean(kf, "wavelog", "key_in_keyring", wavelogKeyInKeyring);
+  g_key_file_set_integer(kf, "wavelog", "station_id", wavelogStationId);
   g_key_file_set_boolean(kf, "spots", "enabled", spotServerEnabled);
   g_key_file_set_string(kf, "spots", "bind", spotServerBind.c_str());
   g_key_file_set_integer(kf, "spots", "port", spotServerPort);
@@ -534,6 +594,7 @@ bool Settings::saveTo(const std::string& path) const {
   g_key_file_set_double(kf, "display", "wf_lo", waterfallLoHz);
   g_key_file_set_double(kf, "display", "wf_hi", waterfallHiHz);
   g_key_file_set_integer(kf, "display", "wf_direction", waterfallDirection);
+  g_key_file_set_integer(kf, "display", "wf_zoom", waterfallZoom);
   g_key_file_set_integer(kf, "display", "font_size", fontSize);
   g_key_file_set_integer(kf, "display", "theme", theme);
 

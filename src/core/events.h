@@ -7,6 +7,7 @@
 #include <vector>
 
 #include "core/log/callbook.h"
+#include "core/log/log_upload.h"
 #include "core/modem/rtty_demodulator.h"
 #include "core/net/cluster_client.h"
 #include "core/rig/rig_control.h"
@@ -26,11 +27,20 @@ struct ClusterSpotEvent { Spot spot; };
 struct ClusterStatusEvent { bool connected; std::string info; };
 struct ClusterLineEvent { std::string line; };
 struct CallbookEvent { CallbookResult result; };
-struct SkimmerTextEvent { double markHz; float quality; std::string text; };   // text decoded by one skimmer channel
+// Text decoded by one skimmer channel: at this audio mark frequency in RTTY, at this carrier in PSK.
+struct SkimmerTextEvent { double markHz; float quality; std::string text; };
+// Olivia: the level at every half tone spacing across the band and `margin` tone spacings
+// either side (OliviaDemod::toneLevels), for the tuning display.
+struct ToneEvent { std::vector<float> levels; int margin; };
+// One answer of an online logbook (log_upload.h) for the QSOs with these ids, and the
+// uploader's queue having run empty.
+struct LogUploadEvent { UploadService service; std::vector<int64_t> ids; UploadResult result; };
+struct LogUploadIdleEvent {};
 
 using Event = std::variant<RxTextEvent, TxEchoEvent, SpectrumEvent, ScopeEvent, DemodStatusEvent,
                            LevelEvent, RigStateEvent, PttEvent, MessageEvent, ClusterSpotEvent,
-                           ClusterStatusEvent, ClusterLineEvent, CallbookEvent, SkimmerTextEvent>;
+                           ClusterStatusEvent, ClusterLineEvent, CallbookEvent, SkimmerTextEvent, ToneEvent,
+                           LogUploadEvent, LogUploadIdleEvent>;
 
 class EventQueue {
  public:

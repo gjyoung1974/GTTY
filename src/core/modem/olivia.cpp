@@ -6,32 +6,59 @@ namespace gtty::olivia {
 
 namespace {
 // Bit n says whether the n-th value of a character is inverted; each character of a block
-// starts 13 places further on.
-constexpr uint64_t kScramble = 0xE257E6D0291574ECull;
-constexpr int kScrambleStep = 13;
+// starts 13 places further on, in Contestia 5.
+constexpr uint64_t kScrambleOlivia = 0xE257E6D0291574ECull;
+constexpr uint64_t kScrambleContestia = 0xEDB88320ull;
 
-inline bool scrambled(int ch, int t) { return (kScramble >> ((t + kScrambleStep * ch) & 63)) & 1u; }
+struct Code {
+  int n;              // symbols in a block
+  uint64_t scramble;
+  int step;
+  bool scrambled(int ch, int t) const { return (scramble >> ((t + step * ch) & (n - 1))) & 1u; }
+};
+inline Code codeFor(bool contestia) { return contestia ? Code{32, kScrambleContestia, 5} : Code{64, kScrambleOlivia, 13}; }
 inline bool oddParity(unsigned v) { return __builtin_parity(v); }
 }  // namespace
 
-void encodeBlock(const uint8_t* chars, int bitsPerSymbol, uint8_t symbols[kBlockSymbols]) {
-  for (int t = 0; t < kBlockSymbols; ++t) symbols[t] = 0;
+uint8_t contestiaCode(uint8_t c) {
+  if (c >= 'a' && c <= 'z') c = static_cast<uint8_t>(c - 'a' + 'A');
+  if (c == ' ') return 59;
+  if (c == '\r') return 60;
+  if (c == '\n') return 0;
+  if (c >= 33 && c <= 90) return static_cast<uint8_t>(c - 32);
+  if (c == 8) return 61;
+  if (c == 0) return 0;
+  return '?' - 32;
+}
+
+uint8_t contestiaChar(uint8_t code) {
+  if (code == 0) return 0;
+  if (code == 59) return ' ';
+  if (code == 60) return '\r';
+  if (code == 61) return 8;
+  return static_cast<uint8_t>(code + 32);
+}
+
+void encodeBlock(const uint8_t* chars, int bitsPerSymbol, uint8_t* symbols, bool contestia) {
+  const Code code = codeFor(contestia);
+  const unsigned mask = static_cast<unsigned>(code.n - 1);
+  for (int t = 0; t < code.n; ++t) symbols[t] = 0;
   for (int ch = 0; ch < bitsPerSymbol; ++ch) {
-    const unsigned c = chars[ch] & 127u;
-    const unsigned walsh = c & 63u;
-    const bool inverse = c >= 64;
-    for (int t = 0; t < kBlockSymbols; ++t) {
+    const unsigned c = contestia ? contestiaCode(chars[ch]) : chars[ch] & 127u;
+    const unsigned walsh = c & mask;
+    const bool inverse = c >= static_cast<unsigned>(code.n);
+    for (int t = 0; t < code.n; ++t) {
       // Value t of Walsh function `walsh` is -1 where an odd number of its bits are not in t.
-      bool minus = oddParity(walsh & ~static_cast<unsigned>(t) & 63u) != inverse;
-      if (scrambled(ch, t)) minus = !minus;
+      bool minus = oddParity(walsh & ~static_cast<unsigned>(t) & mask) != inverse;
+      if (code.scrambled(ch, t)) minus = !minus;
       if (minus) symbols[t] |= static_cast<uint8_t>(1u << ((ch + t) % bitsPerSymbol));
     }
   }
 }
 
-void hadamard64(float* v) {
-  for (int step = 1; step < kBlockSymbols; step *= 2)
-    for (int base = 0; base < kBlockSymbols; base += 2 * step)
+void hadamard(float* v, int n) {
+  for (int step = 1; step < n; step *= 2)
+    for (int base = 0; base < n; base += 2 * step)
       for (int k = base; k < base + step; ++k) {
         const float a = v[k], b = v[k + step];
         v[k] = a + b;
@@ -39,27 +66,30 @@ void hadamard64(float* v) {
       }
 }
 
-void decodeBlock(const float* soft, int start, int bitsPerSymbol, BlockResult& out) {
+void decodeBlock(const float* soft, int start, int bitsPerSymbol, BlockResult& out, bool contestia) {
+  const Code code = codeFor(contestia);
+  const int n = code.n;
   float peaks = 0, rest = 0;
   for (int ch = 0; ch < bitsPerSymbol; ++ch) {
-    float v[kBlockSymbols];
-    for (int t = 0; t < kBlockSymbols; ++t) {
-      const float s = soft[((start + t) & 63) * bitsPerSymbol + (ch + t) % bitsPerSymbol];
-      v[t] = scrambled(ch, t) ? -s : s;
+    float v[kMaxBlockSymbols];
+    for (int t = 0; t < n; ++t) {
+      const float s = soft[((start + t) & (n - 1)) * bitsPerSymbol + (ch + t) % bitsPerSymbol];
+      v[t] = code.scrambled(ch, t) ? -s : s;
     }
-    hadamard64(v);
+    hadamard(v, n);
     int best = 0;
     float bestMag = -1, energy = 0;
-    for (int j = 0; j < kBlockSymbols; ++j) {
+    for (int j = 0; j < n; ++j) {
       const float m = std::fabs(v[j]);
       energy += m * m;
       if (m > bestMag) { bestMag = m; best = j; }
     }
-    out.chars[ch] = static_cast<uint8_t>(v[best] < 0 ? best + 64 : best);
+    const uint8_t c = static_cast<uint8_t>(v[best] < 0 ? best + n : best);
+    out.chars[ch] = contestia ? contestiaChar(c) : c;
     peaks += bestMag;
     rest += energy - bestMag * bestMag;
   }
-  const float rms = std::sqrt(rest / (bitsPerSymbol * (kBlockSymbols - 1)));
+  const float rms = std::sqrt(rest / (bitsPerSymbol * (n - 1)));
   out.score = rms > 0 ? peaks / (bitsPerSymbol * rms) : 0.f;
 }
 

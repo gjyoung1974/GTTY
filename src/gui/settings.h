@@ -29,8 +29,17 @@ struct BandPreset {
   std::string label;  // "20m"
   double hz;          // typical RTTY dial frequency
   double lastHz = 0;  // where the dial last was on this band (0 = not visited yet)
-  double pskHz = 0;      // typical PSK and Olivia dial frequency (upper sideband)
-  double pskLastHz = 0;  // where the dial last was on this band in PSK or Olivia
+  double pskHz = 0;      // typical PSK dial frequency (upper sideband)
+  double pskLastHz = 0;  // where the dial last was on this band in PSK
+  double oliviaHz = 0;      // Olivia and Contestia calling frequency (dial, upper sideband, the signal 1500 Hz above)
+  double oliviaLastHz = 0;  // where the dial last was on this band in Olivia or Contestia
+  // The preset and the memory of a mode: RTTY, PSK and Olivia are not in the same place.
+  double presetFor(RxMode m) const {
+    const double hz = isOlivia(m) ? oliviaHz : isAudioMode(m) ? pskHz : 0;
+    return hz > 0 ? hz : this->hz;
+  }
+  double& lastFor(RxMode m) { return isOlivia(m) ? oliviaLastHz : isAudioMode(m) ? pskLastHz : lastHz; }
+  double lastFor(RxMode m) const { return isOlivia(m) ? oliviaLastHz : isAudioMode(m) ? pskLastHz : lastHz; }
 };
 std::vector<BandPreset> defaultBands();
 
@@ -81,6 +90,9 @@ struct Settings {
   // The mode in use
   RxMode rxMode = RxMode::Rtty;
   double pskCarrierHz = 1500;      // audio frequency the PSK or Olivia decoder is tuned to: the carrier, or the middle of the tones
+  double pskAfcRangeHz = 20;       // PSK: how far AFC follows a signal from where it was tuned
+  double oliviaSearchHz = 0;       // Olivia: how far either side of the cursor a signal is looked for (0 = a quarter of its bandwidth)
+  int oliviaHoldBlocks = 2;        // Olivia: blocks the text is held back by until the signal is confirmed (0..2)
   // rtty / demod
   RttyParams rtty;
   bool afc = true;
@@ -119,7 +131,11 @@ struct Settings {
   // station
   std::string myCall, myName, myQth, myGrid;
   // macros
-  std::vector<MacroDef> macros = defaultMacros();
+  std::vector<MacroDef> macros = defaultMacros();           // RTTY
+  std::vector<MacroDef> textMacros = defaultTextMacros();   // PSK, Olivia and Contestia
+  // The set of the mode in use.
+  std::vector<MacroDef>& macrosFor(RxMode m) { return isAudioMode(m) ? textMacros : macros; }
+  const std::vector<MacroDef>& macrosFor(RxMode m) const { return isAudioMode(m) ? textMacros : macros; }
   // logging
   std::string scpPath;
   std::string logDbPath;
@@ -138,6 +154,20 @@ struct Settings {
   bool xlogEnabled = false;
   std::string xlogHost = "127.0.0.1";
   int xlogPort = 7311;
+  // Online logbooks (core/log/log_upload.h). The modes: 0 off, 1 each QSO as it is logged,
+  // 2 only on request (Upload QSOs in the menu).
+  int lotwUpload = 0;
+  std::string tqslPath = "tqsl";    // the TQSL program: a name on the PATH, or a path
+  std::string lotwLocation;         // TQSL's Station Location; blank: the one TQSL finds for the callsign
+  int qrzLogUpload = 0;
+  std::string qrzLogKey;            // the logbook's API key (not the callbook password)
+  bool qrzLogKeyInKeyring = false;  // as callbookPassInKeyring below
+  std::string qrzLogUrl;            // blank: https://logbook.qrz.com/api. In the file only (tests point it at a stand-in)
+  int wavelogUpload = 0;
+  std::string wavelogUrl;           // the site: https://log.example.org
+  std::string wavelogKey;           // a wl2_ token (API v2) or a read/write key of the older API
+  bool wavelogKeyInKeyring = false;
+  int wavelogStationId = 1;         // the station location's number in Wavelog
   // Telnet spot feed of the skimmer (loggers connect to it as to a DX cluster)
   bool spotServerEnabled = false;
   std::string spotServerBind = "127.0.0.1";
@@ -151,7 +181,7 @@ struct Settings {
   int clusterPort = 7300;
   std::string clusterLogin;       // blank = station callsign
   std::string clusterCommands;    // sent after login; ';' or newline separated
-  bool clusterRttyOnly = true;
+  bool clusterRttyOnly = true;    // only spots of the kind of mode in use (RTTY, PSK or Olivia; the name is from when there was RTTY alone)
   int clusterMaxAgeMin = 30;
   bool bandMapVisible = true;
   bool bandMapThisBand = false;
@@ -159,9 +189,13 @@ struct Settings {
   // callbook
   int callbookProvider = 0;       // 0 none, 1 QRZ.com XML (subscription), 2 HamQTH
   std::string callbookUser, callbookPass;
+  // The password is in the system keyring and not written to the configuration file.
+  // The window fills callbookPass in from there after loading (secret_store.h).
+  bool callbookPassInKeyring = false;
   bool callbookAutoFill = true;   // fill Name / QTH / grid from the lookup
   // display
   double waterfallLoHz = 300, waterfallHiHz = 3000;
+  int waterfallZoom = 1;   // 1, 2, 4 or 8: that fraction of the range is shown, around the signal tuned in
   // 0 follow the rig's sideband (high audio on the left in RTTY-L / LSB, like the rig's
   // RF scope), 1 low audio on the left, 2 low audio on the right
   int waterfallDirection = 0;

@@ -29,8 +29,9 @@ bool Transmitter::configure(const TxConfig& cfg, const RttyParams& params, std::
   mod_.setParams(params_);
   mod_.setAmplitude(cfg_.method == TxConfig::Method::Afsk ? cfg_.afskLevel : cfg_.monitorLevel);
   mod_.setIdleMode(cfg_.diddle ? RttyModulator::Idle::Diddle : RttyModulator::Idle::Mark);
-  psk_.setAmplitude(cfg_.afskLevel);
-  olivia_.setAmplitude(cfg_.afskLevel);
+  psk_.setAmplitude(cfg_.pskLevel);
+  olivia_.setAmplitude(cfg_.pskLevel);
+  olivia_.setEdgeTones(cfg_.oliviaEdgeTones);
   encoder_.setVariant(params_.variant);
   encoder_.setUnshiftOnSpace(params_.unshiftOnSpace);
   echoDecoder_.setVariant(params_.variant);
@@ -61,7 +62,13 @@ void Transmitter::setMode(ModemMode m) {
   if (txOn_) abortTx();
   mode_ = m;
   psk_.setBaud(pskBaud(m));
-  if (isOlivia(m)) olivia_.setParams({modemInfo(m).tones, modemInfo(m).bandwidthHz});
+  psk_.setQpsk(isQpsk(m));
+  if (isOlivia(m)) olivia_.setParams({modemInfo(m).tones, modemInfo(m).bandwidthHz, isContestia(m)});
+}
+
+void Transmitter::setAudioReverse(bool lowerSideband) {
+  psk_.setReverse(lowerSideband);
+  olivia_.setReverse(lowerSideband);
 }
 
 void Transmitter::setPskCarrier(double hz) {
@@ -217,7 +224,7 @@ void Transmitter::sendCwId() {
 void Transmitter::beginCwId() {
   double tone = cfg_.cwIdToneHz > 0 ? cfg_.cwIdToneHz : audio() ? pskCarrier_ : params_.markFreq;
   auto el = morseElements(cfg_.cwIdText, cfg_.cwIdWpm);
-  float amp = method() == TxConfig::Method::Afsk ? cfg_.afskLevel : cfg_.monitorLevel;
+  float amp = audio() ? cfg_.pskLevel : method() == TxConfig::Method::Afsk ? cfg_.afskLevel : cfg_.monitorLevel;
   bool audio = method() == TxConfig::Method::Afsk || monitorActive();
   // Prepare the tone before the audio thread can see cwActive_.
   if (audio) cw_.prepare(el, engine_ && engine_->outputRate() > 0 ? engine_->outputRate() : 48000.0, tone, amp);
@@ -242,7 +249,13 @@ void Transmitter::beginCwId() {
 
 void Transmitter::finishTx() {
   if (engine_) engine_->setTxSource(nullptr);
-  mod_.clearQueue();     // anything queued after the stop (e.g. during the CW ID) must not leak into the next TX
+  // What had started is echoed now, not with the next transmission's text.
+  uint8_t started[64];
+  for (size_t n; (n = mod_.takeSentCodes(started, sizeof started)) > 0;)
+    for (size_t i = 0; i < n; ++i) echoCode(started[i]);
+  // Anything queued after the stop (e.g. during the CW ID), and the rest of a character an
+  // abort cut short, must not leak into the next TX.
+  mod_.reset();
   psk_.clearQueue();
   psk_.setIdleMode(TextModulator::Idle::Silence);
   olivia_.clearQueue();

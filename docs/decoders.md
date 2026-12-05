@@ -90,6 +90,12 @@ As in WSJT-X Improved and FT8CN, each station the Skimmer identifies is labelled
 
 A contest logger can show the same stations in its own band map: see [Skimmer spot feed](integrations.md#skimmer-spot-feed).
 
+### In PSK
+
+In PSK31, PSK63 and their QPSK forms the Skimmer works differently, since a PSK signal is 31 Hz wide and has to be tuned to within a few Hz: about once a second it looks at the waterfall's spectrum for signals that stand out of the noise, and puts a decoder on each (up to 24), as fldigi's signal browser does. The channel step does not apply. A carrier or an RTTY signal gets a decoder too and prints nothing. The list, the waterfall labels, the spot feed and PSK Reporter work as in RTTY, with the station's carrier as its frequency; a click on a row or a label moves the cursor to it.
+
+A decoder is put on a signal a second or two after it appears, so the first words of a station not heard before can be missed. There is no Skimmer in Olivia or Contestia.
+
 {: .tip }
 With a wide receiver filter (2.4 kHz or more) and the Skimmer on, you can see the whole RTTY segment at once and work stations by clicking them, which is how a contest run on search-and-pounce goes fastest.
 

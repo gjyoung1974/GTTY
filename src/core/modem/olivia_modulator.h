@@ -1,7 +1,7 @@
-// Olivia modulator: queues ASCII characters and generates the tones. A symbol is one tone
+// Olivia and Contestia modulator: queues ASCII characters and generates the tones. A symbol is one tone
 // under a raised-cosine envelope two symbol periods long, each overlapping the next by
 // half, which keeps the signal inside its band. Characters go out a block at a
-// time (64 symbols; three characters with 8 tones, five with 32), a short block filled up
+// time (64 symbols, in Contestia 32; three characters with 8 tones, five with 32), a short block filled up
 // with NUL. As fldigi does it, a transmission starts and ends with a second of two tones
 // at the edges of the band, for the far end to tune by.
 // queueChar() may be called from one thread while generate() runs in the audio thread
@@ -29,7 +29,9 @@ class OliviaModulator : public TextModulator {
   void setIdleMode(Idle m) override { idle_.store(static_cast<int>(m)); }
   // Tones and bandwidth. They, the centre and the sample rate are taken when a
   // transmission starts: set them between transmissions.
-  void setParams(const olivia::Params& p) { tones_.store(p.tones); bandwidth_.store(p.bandwidthHz); }
+  void setParams(const olivia::Params& p) { tones_.store(p.tones); bandwidth_.store(p.bandwidthHz); contestia_.store(p.contestia); }
+  // The tones upside down, for a transmitter on the lower sideband.
+  void setReverse(bool on) { reverse_.store(on); }
   // The two tones before and after the text.
   void setEdgeTones(bool on) { edgeTones_.store(on); }
 
@@ -66,6 +68,8 @@ class OliviaModulator : public TextModulator {
   std::atomic<int> tones_{8};
   std::atomic<int> bandwidth_{250};
   std::atomic<bool> edgeTones_{true};
+  std::atomic<bool> contestia_{false};
+  std::atomic<bool> reverse_{false};
   std::atomic<bool> busy_{false};
   std::atomic<bool> sendingChar_{false};
   std::atomic<bool> restart_{false};
@@ -82,8 +86,10 @@ class OliviaModulator : public TextModulator {
   double symLen_ = 1536;     // samples per symbol
   double tSym_ = 0;          // samples since the current symbol's envelope began
   Grain cur_, prev_;
-  uint8_t block_[olivia::kBlockSymbols] = {};
-  int symIdx_ = olivia::kBlockSymbols;
+  uint8_t block_[olivia::kMaxBlockSymbols] = {};
+  int blockLen_ = 64;
+  bool reverseNow_ = false;
+  int symIdx_ = olivia::kMaxBlockSymbols;
   uint32_t rng_ = 0x2545F491u;
   double toneLen_ = 0;       // samples in one of the four edge-tone segments
   double toneT_ = 0;         // samples into the lead-in or lead-out

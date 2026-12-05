@@ -1,0 +1,385 @@
+// MainWindow: the log row, picking words from the receive panes, callbook lookup, ADIF export.
+#include "main_window_impl.h"
+
+namespace gtty {
+
+// ------------------------------------------------------------------ logging
+
+void MainWindow::pickWord(GtkTextView* view, double x, double y) {
+  int bx, by;
+  gtk_text_view_window_to_buffer_coords(view, GTK_TEXT_WINDOW_WIDGET, static_cast<int>(x), static_cast<int>(y), &bx, &by);
+  GtkTextIter it;
+  if (!gtk_text_view_get_iter_at_location(view, &it, bx, by)) return;
+  GtkTextBuffer* buf = gtk_text_view_get_buffer(view);
+  auto isWordChar = [](gunichar c) { return g_unichar_isalnum(c) || c == '/'; };
+  GtkTextIter a = it, b = it;
+  while (!gtk_text_iter_is_start(&a)) {
+    GtkTextIter prev = a;
+    gtk_text_iter_backward_char(&prev);
+    if (!isWordChar(gtk_text_iter_get_char(&prev))) break;
+    a = prev;
+  }
+  while (!gtk_text_iter_is_end(&b) && isWordChar(gtk_text_iter_get_char(&b))) gtk_text_iter_forward_char(&b);
+  gchar* w = gtk_text_buffer_get_text(buf, &a, &b, FALSE);
+  std::string word = upper(w ? w : "");
+  g_free(w);
+  if (word.empty()) return;
+  RxSpan embedded{};
+  if (looksLikeCallsign(word)) {
+    gtk_editable_set_text(GTK_EDITABLE(callEntry_), word.c_str());
+  } else if (findEmbeddedCall(word, highlightContext(), embedded) && embedded.mark != RxMark::MyCall) {
+    // A known call with something stuck to it: take the call, not the junk.
+    gtk_editable_set_text(GTK_EDITABLE(callEntry_), word.substr(embedded.pos, embedded.len).c_str());
+  } else if (word.size() == 3 && word[0] == '5' && std::isdigit(static_cast<unsigned char>(word[1])) && std::isdigit(static_cast<unsigned char>(word[2]))) {
+    gtk_editable_set_text(GTK_EDITABLE(rstREntry_), word.c_str());
+  } else if (std::all_of(word.begin(), word.end(), [](char c) { return std::isdigit(static_cast<unsigned char>(c)); })) {
+    gtk_editable_set_text(GTK_EDITABLE(exchEntry_), word.c_str());
+  } else if (std::all_of(word.begin(), word.end(), [](char c) { return std::isalpha(static_cast<unsigned char>(c)); }) && word.size() >= 2) {
+    gtk_editable_set_text(GTK_EDITABLE(nameEntry_), word.c_str());
+  }
+}
+
+bool MainWindow::rxTokenAt(GtkTextView* view, double x, double y, GtkTextIter* start, GtkTextIter* end, std::string* text) {
+  int bx, by;
+  gtk_text_view_window_to_buffer_coords(view, GTK_TEXT_WINDOW_WIDGET, static_cast<int>(x), static_cast<int>(y), &bx, &by);
+  GtkTextIter it;
+  // _at_position gives the character under the point; _at_location would give the next
+  // one when the pointer is on the right half of a character.
+  if (!gtk_text_view_get_iter_at_position(view, &it, nullptr, bx, by)) return false;
+  // Past the end of a line the nearest character is returned: only take one the pointer is on.
+  GdkRectangle cell;
+  gtk_text_view_get_iter_location(view, &it, &cell);
+  if (bx < cell.x || bx >= cell.x + cell.width || by < cell.y || by >= cell.y + cell.height) return false;
+  if (g_unichar_isspace(gtk_text_iter_get_char(&it))) return false;
+  GtkTextIter a = it, b = it;
+  while (!gtk_text_iter_is_start(&a)) {
+    GtkTextIter prev = a;
+    gtk_text_iter_backward_char(&prev);
+    if (g_unichar_isspace(gtk_text_iter_get_char(&prev))) break;
+    a = prev;
+  }
+  while (!gtk_text_iter_is_end(&b) && !g_unichar_isspace(gtk_text_iter_get_char(&b))) gtk_text_iter_forward_char(&b);
+  gchar* w = gtk_text_buffer_get_text(gtk_text_view_get_buffer(view), &a, &b, FALSE);
+  *text = w ? w : "";
+  g_free(w);
+  *start = a;
+  *end = b;
+  return !text->empty();
+}
+
+gboolean MainWindow::onRxQueryTooltip(GtkWidget* view, int x, int y, gboolean keyboard, GtkTooltip* tip, gpointer p) {
+  auto* self = static_cast<MainWindow*>(p);
+  if (keyboard || self->audioMode()) return FALSE;   // no Baudot shifts to lose
+  GtkTextIter a, b;
+  std::string word;
+  if (!self->rxTokenAt(GTK_TEXT_VIEW(view), x, y, &a, &b, &word)) return FALSE;
+  bool toFigures = false;
+  std::string other = baudot::otherShiftReading(word, self->settings_.rtty.variant, &toFigures);
+  if (other.empty()) return FALSE;
+  std::string text = other + (toFigures ? "  (if the figures shift was lost)" : "  (if the letters shift was lost)");
+  gtk_tooltip_set_text(tip, text.c_str());
+  // Tie the tip to the word, so that moving to the next word asks again.
+  GdkRectangle ra, rb;
+  gtk_text_view_get_iter_location(GTK_TEXT_VIEW(view), &a, &ra);
+  GtkTextIter last = b;
+  gtk_text_iter_backward_char(&last);
+  gtk_text_view_get_iter_location(GTK_TEXT_VIEW(view), &last, &rb);
+  if (ra.y == rb.y) {   // a word wrapped over two lines keeps the default area
+    GdkRectangle area{ra.x, ra.y, rb.x + rb.width - ra.x, ra.height};
+    gtk_text_view_buffer_to_window_coords(GTK_TEXT_VIEW(view), GTK_TEXT_WINDOW_WIDGET, area.x, area.y, &area.x, &area.y);
+    gtk_tooltip_set_tip_area(tip, &area);
+  }
+  return TRUE;
+}
+
+void MainWindow::onRxSecondaryPressed(GtkGestureClick* g, int, double x, double y, gpointer p) {
+  GtkWidget* w = gtk_event_controller_get_widget(GTK_EVENT_CONTROLLER(g));
+  static_cast<MainWindow*>(p)->prepareOtherShift(GTK_TEXT_VIEW(w), x, y);
+  // Not claimed: the text view goes on to open its context menu, now with our item in it.
+}
+
+void MainWindow::prepareOtherShift(GtkTextView* view, double x, double y) {
+  if (shiftFixBuf_) {
+    gtk_text_buffer_delete_mark(shiftFixBuf_, shiftFixStart_);
+    gtk_text_buffer_delete_mark(shiftFixBuf_, shiftFixEnd_);
+    shiftFixBuf_ = nullptr;
+  }
+  for (GtkWidget* v : rxViews_)
+    if (v) gtk_text_view_set_extra_menu(GTK_TEXT_VIEW(v), nullptr);
+  if (audioMode()) return;   // no Baudot shifts to lose
+  GtkTextIter a, b;
+  std::string word;
+  if (!rxTokenAt(view, x, y, &a, &b, &word)) return;
+  std::string other = baudot::otherShiftReading(word, settings_.rtty.variant);
+  if (other.empty()) return;
+  shiftFixBuf_ = gtk_text_view_get_buffer(view);
+  shiftFixStart_ = gtk_text_buffer_create_mark(shiftFixBuf_, nullptr, &a, TRUE);
+  shiftFixEnd_ = gtk_text_buffer_create_mark(shiftFixBuf_, nullptr, &b, FALSE);
+  shiftFixFrom_ = word;
+  shiftFixTo_ = other;
+  GMenu* menu = g_menu_new();
+  std::string label = "Change \u201c" + word + "\u201d to \u201c" + other + "\u201d";
+  // A literal underscore in the word would otherwise be read as a mnemonic.
+  for (size_t i = label.find('_'); i != std::string::npos; i = label.find('_', i + 2)) label.insert(i, "_");
+  g_menu_append(menu, label.c_str(), "win.other-shift");
+  gtk_text_view_set_extra_menu(view, G_MENU_MODEL(menu));
+  g_object_unref(menu);
+}
+
+void MainWindow::applyOtherShift() {
+  if (!shiftFixBuf_) return;
+  GtkTextIter a, b;
+  gtk_text_buffer_get_iter_at_mark(shiftFixBuf_, &a, shiftFixStart_);
+  gtk_text_buffer_get_iter_at_mark(shiftFixBuf_, &b, shiftFixEnd_);
+  gchar* now = gtk_text_buffer_get_text(shiftFixBuf_, &a, &b, FALSE);
+  bool same = now && shiftFixFrom_ == now;   // the pane may have been trimmed or cleared since
+  g_free(now);
+  if (!same) return;
+  gtk_text_buffer_delete(shiftFixBuf_, &a, &b);
+  gtk_text_buffer_insert(shiftFixBuf_, &a, shiftFixTo_.c_str(), -1);
+  // Marks stay valid; the word no longer has another reading worth offering.
+  shiftFixFrom_ = shiftFixTo_;
+}
+
+void MainWindow::onRxClicked(GtkGestureClick* g, int, double x, double y, gpointer p) {
+  GtkWidget* w = gtk_event_controller_get_widget(GTK_EVENT_CONTROLLER(g));
+  static_cast<MainWindow*>(p)->pickWord(GTK_TEXT_VIEW(w), x, y);
+}
+
+void MainWindow::onCallChanged(GtkEditable*, gpointer p) {
+  auto* self = static_cast<MainWindow*>(p);
+  self->updateDupe();
+  self->scheduleCallLookup();
+  if (self->autoCq_ && gtk_editable_get_text(GTK_EDITABLE(self->callEntry_))[0] != '\0') self->setAutoCq(false);
+}
+
+void MainWindow::updateDupe() {
+  std::string call = upper(gtk_editable_get_text(GTK_EDITABLE(callEntry_)));
+  std::string band = bandForFrequency(dialFreqHz());
+  bool dupe = !call.empty() && log_.isDupe(call, band, modeName());
+  gtk_label_set_text(GTK_LABEL(dupeLabel_), dupe ? "DUPE" : "");
+  if (!call.empty() && scp_.loaded() && call.size() >= 3) {
+    auto partials = scp_.partials(call, 12);
+    std::string s;
+    for (const auto& c : partials) { if (!s.empty()) s += "  "; s += c; }
+    gtk_label_set_text(GTK_LABEL(statusLabel_), s.empty() ? "" : ("SCP: " + s).c_str());
+  }
+}
+
+void MainWindow::logQso() {
+  Qso q;
+  q.call = upper(gtk_editable_get_text(GTK_EDITABLE(callEntry_)));
+  if (q.call.empty()) { toast("No callsign to log"); return; }
+  q.freqHz = dialFreqHz();
+  q.band = bandForFrequency(q.freqHz);
+  q.mode = modeName();
+  q.rstSent = gtk_editable_get_text(GTK_EDITABLE(rstSEntry_));
+  q.rstRcvd = gtk_editable_get_text(GTK_EDITABLE(rstREntry_));
+  q.exchRcvd = gtk_editable_get_text(GTK_EDITABLE(exchEntry_));
+  q.name = gtk_editable_get_text(GTK_EDITABLE(nameEntry_));
+  if (q.call == ctx_.call) { q.grid = ctx_.grid; q.qth = ctx_.qth; }  // from GridTracker, callbook or a previous QSO
+  char ser[8];
+  snprintf(ser, sizeof ser, "%03d", gtk_spin_button_get_value_as_int(GTK_SPIN_BUTTON(serialSpin_)));
+  q.exchSent = ser;
+  std::string err;
+  if (!log_.add(q, err)) { toast("Log failed: " + err); return; }
+  gtReportQso(q);
+  fllogReportQso(q);
+  xlogReportQso(q);
+  uploadLogged(q);
+  toast("Logged " + q.call);
+  bandMapDirty_ = true;   // dupe coloring
+  gtk_spin_button_spin(GTK_SPIN_BUTTON(serialSpin_), GTK_SPIN_STEP_FORWARD, 1);
+  clearQsoFields();
+  char cnt[32];
+  snprintf(cnt, sizeof cnt, "%d QSOs", log_.count());
+  gtk_label_set_text(GTK_LABEL(qsoCountLabel_), cnt);
+}
+
+void MainWindow::clearQsoFields() {
+  ctx_.call.clear();
+  ctx_.grid.clear();
+  ctx_.qth.clear();
+  lookedUpCall_.clear();
+  callInfo_.clear();
+  gtk_label_set_text(GTK_LABEL(callInfoLabel_), "");
+  gtk_editable_set_text(GTK_EDITABLE(callEntry_), "");
+  gtk_editable_set_text(GTK_EDITABLE(rstREntry_), "599");
+  gtk_editable_set_text(GTK_EDITABLE(rstSEntry_), "599");
+  gtk_editable_set_text(GTK_EDITABLE(exchEntry_), "");
+  gtk_editable_set_text(GTK_EDITABLE(nameEntry_), "");
+}
+
+void MainWindow::exportAdif() {
+  GtkFileDialog* d = gtk_file_dialog_new();
+  gtk_file_dialog_set_initial_name(d, "gtty-log.adi");
+  gtk_file_dialog_save(d, GTK_WINDOW(window_), nullptr, onAdifSaved, this);
+}
+
+void MainWindow::onAdifSaved(GObject* src, GAsyncResult* res, gpointer p) {
+  auto* self = static_cast<MainWindow*>(p);
+  GError* err = nullptr;
+  GFile* f = gtk_file_dialog_save_finish(GTK_FILE_DIALOG(src), res, &err);
+  if (!f) { if (err) g_error_free(err); return; }
+  gchar* path = g_file_get_path(f);
+  std::string e;
+  if (self->log_.exportAdif(path, e)) self->toast(std::string("Exported to ") + path);
+  else self->toast("Export failed: " + e);
+  g_free(path);
+  g_object_unref(f);
+}
+
+void MainWindow::scheduleCallLookup() {
+  if (callLookupId_) g_source_remove(callLookupId_);
+  callLookupId_ = g_timeout_add(600, onCallLookupTimeout, this);
+}
+
+gboolean MainWindow::onCallLookupTimeout(gpointer p) {
+  auto* self = static_cast<MainWindow*>(p);
+  self->callLookupId_ = 0;
+  self->lookupCall();
+  return G_SOURCE_REMOVE;
+}
+
+void MainWindow::lookupCall() {
+  std::string call = upper(gtk_editable_get_text(GTK_EDITABLE(callEntry_)));
+  if (call == lookedUpCall_) return;
+  lookedUpCall_ = call;
+  callInfo_.clear();
+  if (call.size() < 3 || !looksLikeCallsign(call)) { gtk_label_set_text(GTK_LABEL(callInfoLabel_), ""); return; }
+  auto prev = log_.find(call);
+  if (!prev.empty()) {
+    const Qso& last = prev[0];
+    callInfo_ = "Wkd " + std::to_string(prev.size()) + "×, last " + last.timeUtc.substr(0, 10) + " " + last.band;
+    if (!last.name.empty()) callInfo_ += " " + last.name;
+    if (settings_.callbookAutoFill) {
+      if (gtk_editable_get_text(GTK_EDITABLE(nameEntry_))[0] == '\0' && !last.name.empty())
+        gtk_editable_set_text(GTK_EDITABLE(nameEntry_), last.name.c_str());
+      ctx_.call = call;
+      if (ctx_.qth.empty()) ctx_.qth = last.qth;
+      if (ctx_.grid.empty()) ctx_.grid = last.grid;
+    }
+  } else {
+    callInfo_ = "New";
+  }
+  gtk_label_set_text(GTK_LABEL(callInfoLabel_), callInfo_.c_str());
+  if (callbook_.enabled()) callbook_.lookup(call);
+}
+
+void MainWindow::applyCallbook(const CallbookResult& r) {
+  if (r.call != lookedUpCall_) return;
+  if (!r.found) {
+    if (r.error == "Not found") {
+      gtk_label_set_text(GTK_LABEL(callInfoLabel_), (callInfo_ + " · not in callbook").c_str());
+    } else if (!r.error.empty() && r.error != lastCallbookError_) {
+      lastCallbookError_ = r.error;
+      toast(r.error);
+    }
+    return;
+  }
+  std::string s = r.summary();
+  gtk_label_set_text(GTK_LABEL(callInfoLabel_), (callInfo_.empty() ? s : callInfo_ + " · " + s).c_str());
+  if (!settings_.callbookAutoFill) return;
+  if (gtk_editable_get_text(GTK_EDITABLE(nameEntry_))[0] == '\0' && !r.name.empty())
+    gtk_editable_set_text(GTK_EDITABLE(nameEntry_), r.name.substr(0, r.name.find(' ')).c_str());
+  ctx_.call = r.call;
+  if (!r.qth.empty()) ctx_.qth = r.state.empty() ? r.qth : r.qth + " " + r.state;
+  if (ctx_.grid.empty()) ctx_.grid = r.grid;
+}
+
+namespace {
+CallbookConfig callbookConfig(const Settings& s) {
+  CallbookConfig cb;
+  cb.provider = s.callbookProvider == 1 ? CallbookConfig::Provider::Qrz
+              : s.callbookProvider == 2 ? CallbookConfig::Provider::HamQth : CallbookConfig::Provider::None;
+  cb.username = s.callbookUser;
+  cb.password = s.callbookPass;
+  return cb;
+}
+}  // namespace
+
+void MainWindow::openCallbook() {
+  const CallbookConfig cb = callbookConfig(settings_);
+  callbook_.onResult = [this](const CallbookResult& r) { events_.push(CallbookEvent{r}); };
+  callbook_.configure(cb);
+  if (cb.provider != CallbookConfig::Provider::None && !Callbook::available()) toast("Callbook lookups need a build with libcurl");
+  syncCallbookSecret();
+}
+
+// Passwords and keys belong in the system keyring, not in the configuration file (which
+// gets copied about). Called whenever the settings were loaded or changed: fetches the
+// one a configuration says is in the keyring, puts one that was typed or is still in the
+// file there, and takes it out again when the field was emptied. With no keyring to be
+// had, it stays in the file as before.
+void MainWindow::syncSecret(SecretSlot& slot, const SecretSpec& spec) {
+  if (!secrets::available()) return;
+  const secrets::Key key = spec.key();
+  if (key.user.empty()) return;
+  std::string& value = settings_.*spec.value;
+  bool& inKeyring = settings_.*spec.inKeyring;
+  const std::string id = settings_.profile + '\n' + key.service + '\n' + key.user;
+  // Still the configuration and account the question was asked for, when the answer comes?
+  auto current = [this, id, keyNow = spec.key] {
+    const secrets::Key k = keyNow();
+    return id == settings_.profile + '\n' + k.service + '\n' + k.user;
+  };
+  SecretSlot* sl = &slot;
+
+  if (inKeyring && id != slot.id && value.empty()) {
+    slot.id = id;
+    slot.stored.clear();
+    secrets::lookup(key, secretCancel_, [this, current, sl, spec](bool found, const std::string& pw, const std::string& err) {
+      if (!current() || !(settings_.*spec.value).empty()) return;
+      if (!found) {
+        toast(err.empty() ? "The " + spec.what + " is not in " + secrets::backendName() + ": enter it under Preferences → " + spec.where
+                          : "The " + spec.what + ": " + err);
+        return;
+      }
+      settings_.*spec.value = sl->stored = pw;
+      if (spec.fetched) spec.fetched();
+    });
+    return;
+  }
+  if (inKeyring && id == slot.id && value == slot.stored) return;   // as it is
+  if (value.empty()) {
+    if (inKeyring) {   // the field was emptied: forget it there too
+      secrets::clear(key);
+      inKeyring = false;
+      slot.stored.clear();
+      settings_.save();
+    }
+    return;
+  }
+  // Typed in, changed, or still in the file from before there was a keyring to put it in.
+  const std::string pw = value;
+  secrets::store(key, pw, secretCancel_, [this, current, sl, spec, id, pw](bool ok, const std::string& err) {
+    if (!current() || settings_.*spec.value != pw) return;
+    bool& kept = settings_.*spec.inKeyring;
+    if (ok) {
+      sl->id = id;
+      sl->stored = pw;
+      if (!kept) { kept = true; settings_.save(); }   // out of the file
+      return;
+    }
+    if (kept) { kept = false; settings_.save(); }     // not lost: back in the file
+    if (!secretWarned_) {
+      secretWarned_ = true;
+      toast(std::string("No answer from ") + secrets::backendName() + ": passwords and keys stay in the configuration file");
+      g_message("%s not stored in the keyring: %s", spec.what.c_str(), err.c_str());
+    }
+  });
+}
+
+void MainWindow::syncCallbookSecret() {
+  if (settings_.callbookProvider == 0) return;
+  SecretSpec spec;
+  spec.value = &Settings::callbookPass;
+  spec.inKeyring = &Settings::callbookPassInKeyring;
+  spec.key = [this] { return secrets::Key{settings_.callbookProvider == 1 ? "qrz" : "hamqth", settings_.callbookProvider == 0 ? "" : settings_.callbookUser}; };
+  spec.what = "callbook password";
+  spec.where = "Callbook";
+  spec.fetched = [this] { callbook_.configure(callbookConfig(settings_)); };
+  syncSecret(callbookSecret_, spec);
+}
+
+}  // namespace gtty

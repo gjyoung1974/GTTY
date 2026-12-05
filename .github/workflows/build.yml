@@ -20,13 +20,50 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends build-essential cmake ninja-build pkg-config \
             libgtk-4-dev libadwaita-1-dev libhamlib-dev portaudio19-dev libfftw3-dev \
-            libsamplerate0-dev libsndfile1-dev libsqlite3-dev libcurl4-openssl-dev libcodec2-dev libpulse-dev
+            libsamplerate0-dev libsndfile1-dev libsqlite3-dev libcurl4-openssl-dev libcodec2-dev libpulse-dev libsecret-1-dev
       - name: Configure
         run: cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
       - name: Build
         run: cmake --build build
       - name: Test
         run: ctest --test-dir build --output-on-failure
+
+  sanitizers:
+    name: Tests under ${{ matrix.sanitizer.name }}
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        sanitizer:
+          # address: AddressSanitizer with UndefinedBehaviorSanitizer and leak detection.
+          - { name: ASan and UBSan, value: address, exclude: "" }
+          # thread: without the GTK text test, which is single-threaded and runs inside
+          # libraries that are not instrumented.
+          - { name: TSan, value: thread, exclude: "-E test_text_append" }
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0   # all tags: the version is taken from git describe
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends build-essential cmake ninja-build pkg-config \
+            libgtk-4-dev libadwaita-1-dev libhamlib-dev portaudio19-dev libfftw3-dev \
+            libsamplerate0-dev libsndfile1-dev libsqlite3-dev libcurl4-openssl-dev libcodec2-dev libpulse-dev libsecret-1-dev
+      - name: Configure
+        run: cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo -DGTTY_SANITIZE=${{ matrix.sanitizer.value }}
+      - name: Build
+        run: cmake --build build
+      - name: Test
+        env:
+          ASAN_OPTIONS: detect_leaks=1
+          UBSAN_OPTIONS: print_stacktrace=1
+          LSAN_OPTIONS: suppressions=${{ github.workspace }}/tests/lsan.supp:print_suppressions=0
+          TSAN_OPTIONS: suppressions=${{ github.workspace }}/tests/tsan.supp
+        run: |
+          # ThreadSanitizer cannot map its shadow memory with the runner's address-space
+          # randomisation: run the tests without it.
+          setarch "$(uname -m)" -R ctest --test-dir build --output-on-failure --timeout 1800 ${{ matrix.sanitizer.exclude }}
 
   test-macos:
     name: Build and test (macOS ${{ matrix.arch }})
@@ -93,7 +130,7 @@ jobs:
           apt-get update
           apt-get install -y --no-install-recommends build-essential cmake ninja-build pkg-config file \
             dpkg-dev libgtk-4-dev libadwaita-1-dev libhamlib-dev portaudio19-dev libfftw3-dev \
-            libsamplerate0-dev libsndfile1-dev libsqlite3-dev libcurl4-openssl-dev libcodec2-dev libpulse-dev
+            libsamplerate0-dev libsndfile1-dev libsqlite3-dev libcurl4-openssl-dev libcodec2-dev libpulse-dev libsecret-1-dev
       - name: Configure and build
         run: |
           cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DGTTY_BUILD_TESTS=OFF -DCMAKE_INSTALL_PREFIX=/usr
@@ -135,7 +172,7 @@ jobs:
               apt-get update
               apt-get install -y --no-install-recommends build-essential cmake ninja-build pkg-config file git \
                 dpkg-dev libgtk-4-dev libadwaita-1-dev libhamlib-dev portaudio19-dev libfftw3-dev \
-                libsamplerate0-dev libsndfile1-dev libsqlite3-dev libcurl4-openssl-dev libcodec2-dev libpulse-dev
+                libsamplerate0-dev libsndfile1-dev libsqlite3-dev libcurl4-openssl-dev libcodec2-dev libpulse-dev libsecret-1-dev
               cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=/usr
               cmake --build build
               file build/src/cli/gtty-cli | grep -q "RISC-V"
@@ -171,7 +208,7 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends build-essential cmake ninja-build pkg-config \
             libgtk-4-dev libadwaita-1-dev portaudio19-dev libfftw3-dev libsamplerate0-dev \
-            libsndfile1-dev libsqlite3-dev libcurl4-openssl-dev libcodec2-dev libpulse-dev libusb-1.0-0-dev curl file libgdk-pixbuf2.0-dev \
+            libsndfile1-dev libsqlite3-dev libcurl4-openssl-dev libcodec2-dev libpulse-dev libsecret-1-dev libusb-1.0-0-dev curl file libgdk-pixbuf2.0-dev \
             libglib2.0-dev-bin librsvg2-common adwaita-icon-theme
       - name: Install optional runtime extras for bundling
         run: |
@@ -235,7 +272,7 @@ jobs:
               apt-get install -y --no-install-recommends build-essential cmake ninja-build pkg-config \
                 ca-certificates curl file git patchelf squashfs-tools \
                 libgtk-4-dev libadwaita-1-dev portaudio19-dev libfftw3-dev libsamplerate0-dev \
-                libsndfile1-dev libsqlite3-dev libcurl4-openssl-dev libcodec2-dev libpulse-dev libusb-1.0-0-dev \
+                libsndfile1-dev libsqlite3-dev libcurl4-openssl-dev libcodec2-dev libpulse-dev libsecret-1-dev libusb-1.0-0-dev \
                 libgdk-pixbuf2.0-dev libglib2.0-dev-bin librsvg2-common adwaita-icon-theme
               # Hamlib 4.6.2 (newer than the distro package; adds recent rigs), as in the other AppImages
               if [ ! -d hamlib-riscv64/usr ]; then

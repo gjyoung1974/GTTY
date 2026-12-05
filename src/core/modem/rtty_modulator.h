@@ -28,6 +28,9 @@ class RttyModulator {
   bool queueCode(uint8_t code) { return codes_.push(&code, 1) == 1; }
   size_t pending() const { return codes_.size(); }
   void clearQueue() { codes_.clear(); }
+  // Drop the queue and the character in progress: the next generate() starts from idle,
+  // not with the rest of a character an abort cut short.
+  void reset() { codes_.clear(); resetPending_.store(true); busy_.store(false); }
 
   // Consumer (audio thread) side.
   void generate(float* out, size_t n);
@@ -45,6 +48,7 @@ class RttyModulator {
   std::atomic<int> idle_{static_cast<int>(Idle::Diddle)};
   std::atomic<float> amplitude_{0.5f};
   std::atomic<bool> busy_{false};
+  std::atomic<bool> resetPending_{false};
 
   SpscRing<uint8_t> codes_{1 << 12};
   SpscRing<uint8_t> sent_{1 << 12};

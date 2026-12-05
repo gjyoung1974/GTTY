@@ -38,4 +38,29 @@ inline double signalCenterNear(const std::vector<float>& power, double binHz, do
   return c;
 }
 
+// The middle of a band of tones `widthHz` wide (Olivia, Contestia) near `hz`: where a
+// window of that width holds the most power, looked for half a width either side of `hz`.
+// `hz` itself when what is there does not stand 3 dB over the noise, taken over the band.
+inline double bandCenterNear(const std::vector<float>& power, double binHz, double hz, float noiseFloor, double widthHz) {
+  const long bins = static_cast<long>(power.size()), n = std::lround(widthHz / binHz);
+  if (binHz <= 0 || n < 2 || bins < n + 2) return hz;
+  std::vector<double> sum(bins + 1, 0.0);
+  for (long k = 0; k < bins; ++k) sum[k + 1] = sum[k] + power[k];
+  // Windows by their first bin: the centre of window k0 is (k0 + (n - 1) / 2) bins up.
+  const double first = hz / binHz - (n - 1) / 2.0;
+  const long lo = std::clamp(static_cast<long>(std::floor(first - n / 2.0)), 0L, bins - n);
+  const long hi = std::clamp(static_cast<long>(std::ceil(first + n / 2.0)), 0L, bins - n);
+  double best = 0;
+  for (long k = lo; k <= hi; ++k) best = std::max(best, sum[k + n] - sum[k]);
+  if (best < 2.0 * noiseFloor * n) return hz;
+  // The band is a little narrower than the window, so the best is a plateau: its middle.
+  double weight = 0, moment = 0;
+  for (long k = lo; k <= hi; ++k) {
+    const double w = std::max(0.0, sum[k + n] - sum[k] - 0.95 * best);
+    weight += w;
+    moment += w * (k + (n - 1) / 2.0) * binHz;
+  }
+  return weight > 0 ? moment / weight : hz;
+}
+
 }  // namespace gtty

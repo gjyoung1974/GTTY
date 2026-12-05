@@ -44,21 +44,49 @@ void Receiver::setMode(RxMode m) {
   if (skimmerOn_) skimmer_.collect([](double, float, const std::string&) {});
   mode_ = m;
   pskCfg_.baud = pskBaud(m);
+  pskCfg_.qpsk = isQpsk(m);
   psk_.configure(pskCfg_);
   psk_.reset();
   if (isOlivia(m)) {
     oliviaCfg_.tones = modemInfo(m).tones;
     oliviaCfg_.bandwidthHz = modemInfo(m).bandwidthHz;
+    oliviaCfg_.contestia = isContestia(m);
     olivia_.configure(oliviaCfg_);
   }
   olivia_.reset();
+  configurePskSkimmer();
+}
+
+void Receiver::configurePskSkimmer() {
+  if (skimmerOn_ && isPsk(mode_)) pskSkimmer_.configure(kInternalRate, pskBaud(mode_), isQpsk(mode_), pskCfg_.reverse, skimLo_, skimHi_);
+  else pskSkimmer_.clear();
+}
+
+void Receiver::setAudioReverse(bool lowerSideband) {
+  std::lock_guard<std::mutex> lk(mu_);
+  if (pskCfg_.reverse == lowerSideband && oliviaCfg_.reverse == lowerSideband) return;
+  pskCfg_.reverse = lowerSideband;
+  psk_.configure(pskCfg_);
+  oliviaCfg_.reverse = lowerSideband;
+  olivia_.configure(oliviaCfg_);
+  configurePskSkimmer();
+}
+
+void Receiver::setOliviaOptions(double searchHz, int holdBlocks) {
+  std::lock_guard<std::mutex> lk(mu_);
+  oliviaCfg_.searchHz = searchHz;
+  oliviaCfg_.holdBlocks = holdBlocks;
+  olivia_.configure(oliviaCfg_);
 }
 
 void Receiver::configurePsk(const PskConfig& c) {
   std::lock_guard<std::mutex> lk(mu_);
+  const bool reverse = pskCfg_.reverse;
   pskCfg_ = c;
   pskCfg_.sampleRate = kInternalRate;
   pskCfg_.baud = pskBaud(mode_);
+  pskCfg_.qpsk = isQpsk(mode_);
+  pskCfg_.reverse = reverse;
   psk_.configure(pskCfg_);
   oliviaCfg_.centerHz = c.carrierHz;
   oliviaCfg_.afc = c.afc;
@@ -113,6 +141,7 @@ void Receiver::setSkimmer(bool on, double loHz, double hiHz, double stepHz) {
   skimLo_ = loHz; skimHi_ = hiHz; skimStep_ = stepHz;
   if (skimmerOn_) skimmer_.configure(cfg_, skimLo_, skimHi_, skimStep_);
   else skimmer_.clear();
+  configurePskSkimmer();
 }
 
 Receiver::~Receiver() { stop(); }
@@ -219,6 +248,7 @@ void Receiver::processInternal(const float* inConst, size_t n) {
   }
   if (isPsk(mode_)) {
     psk_.process(in, n);   // samplePos_ is the RTTY engines' clock and stands still with them
+    if (skimmerOn_) pskSkimmer_.process(in, n);
   } else if (isOlivia(mode_)) {
     olivia_.process(in, n);
   } else {
@@ -229,8 +259,9 @@ void Receiver::processInternal(const float* inConst, size_t n) {
     for (size_t i = 0; i < trailing_.size(); ++i) trailing_[i].idle(samplePos_, charSamples, pendingText_[i]);
     if (skimmerOn_) skimmer_.process(in, n);
   }
-  if (spectrum_.process(in, n, spectrumDb_) && events_) {
-    events_->push(SpectrumEvent{spectrumDb_, spectrum_.binHz()});
+  if (spectrum_.process(in, n, spectrumDb_)) {
+    if (skimmerOn_ && isPsk(mode_)) pskSkimmer_.scan(spectrumDb_, spectrum_.binHz());
+    if (events_) events_->push(SpectrumEvent{spectrumDb_, spectrum_.binHz()});
   }
   samplesSinceStatus_ += n;
   if (samplesSinceStatus_ >= static_cast<size_t>(kInternalRate / 25)) {  // 25 Hz
@@ -244,6 +275,7 @@ void Receiver::flushEvents() {
   if (mutedNow_) {   // decoded from the silence while transmitting: not reception
     for (auto& t : pendingText_) t.clear();
     if (skimmerOn_) skimmer_.collect([](double, float, const std::string&) {});
+    if (skimmerOn_) pskSkimmer_.collect([](double, float, const std::string&) {});
   }
   for (size_t i = 0; i < pendingText_.size(); ++i) {
     if (!pendingText_[i].empty()) {
@@ -256,6 +288,18 @@ void Receiver::flushEvents() {
       std::vector<ScopePoint> pts;
       psk_.takeScope(pts);
       if (!pts.empty()) events_->push(ScopeEvent{kStatusSlot, std::move(pts)});
+      if (skimmerOn_)
+        pskSkimmer_.collect([this](double hz, float q, const std::string& t) {
+          std::string text;   // as the primary pane takes it
+          for (char c : t)
+            if ((c >= 32 && c < 127) || c == '\n' || c == '\r') text.push_back(c);
+          if (!text.empty()) events_->push(SkimmerTextEvent{hz, q, text});
+        });
+    } else {
+      ToneEvent tones;
+      tones.margin = OliviaDemod::kToneMargin;
+      olivia_.toneLevels(tones.levels);
+      events_->push(std::move(tones));
     }
     events_->push(DemodStatusEvent{kStatusSlot, isOlivia(mode_) ? olivia_.status() : psk_.status()});
     if (engine_) events_->push(LevelEvent{engine_->inputPeak(), engine_->inputOverruns()});
