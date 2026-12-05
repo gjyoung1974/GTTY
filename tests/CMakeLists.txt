@@ -73,6 +73,12 @@ if(Python3_FOUND AND TARGET gtty)
   set_tests_properties(log_forwarding PROPERTIES
     SKIP_RETURN_CODE 77 TIMEOUT 400 LABELS integration
     ENVIRONMENT "GTTY_CTEST=1;GTTY_BIN=$<TARGET_FILE:gtty>")
+  # QSOs logged in gtty as LoTW (a stand-in for tqsl), QRZ.com and Wavelog (an HTTP server) get them.
+  add_test(NAME online_logs
+           COMMAND Python3::Interpreter ${CMAKE_CURRENT_SOURCE_DIR}/integration/test_online_logs.py)
+  set_tests_properties(online_logs PROPERTIES
+    SKIP_RETURN_CODE 77 TIMEOUT 400 LABELS integration
+    ENVIRONMENT "GTTY_CTEST=1;GTTY_BIN=$<TARGET_FILE:gtty>")
   # The skimmer's telnet spot feed as TLF, Not1MM and QLog read a DX cluster.
   add_test(NAME spot_feed
            COMMAND Python3::Interpreter ${CMAKE_CURRENT_SOURCE_DIR}/integration/test_spot_feed.py)
