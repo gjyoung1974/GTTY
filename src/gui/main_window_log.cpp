@@ -325,6 +325,15 @@ void MainWindow::syncSecret(SecretSlot& slot, const SecretSpec& spec) {
   };
   SecretSlot* sl = &slot;
 
+  // The account was changed in this configuration (another username, another service):
+  // what the keyring holds for the old one would stay there for good. Another
+  // configuration being loaded is not that: its account is its own.
+  if (spec.forgetOldAccount && !slot.stored.empty() && slot.profile == settings_.profile &&
+      (slot.key.service != key.service || slot.key.user != key.user)) {
+    secrets::clear(slot.key);
+    slot.stored.clear();
+  }
+
   if (inKeyring && id != slot.id && value.empty()) {
     slot.id = id;
     slot.stored.clear();
@@ -336,6 +345,8 @@ void MainWindow::syncSecret(SecretSlot& slot, const SecretSpec& spec) {
         return;
       }
       settings_.*spec.value = sl->stored = pw;
+      sl->profile = settings_.profile;
+      sl->key = spec.key();
       if (spec.fetched) spec.fetched();
     });
     return;
@@ -358,6 +369,8 @@ void MainWindow::syncSecret(SecretSlot& slot, const SecretSpec& spec) {
     if (ok) {
       sl->id = id;
       sl->stored = pw;
+      sl->profile = settings_.profile;
+      sl->key = spec.key();
       if (!kept) { kept = true; settings_.save(); }   // out of the file
       return;
     }
@@ -378,6 +391,7 @@ void MainWindow::syncCallbookSecret() {
   spec.key = [this] { return secrets::Key{settings_.callbookProvider == 1 ? "qrz" : "hamqth", settings_.callbookProvider == 0 ? "" : settings_.callbookUser}; };
   spec.what = "callbook password";
   spec.where = "Callbook";
+  spec.forgetOldAccount = true;
   spec.fetched = [this] { callbook_.configure(callbookConfig(settings_)); };
   syncSecret(callbookSecret_, spec);
 }

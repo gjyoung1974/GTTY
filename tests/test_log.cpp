@@ -151,6 +151,8 @@ int main() {
     CHECK(!lb.isDupe("W1AW", "40m", "PSK31"));
     CHECK(!lb.isDupe("W1AW", "20m", "RTTY"));
     CHECK(!lb.isDupe("W1AX", "20m", "PSK31"));
+    CHECK(lb.isDupe("w1aw", "20M", "psk31"));          // however the caller wrote them
+    CHECK(!lb.isDupe("w1aw", "40m", "psk31"));
 
     auto recent = lb.recent(10);
     CHECK_EQ(recent.size(), size_t{2});
@@ -168,6 +170,7 @@ int main() {
     CHECK_EQ(found.size(), size_t{1});
     if (!found.empty()) CHECK_EQ(found[0].name, std::string("Hiram"));
     CHECK(lb.find("ZZ9ZZ").empty());
+    CHECK_EQ(lb.find("w1aw").size(), size_t{1});
 
     const std::string adi = (dir / "out.adi").string();
     CHECK(lb.exportAdif(adi, err));
