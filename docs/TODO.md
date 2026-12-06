@@ -154,8 +154,7 @@ ADIF. Missing:
       of them; the GTK text test is left out under TSan), with nothing found
       in gtty's code. What other libraries do is named in `tests/lsan.supp`
       and `tests/tsan.supp`. A `sanitizers` job in the workflow runs both.
-- [ ] The `sanitizers` CI job has not run yet (written on aarch64, nothing
-      pushed): check its first run on the x86_64 runner.
+- [x] The `sanitizers` CI job passes on the x86_64 runner (both, in #85).
 - [ ] The window has had one session under ASan and UBSan (receive on a
       virtual sound device, mode changes, XML-RPC calls: nothing found).
       Transmit, the dialogs and a rig have not been through it.
@@ -192,8 +191,9 @@ Written on 2026-12-05. What is ticked has run on GitHub's runners (#85).
       window off-screen and PulseAudio on a runner are the likely trouble).
 - [x] **`test_text_append` in CI**: the `test` job runs ctest under `xvfb-run`
       and fails if this test reports "skipped".
-- [ ] `test_secret_store` is still skipped in CI: it could run in the same
-      D-Bus session with a `gnome-keyring-daemon` unlocked for it.
+- [x] `test_secret_store` runs in CI, in the `test` job's D-Bus session with a
+      `gnome-keyring-daemon` unlocked for it and an empty data directory, and
+      fails the job if it reports "skipped".
 - [ ] **macOS Intel**: no `.dmg` is built (arm64 only), and the x86_64 build
       and test job runs only on a manual workflow run. Left as it is.
 - [ ] **macOS signing and notarization**: the app is unsigned, so the first
