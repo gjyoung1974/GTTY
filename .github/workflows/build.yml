@@ -7,8 +7,8 @@ on:
   pull_request:
   workflow_dispatch:
 
-# A newer push to the same branch or pull request replaces the run in progress (the
-# emulated riscv64 jobs take over an hour). Runs on main and on tags are left to finish.
+# A newer push to the same branch or pull request replaces the run in progress. Runs on
+# main and on tags are left to finish.
 concurrency:
   group: build-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' && !startsWith(github.ref, 'refs/tags/') }}
@@ -209,7 +209,9 @@ jobs:
   riscv64:
     name: Build, test and package (debian13 riscv64, emulated)
     # GitHub has no riscv64 runners: the build runs in a riscv64 container under QEMU
-    # user emulation, several times slower than the native jobs.
+    # user emulation, several times slower than the native jobs (half an hour and more),
+    # so for now it runs for a release tag only, not on pushes and pull requests.
+    if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-24.04
     timeout-minutes: 120
     steps:
@@ -305,6 +307,9 @@ jobs:
     # No riscv64 runners, and no riscv64 release of linuxdeploy or the AppImage runtime:
     # the build runs in a riscv64 ubuntu:24.04 container (the base the other AppImages are
     # built on) under QEMU user emulation, and build-appimage.sh bundles the libraries itself.
+    # For now it runs for a release tag only (the release publishes its AppImage), not on
+    # pushes and pull requests.
+    if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-24.04
     timeout-minutes: 180
     steps:
