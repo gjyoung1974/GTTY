@@ -17,10 +17,12 @@ This file has no front matter on purpose: `tools/build_wiki.py` and
 - [x] **#32 Radio's built-in decoder on single-port Icoms.** Both models are in
       `docs/decoders.md`. Still unverified from #15: line breaks in a QTC series
       on the IC-7610 (section 7).
-- [ ] **Branch `feature/channel-sim-soft-voter`** (2026-11-21, no pull request)
-      is not on `main`: an HF channel simulator (`dsp/hf_channel`), a channel
-      benchmark and soft decisions in the voter, 1,000 lines against a `main`
-      that has since gained the ML engine. Rebase and measure it, or drop it.
+- [ ] **Branch `feature/channel-sim-soft-voter`** (2026-11-21, no pull request):
+      its HF channel simulator and benchmark are on `main` (section 3). Its
+      changes to the vote's noise gate are not: they were measured before the
+      ML engine voted and have to be ported and measured again. Its soft
+      decisions in the voter measured no better than the majority and are
+      dropped. Delete the branch when the gate is settled.
       `feature/best-guess-below` is merged (#70, #71) and can be deleted.
 
 ## 2. Documentation that no longer matches the code
@@ -75,6 +77,20 @@ decoder items, none of this is started.
 - [ ] **Decoder test set**: the ML engine's thresholds were chosen on two
       recordings of one beacon. Add recordings of other stations: selective
       fading, a strong neighbour, hand-typed contest exchanges.
+- [x] **HF channel simulator and benchmark** (`core/dsp/hf_channel`,
+      `tests/bench_channel.cpp`, `gtty-cli channel`): error rate per engine on
+      the ITU-R F.1487 channels, the same on every run. See
+      `docs/development.md`.
+- [ ] **In contest traffic the best guess is far behind the Correlator
+      alone.** `bench_channel --seeds 4`, 2026-12-05, 2,200 characters per
+      point, short transmissions with noise between them: white noise at
+      +6 dB 16.4 % against 5.8 %, mid-latitude moderate fading at +6 dB 18.6 %
+      against 9.4 %; behind at 44 of the 60 points, and at 29 of the 30 from
+      +3 dB up. `--show` gives the reason: the ML engine, which can carry a
+      character alone, carries the noise between transmissions into the best
+      guess, and nothing separates one transmission from the next. In
+      continuous text the best guess is within three points of the ML
+      engine, the best single engine below +3 dB on the fading channels.
 - [ ] **Contest support**: contest definitions (exchange templates,
       multipliers, scoring), Enter-sends-message, automatic exchange grab,
       Cabrillo export, N1MM-style UDP broadcast.
