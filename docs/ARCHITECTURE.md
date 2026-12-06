@@ -368,8 +368,8 @@ lines count), over the transmission's length.
 
 | | A Normal | B Flutter | Correlator | ML | Vote |
 |---|---:|---:|---:|---:|---:|
-| 40 m W6IWI, 14 min, weak with deep QSB | 5.4 % | 6.7 % | 3.3 % | 2.1 % | 2.2 % |
-| 20 m W6IWI, 39 min, fades | 1.5 % | 1.8 % | 1.8 % | 0.8 % | 0.9 % |
+| 40 m W6IWI, 14 min, weak with deep QSB | 5.4 % | 6.7 % | 3.3 % | 2.1 % | 2.0 % |
+| 20 m W6IWI, 39 min, fades | 1.5 % | 1.8 % | 1.8 % | 0.8 % | 0.8 % |
 | DWD 50 baud, framing errors | 5 | 3 | 0 | 0 | 0 |
 | 10 min of noise, characters printed | 1481 | 1591 | 80 | 0 | 1 |
 
@@ -408,7 +408,40 @@ with a weight of one the vote gave 3.1 % and 1.0 % on the W6IWI recordings, with
 three 2.2 % and 0.9 %, with five 2.1 % and 0.9 % but six characters on ten minutes
 of noise instead of one. The gate's strength is the larger of the plain and the
 weighted mean of the agreeing confidences, so the ML engine can carry a character
-alone, and its silence takes nothing from what the others agree on.
+alone, and its silence takes nothing from what the others agree on. (These figures
+are from before the gate below; with it the vote gives 2.0 % and 0.8 %.)
+
+The noise gate counts witnesses, not engines (`Voter::setWitness`). A and B are one
+decoder with two filters: a carrier coming up in the middle of a character gives
+both the same wrong character, so between them they are one witness, and the
+strength of a decision is the mean over witnesses. A transmission starts with a
+decision that two witnesses stand behind with a strength of 0.4. Inside one, a
+decision is held back when its strength is under 0.2, and also when a single
+witness stands behind it with less than 0.4; what is held is printed when a sound
+decision follows. More than four held decisions, or three character periods
+without a sound one, end the transmission: held decisions that two witnesses
+agreed on are printed (its last characters, sent into a fade), the rest is
+dropped, and one space is printed. In `finish()` (we are about to transmit) a
+witness that has not reported yet is left out of the mean: it is late, not silent.
+
+The single-witness rule is there for the ML engine. After a transmission it reads
+on for a few characters at a confidence of 0.25 to 0.5, alone, and with its weight
+of three that was enough to print them. `tests/bench_channel --seeds 4`,
+2026-12-05, 2,200 characters per point, 60 points (ten channels, -6 to +10 dB):
+
+| Best guess, character error rate | Before | After | Correlator | ML |
+|---|---:|---:|---:|---:|
+| Contest traffic, white noise, +6 dB | 16.4 % | 1.8 % | 5.8 % | 24.6 % |
+| Contest traffic, mid-latitude moderate, +6 dB | 18.6 % | 6.1 % | 9.4 % | 26.2 % |
+| Contest traffic, mean of all points | 30.7 % | 18.0 % | 26.5 % | 34.6 % |
+| Continuous text, mean of all points | 15.5 % | 15.5 % | 21.0 % | 14.8 % |
+
+In contest traffic the best guess improved at all 60 points and is now ahead of
+every single engine at all of them (before: 13). In continuous text it is better at
+44 points and worse at 15, by up to 2.4 points, all but two of those at -6 or -3 dB
+on a fading channel: there a stretch that only the ML engine reads is taken for the
+end of the transmission. Simulated signals and two recordings of one station; not
+yet confirmed on the air.
 
 ### Codec2Demod (src/core/modem/codec2_demod.cpp)
 
