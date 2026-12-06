@@ -250,6 +250,15 @@ def pump_until(cond, timeout, step=50):
         QTest.qWait(step)
 
 
+def exchange_boxes():
+    """CQ WW's two exchange boxes, the zone and the state. Newer Not1MM (26.12.3 does)
+    names its boxes as N1MM does, in window.fields; before that they were other_1 and other_2 on the window."""
+    fields = getattr(window, "fields", None)
+    if fields is not None:
+        return fields.edit("Exchange1Text"), fields.edit("SectText")
+    return window.other_1, window.other_2
+
+
 def type_in(widget, text):
     widget.setFocus()
     QTest.keyClicks(widget, text)
@@ -341,9 +350,10 @@ class OperatorSession(unittest.TestCase):
         self.assertEqual(window.callsign.text(), DXCALL)
         press(Qt.Key.Key_Space, window.callsign)               # on to the exchange fields
         # Not1MM fills in the CQ zone for the call; the operator adds the state.
-        self.assertEqual(window.other_1.text(), "5")
-        type_in(window.other_2, "MA")
-        press(Qt.Key.Key_Return, window.other_2)
+        zone, state = exchange_boxes()
+        self.assertEqual(zone.text(), "5")
+        type_in(state, "MA")
+        press(Qt.Key.Key_Return, state)
         qsos = pump_until(logged_qsos, 5)
         self.assertTrue(qsos, "nothing was logged")
         self.assertEqual(len(qsos), 1)
