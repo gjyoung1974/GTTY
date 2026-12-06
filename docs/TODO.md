@@ -187,8 +187,9 @@ Written on 2026-12-05. What is ticked has run on GitHub's runners (#85).
       gets through a message); a skipped one fails the job. The two Not1MM
       tests run nightly in `.github/workflows/integration.yml` with Not1MM
       from PyPI.
-- [ ] The nightly workflow has never run: check its first run (Not1MM's
-      window off-screen and PulseAudio on a runner are the likely trouble).
+- [x] The nightly workflow runs: all seven pass on the runner. Its first run
+      failed in `not1mm_gui` on Not1MM 26.12.3, which names its exchange boxes
+      as N1MM does (`window.fields`); the test finds them either way.
 - [x] **`test_text_append` in CI**: the `test` job runs ctest under `xvfb-run`
       and fails if this test reports "skipped".
 - [x] `test_secret_store` runs in CI, in the `test` job's D-Bus session with a
