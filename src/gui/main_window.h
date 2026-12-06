@@ -180,7 +180,8 @@ class MainWindow {
   void openCallbook();
   void syncCallbookSecret();        // the callbook password and the system keyring
   // One password or key of the settings and its place in the keyring (main_window_log.cpp).
-  struct SecretSlot { std::string id, stored; };   // what was fetched or stored, and for which configuration and account
+  // What was fetched or stored, and for which configuration (profile) and account.
+  struct SecretSlot { std::string id, stored, profile; secrets::Key key; };
   struct SecretSpec {
     std::string Settings::*value;
     bool Settings::*inKeyring;
@@ -188,6 +189,7 @@ class MainWindow {
     std::string what;                    // "callbook password", for the messages
     std::string where;                   // "Callbook": the Preferences page it is entered on
     std::function<void()> fetched;       // the value came from the keyring: hand it to whoever uses it
+    bool forgetOldAccount = false;       // the account was changed: take the old one's entry out of the keyring
   };
   void syncSecret(SecretSlot& slot, const SecretSpec& spec);
 

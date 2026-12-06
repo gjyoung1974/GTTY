@@ -81,9 +81,13 @@ TSAN_OPTIONS=suppressions=$PWD/tests/tsan.supp \
 
 The two suppression files name only what other libraries do: fontconfig and GTK keep memory for the life of the process, and Hamlib's `rig_open()` races with its own threads over a debug buffer. `setarch -R` switches address-space randomisation off for the run; ThreadSanitizer cannot map its memory with the randomisation recent kernels use. `test_text_append` is left out under ThreadSanitizer: it is single-threaded and runs inside GTK, which is not instrumented. The `sanitizers` job in `.github/workflows/build.yml` runs both on every push.
 
+In CI the `test` job runs the unit tests under `xvfb-run`, so `test_text_append` has a display, and then the integration tests that need no other program (`tlf_integration`, `cqrlog_integration`, `log_forwarding`, `online_logs`, `spot_feed`), with `rigctld` and with PulseAudio's null output as the sound device; there a skipped test fails the job. The two Not1MM tests need a Not1MM installation and run nightly in `.github/workflows/integration.yml`, which can also be started by hand (`gh workflow run integration`).
+
 ## Packaging
 
-`.github/workflows/build.yml` builds and tests on Ubuntu 24.04 on every push, builds `.deb` packages for Debian 13 and Ubuntu 24.04, 25.04 and 25.10 on amd64 and arm64, builds x86_64 and aarch64 AppImages with Hamlib 4.6.2, and attaches everything to the GitHub release when a `v*` tag is pushed.
+`.github/workflows/build.yml` builds and tests on Ubuntu 24.04 on every push, builds `.deb` packages for Debian 13 and Ubuntu 24.04, 25.04 and 25.10 on amd64 and arm64, builds x86_64 and aarch64 AppImages with Hamlib 4.7.2, and attaches everything to the GitHub release when a `v*` tag is pushed.
+
+The `deb` job runs `lintian` on each package and fails on an error or a warning; a tag that is accepted goes into an override with its reason. The `test` job validates the metainfo with `appstreamcli` and the desktop entry with `desktop-file-validate`.
 
 Locally: `cd build && cpack -G DEB` makes a `.deb`; `packaging/build-appimage.sh` makes an AppImage.
 
@@ -98,7 +102,7 @@ No version number is written in the sources. Every build takes its version from 
 | A checkout that cannot see any tag (a shallow clone) | `1a2b3c4` | `0.0.0+g1a2b3c4` |
 | A tree with uncommitted changes | any of the above with `-dirty` | with `+dirty` or `.dirty` |
 
-To release, tag the commit `vMAJOR.MINOR.PATCH` and push the tag; nothing else needs editing. The version is checked again on every build, so a build made after a new commit or tag picks it up.
+To release, tag the commit `vMAJOR.MINOR.PATCH` and push the tag; nothing else needs editing. The release entries of the AppStream metadata come from git as well (`cmake/GttyReleases.cmake`): the version being built is described by the subjects of the commits since the tag before it, without their `feature:` or `fix:` prefix and leaving out merges and commits marked `test:`, `ci:`, `docs:`, `chore:`, `build:` or `style:`, so a commit subject is also a line a user may read in a software centre. The version is checked again on every build, so a build made after a new commit or tag picks it up.
 
 A source tarball made by `git archive` or downloaded from GitHub carries its version in `.git_archival.txt`. Where neither git nor that file is available, set `GTTY_VERSION_OVERRIDE` (a `-D` option to CMake or an environment variable) to the version to report.
 
