@@ -246,6 +246,14 @@ bool MainWindow::rigModeWrongForPsk() const {
   return rigState_.connected && (m == "RTTY" || m == "RTTYR" || m == "CW" || m == "CWR") && settings_.tx.pskTxMode.empty();
 }
 
+// RTTY keyed as audio (AFSK) while the rig is, or will be put, in its FSK mode: most rigs
+// take no audio there (FT-710, Icom, FlexRadio), so PTT keys and no power comes out.
+bool MainWindow::rigModeWrongForAfsk() const {
+  auto fsk = [](const std::string& m) { return m == "RTTY" || m == "RTTYR"; };
+  if (audioMode() || settings_.tx.method != TxConfig::Method::Afsk || !rigState_.connected) return false;
+  return settings_.tx.txMode.empty() ? fsk(rigState_.mode) : fsk(settings_.tx.txMode);
+}
+
 bool MainWindow::audioLowerSideband(bool tx) const {
   auto lower = [](const std::string& m) { return m == "LSB" || m == "PKTLSB"; };
   if (tx && !settings_.tx.pskTxMode.empty()) return lower(settings_.tx.pskTxMode);
@@ -259,6 +267,12 @@ void MainWindow::updateWarnings() {
     text = "Rig in " + rigState_.mode;
     tip = std::string(modeName()) + " goes out as audio, which the rig does not take in " + rigState_.mode +
           ": set USB, LSB or a data mode on the rig, or a rig mode on TX under Preferences → Transmit → PSK, Olivia and Contestia";
+  } else if (rigModeWrongForAfsk()) {
+    const std::string m = settings_.tx.txMode.empty() ? rigState_.mode : settings_.tx.txMode;
+    text = "AFSK in " + m;
+    tip = "RTTY is keyed as audio (AFSK), which most rigs do not take in " + m +
+          ": PTT keys and no power comes out. Set Rig mode on TX to PKTLSB, PKTUSB, LSB or USB "
+          "under Preferences → Transmit, or key true FSK";
   } else if (audioMode() && !engine_.outputOpen()) {
     text = "No audio output";
     tip = std::string(modeName()) + " goes out as audio and no output device is open: nothing would be sent (Preferences → Audio)";

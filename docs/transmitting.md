@@ -30,6 +30,8 @@ Many rigs with a built-in USB sound card present two serial ports. One carries C
 
 **AFSK level** sets the tone amplitude as a percentage of full scale. Start low and raise it until the rig's ALC just begins to move. An overdriven RTTY signal is wide and hard to copy.
 
+AFSK needs the rig in a sideband or data mode (LSB, USB, PKTLSB, PKTUSB). In their RTTY mode most rigs key their own FSK and take no audio, so PTT keys and no power comes out. When RTTY is keyed as AFSK and the rig is in RTTY, or **Rig mode on TX** would put it there, the header bar shows *AFSK in RTTY*.
+
 ## Sequencing
 
 - **Key PTT through the rig**: use Hamlib PTT (the method chosen under *Preferences → Rig*). Untick it to rely on VOX or an external keying interface.
