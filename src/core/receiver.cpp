@@ -116,6 +116,8 @@ void Receiver::rebuildVoter() {
   // error rate is 2.2 % (40 m) and 0.9 % (20 m) with it, 3.1 % and 1.0 % with a weight of
   // one, and ten minutes of noise still print one character.
   voter_.setWeight(kSlotMl, 3.f);
+  // A and B are one decoder with two filters: one witness between them.
+  if (bank_.size() > static_cast<size_t>(kSlotB)) voter_.setWitness(kSlotB, kSlotA);
 }
 
 void Receiver::setSlotEnabled(size_t slot, bool enabled, bool votes) {

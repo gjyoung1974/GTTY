@@ -26,7 +26,7 @@ On the W6IWI off-air beacon recordings used for tuning, the engines measure as f
 | Correlator | 3.3 % | 1.8 % |
 | ML | 2.1 % | 0.8 % |
 | codec2 | 9.2 % | 2.3 % |
-| Best guess (vote of A, B, Correlator, ML) | 2.2 % | 0.9 % |
+| Best guess (vote of A, B, Correlator, ML) | 2.0 % | 0.8 % |
 
 These are two recordings of one station, and the ML engine's settings were chosen on them, so take the order of the engines from the table and not the last digit. On a simulated signal that drops 15 dB for 0.4 s every 2.5 s, the Correlator loses 9 % of the characters and the ML engine none.
 
@@ -61,7 +61,7 @@ codec2 decides about half a second later than the others, so letting it vote del
 
 ## Best guess
 
-The engines' characters are aligned in time and each position is decided by a confidence-weighted vote. The ML engine's opinion counts three times: it is the one that still reads in a fade, where the others are silent or wrong together. Between transmissions the engines print different noise, so the vote only starts printing when the engines agree with confidence, holds back a doubtful character inside a transmission until a sound one follows, and drops a run of doubtful ones. The pane therefore shows less noise than the engine panes, and a weak character can appear a moment later than it does in them. The merged stream appears in the **Best guess** pane and feeds GridTracker, the XML-RPC server, the session file and callsign reporting. The pane can be hidden under *Preferences → Decoders* if you prefer to read the engines directly.
+The engines' characters are aligned in time and each position is decided by a confidence-weighted vote. The ML engine's opinion counts three times: it is the one that still reads in a fade, where the others are silent or wrong together. Between transmissions the engines print different noise, so the vote only starts printing when the engines agree with confidence, holds back a doubtful character inside a transmission until a sound one follows, and drops a run of doubtful ones. Engines A and B are one decoder with two filters and make the same mistakes, so they count as one witness between them: it takes two witnesses agreeing to start a transmission, one of A and B with the Correlator or the ML engine, or those two with each other. What a single witness reads without being sure of it, as the ML engine does in a fade and for a few characters after a transmission, is held back in the same way: it is printed when the signal comes back and dropped when it does not. When nothing sound has been decoded for about three characters the transmission is taken to be over, and one space sets the next one apart. The pane therefore shows less noise than the engine panes, and a weak character can appear a moment later than it does in them. The merged stream appears in the **Best guess** pane and feeds GridTracker, the XML-RPC server, the session file and callsign reporting. The pane can be hidden under *Preferences → Decoders* if you prefer to read the engines directly.
 
 During the first second of a new signal only one engine may have an opinion, so the merged pane can miss the first characters while the engine panes show them.
 

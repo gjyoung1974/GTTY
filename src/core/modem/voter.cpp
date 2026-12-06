@@ -9,6 +9,8 @@ void Voter::configure(int nSlots, double charSamples, uint64_t holdSamples, Baud
   nSlots_ = nSlots;
   votes_.assign(nSlots, true);
   slotWeight_.resize(nSlots, 1.f);
+  witness_.resize(nSlots);
+  for (int s = 0; s < nSlots; ++s) witness_[s] = s;
   charSamples_ = charSamples;
   hold_ = holdSamples;
   baudot_.setVariant(v);
@@ -24,9 +26,15 @@ void Voter::setWeight(int slot, float weight) {
   if (slot >= 0 && slot < nSlots_) slotWeight_[slot] = weight;
 }
 
+void Voter::setWitness(int slot, int witness) {
+  if (slot >= 0 && slot < nSlots_) witness_[slot] = witness;
+}
+
 void Voter::reset() {
   pending_.clear();
   inSignal_ = false;
+  lastSound_ = 0;
+  lastOut_ = 0;
   groups_.clear();
   baudot_.reset();
 }
@@ -56,14 +64,35 @@ void Voter::add(int slot, const CodeEvent& e) {
   groups_.insert(it, g);
 }
 
-void Voter::flushPending() {
-  for (const Pending& p : pending_) {
-    strength_ = p.strength;
-    if (onCode) onCode(p.code, p.confidence, p.agree, p.total);
-    auto ch = baudot_.decode(p.code);
-    if (ch && onChar) onChar(*ch);
+void Voter::emit(const Pending& p) {
+  strength_ = p.strength;
+  if (onCode) onCode(p.code, p.confidence, p.agree, p.total);
+  auto ch = baudot_.decode(p.code);
+  if (ch) {
+    lastOut_ = *ch;
+    if (onChar) onChar(*ch);
   }
+}
+
+void Voter::flushPending() {
+  for (const Pending& p : pending_) emit(p);
   pending_.clear();
+}
+
+// The transmission is over. Of the doubtful characters held back at its end, those that
+// two witnesses agreed on were its last ones, sent into a fade; the rest is what the
+// noise after it spelled. A space sets the next transmission apart from this one: with
+// the noise between them no longer printed, nothing else would.
+void Voter::endTransmission() {
+  for (const Pending& p : pending_)
+    if (p.backers >= 2) emit(p);
+  pending_.clear();
+  inSignal_ = false;
+  if (lastOut_ && lastOut_ != ' ' && lastOut_ != '\n' && lastOut_ != '\r' && onChar) {
+    strength_ = 0;
+    onChar(' ');
+    lastOut_ = ' ';
+  }
 }
 
 void Voter::advance(uint64_t now) {
@@ -71,25 +100,21 @@ void Voter::advance(uint64_t now) {
     decide(groups_.front());
     groups_.pop_front();
   }
-  // Nothing followed the held characters (the squelch closed, the station stopped):
-  // they were the end of the transmission, so print them.
-  if (!pending_.empty() &&
-      static_cast<double>(now) - static_cast<double>(pendingAt_) > static_cast<double>(hold_) + 3.0 * charSamples_) {
-    flushPending();
-    inSignal_ = false;
-  }
+  // Decisions arrive hold_ late, so allow for that before calling it quiet.
+  if (inSignal_ && static_cast<double>(now) - static_cast<double>(lastSound_) > static_cast<double>(hold_) + kQuietChars * charSamples_)
+    endTransmission();
 }
 
 void Voter::finish() {
   while (!groups_.empty()) {
-    decide(groups_.front());
+    decide(groups_.front(), true);
     groups_.pop_front();
   }
   flushPending();
   inSignal_ = false;
 }
 
-void Voter::decide(const Group& g) {
+void Voter::decide(const Group& g, bool late) {
   float weight[32] = {0};
   int count[32] = {0};
   int total = 0;
@@ -108,44 +133,64 @@ void Voter::decide(const Group& g) {
   float confidence = sumAll > 0 ? weight[best] / sumAll : 0.f;
   // A lone, weak opinion (others silent, e.g. squelched) is not worth printing.
   if (total == 1 && weight[best] < 0.2f) return;
-  // The engines stand behind a decision when those that agreed on it are sure of it, as a
-  // plain mean over all that may vote or as the mean by weight, whichever is the larger:
-  // a heavier engine can carry a character alone, but its silence takes nothing from
-  // what the others agree on.
+  // What stands behind the decision: the confidence of each witness that agrees with it
+  // (the surest of its engines), as a plain mean over all witnesses that may vote or as
+  // the mean by weight, whichever is the larger: a heavier engine can carry a character
+  // alone, but its silence takes nothing from what the others agree on. With fewer than
+  // two witnesses among the voters, every engine is taken as one. In finish() a witness
+  // that has not spoken is late, not silent, and is left out of both means.
+  std::vector<int> ids;
+  for (int s = 0; s < nSlots_; ++s)
+    if (votes_[s] && std::find(ids.begin(), ids.end(), witness_[s]) == ids.end()) ids.push_back(witness_[s]);
+  const bool grouped = ids.size() >= 2;
+  if (!grouped) { ids.clear(); for (int s = 0; s < nSlots_; ++s) if (votes_[s]) ids.push_back(s); }
   float agreed = 0, agreedByWeight = 0, all = 0;
-  int voters = 0;
-  for (int s = 0; s < nSlots_; ++s) {
-    if (votes_[s]) { ++voters; all += slotWeight_[s]; }
-    if (g.code[s] == best) { agreed += g.conf[s]; agreedByWeight += slotWeight_[s] * g.conf[s]; }
+  int backers = 0, counted = 0;
+  for (int id : ids) {
+    float conf = -1, byWeight = 0, heaviest = 0;
+    bool spoke = false;
+    for (int s = 0; s < nSlots_; ++s) {
+      if (!votes_[s] || (grouped ? witness_[s] : s) != id) continue;
+      heaviest = std::max(heaviest, slotWeight_[s]);
+      if (g.code[s] >= 0) spoke = true;
+      if (g.code[s] != best) continue;
+      conf = std::max(conf, g.conf[s]);
+      byWeight = std::max(byWeight, slotWeight_[s] * g.conf[s]);
+    }
+    if (late && !spoke) continue;
+    ++counted;
+    all += heaviest;
+    if (conf >= 0) { agreed += conf; agreedByWeight += byWeight; ++backers; }
   }
-  strength_ = voters > 0 ? std::max(agreed / static_cast<float>(voters), agreedByWeight / all) : 0.f;
+  const int witnesses = static_cast<int>(ids.size());
+  strength_ = counted > 0 ? std::max(agreed / static_cast<float>(counted), all > 0 ? agreedByWeight / all : 0.f) : 0.f;
+  const Pending now{static_cast<uint8_t>(best), strength_, confidence, count[best], total, backers};
   // Between transmissions the matched-filter engines go on printing what the noise
-  // spells, each something different, while the correlator mostly stays silent. Voting
-  // on that would print the noise of all of them, and the merged pane would read worse
-  // than any one engine. So a transmission has to start with a decision the engines
-  // stand behind; inside one, a doubtful decision (a fade, a static crash) is held back
-  // until a sound one follows it, and a run of doubtful ones ends the transmission and
-  // is dropped. A single voting engine is passed through as it is.
-  if (voters >= 2) {
+  // spells, each something different, while the correlator mostly stays silent, and the
+  // ML engine reads a few more characters out of the noise after each transmission.
+  // Voting on that would print the noise of all of them, and the merged pane would read
+  // worse than any one engine. So a transmission has to start with a decision two
+  // witnesses stand behind. Inside one, a decision is held back when it is doubtful (a
+  // fade, a static crash), and also when a single witness stands behind it less firmly
+  // than it takes to start a transmission: what is held is printed when a sound decision
+  // follows, and a run of held ones, or a while without a sound one, ends the
+  // transmission. A single voting engine is passed through as it is.
+  if (witnesses >= 2) {
     if (!inSignal_) {
-      if (strength_ < kEnterStrength) return;
+      if (strength_ < kEnterStrength || backers < 2) return;
       inSignal_ = true;
-    } else if (strength_ < kDoubtStrength) {
-      pending_.push_back({static_cast<uint8_t>(best), strength_, confidence, count[best], total});
-      pendingAt_ = g.t0;
-      if (pending_.size() > kMaxDoubtful) { pending_.clear(); inSignal_ = false; }
+    } else if (strength_ < kDoubtStrength || (backers < 2 && strength_ < kEnterStrength)) {
+      pending_.push_back(now);
+      if (pending_.size() > kMaxDoubtful) endTransmission();
       return;
     }
-    const float current = strength_;
     flushPending();
-    strength_ = current;
+    lastSound_ = g.t0;
   } else {
     flushPending();
     inSignal_ = false;
   }
-  if (onCode) onCode(static_cast<uint8_t>(best), confidence, count[best], total);
-  auto ch = baudot_.decode(static_cast<uint8_t>(best));
-  if (ch && onChar) onChar(*ch);
+  emit(now);
 }
 
 }  // namespace gtty
