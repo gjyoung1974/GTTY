@@ -33,18 +33,27 @@ jobs:
             libgtk-4-dev libadwaita-1-dev libhamlib-dev portaudio19-dev libfftw3-dev \
             libsamplerate0-dev libsndfile1-dev libsqlite3-dev libcurl4-openssl-dev libcodec2-dev libpulse-dev libsecret-1-dev \
             xvfb xauth dbus-daemon adwaita-icon-theme libhamlib-utils python3 appstream desktop-file-utils \
-            pulseaudio pulseaudio-utils libasound2-plugins
+            pulseaudio pulseaudio-utils libasound2-plugins gnome-keyring
       - name: Configure
         run: cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
       - name: Build
         run: cmake --build build
       - name: Test
-        # Under a virtual display, so that the GTK text test runs instead of reporting "skipped".
+        # Under a virtual display, so that the GTK text test runs instead of reporting
+        # "skipped", and with a GNOME Keyring of its own for test_secret_store: a new one
+        # in an empty data directory, unlocked with the password it is created with.
+        env:
+          GTTY_TEST_KEYRING: 1
         run: |
           set -o pipefail   # a failing ctest must not hide behind tee
-          xvfb-run -a dbus-run-session -- ctest --test-dir build --output-on-failure | tee ctest.log
-          if grep -E "test_text_append .*(Skipped|Not Run)" ctest.log; then
-            echo "::error::test_text_append did not run"; exit 1
+          export XDG_DATA_HOME="$RUNNER_TEMP/keyring-data"
+          mkdir -p -m 700 "$XDG_DATA_HOME"
+          xvfb-run -a dbus-run-session -- sh -c '
+            printf %s gtty-ci | gnome-keyring-daemon --unlock --components=secrets >/dev/null &&
+            ctest --test-dir build --output-on-failure
+          ' | tee ctest.log
+          if grep -E "(test_text_append|test_secret_store) .*(Skipped|Not Run)" ctest.log; then
+            echo "::error::a test that needs the display or the keyring did not run"; exit 1
           fi
       - name: Integration tests (TLF, CQRLOG, log forwarding, online logbooks)
         # The ones that need only gtty, a display, rigctld and a sound device: a runner has

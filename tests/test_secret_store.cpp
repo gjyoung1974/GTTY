@@ -1,8 +1,11 @@
 // The keyring behind the callbook password: store, look up, change, clear.
 // Talks to whatever keyring the session has, so it runs only when asked to
-// (GTTY_TEST_KEYRING=1), best inside a session of its own:
-//   dbus-run-session -- sh -c 'echo -n pw | gnome-keyring-daemon --unlock --components=secrets;
-//                              GTTY_TEST_KEYRING=1 build/tests/test_secret_store'
+// (GTTY_TEST_KEYRING=1), best inside a session of its own with a keyring of its own. A
+// D-Bus session alone is not enough: the daemon it starts still opens the keyring files
+// in your data directory, so give it an empty one:
+//   XDG_DATA_HOME=$(mktemp -d) dbus-run-session -- sh -c '
+//     printf pw | gnome-keyring-daemon --unlock --components=secrets;
+//     GTTY_TEST_KEYRING=1 build/tests/test_secret_store'
 #include <cstdlib>
 #include <functional>
 #include <string>
