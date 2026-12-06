@@ -15,6 +15,10 @@ void MainWindow::startTx() {
     else warnKeyingOnce();
     tx_.setAudioReverse(audioLowerSideband(true));
   }
+  if (rigModeWrongForAfsk() && !tx_.transmitting() && !afskModeWarned_) {
+    afskModeWarned_ = true;   // once: some rigs do take audio in RTTY, and the header keeps saying it
+    toast("AFSK with the rig in RTTY: most rigs take no audio in that mode. If no power comes out, set Rig mode on TX to PKTLSB or PKTUSB (Preferences → Transmit)");
+  }
   RttyParams p = activeRtty();
   if (settings_.netTx) p.markFreq += primaryAfc_;
   tx_.setParams(p);

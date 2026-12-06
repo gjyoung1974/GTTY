@@ -83,6 +83,7 @@ class MainWindow {
   bool setModem(RxMode m);
   // The rig is in a mode PSK and Olivia cannot be sent in (its FSK RTTY, CW) and nothing changes that on TX.
   bool rigModeWrongForPsk() const;
+  bool rigModeWrongForAfsk() const;
   // The audio is on the lower sideband, where Olivia's tones and QPSK's quarter turns are
   // the other way round: as the rig receives, and as it will transmit.
   bool audioLowerSideband(bool tx) const;
@@ -91,6 +92,7 @@ class MainWindow {
   void warnKeyingOnce();   // RTTY is keyed, these modes are audio: said once
   std::string warnText_;
   bool keyingWarned_ = false;
+  bool afskModeWarned_ = false;
   GtkWidget* warnBox_ = nullptr;
   GtkWidget* warnLabel_ = nullptr;
   GtkWidget* imdLabel_ = nullptr;    // PSK: intermodulation distortion of an idling signal
