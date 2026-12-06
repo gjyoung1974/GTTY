@@ -20,6 +20,10 @@ Decode live audio to standard output.
 Capture live audio to a WAV file (see
 .BR \-\-seconds ).
 .TP
+.BI channel " in.wav out.wav"
+Pass a recording through a simulated HF channel: two fading paths, then noise
+.RB ( \-\-profile ", " \-\-snr ", " \-\-seed ).
+.TP
 .B devices
 List audio devices.
 .TP
