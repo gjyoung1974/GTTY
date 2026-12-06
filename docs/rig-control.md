@@ -72,6 +72,32 @@ The radio's USB port presents two serial ports (a CP2105). Interface 00 (`/dev/t
 
 To test the CAT connection without the GUI run `gtty-cli rig --model 1049 --device /dev/ttyUSB0 --serial-baud 38400` with gtty closed.
 
+## Example: FlexRadio with AetherSDR (Linux)
+
+[AetherSDR](https://github.com/aethersdr/AetherSDR) carries both the audio (DAX, as PipeWire devices) and rig control (a rigctld-compatible CAT port) for a FLEX-6000 or 8000, so nothing connects to the radio but AetherSDR.
+
+**In AetherSDR**
+
+1. Put the slice in **DIGL** and set its **DAX Ch** to 1 (*VFO widget → DAX tab*).
+2. In the **DAX Audio** applet switch **DAX** to *Enabled* and check that **TX stream** reads *Selected*, without *Audio blocked*. If it reads *Not selected*, click it while the radio is idle.
+3. In the **CAT Control** applet switch CAT on and tick the **Rigctld** row (port 4532, VFO A = the slice).
+
+**In gtty**
+
+- *Preferences → Audio*: input **AetherSDR DAX 1**, output **AetherSDR TX**.
+- *Preferences → Rig*: model **Hamlib NET rigctl (2)**, device `127.0.0.1:4532`, PTT method **CAT command**.
+- *Preferences → Transmit*: method **AFSK (audio)**, **Key PTT through the rig** on, Rig mode on TX **PKTLSB** (DIGL) with **Rev** off, or **PKTUSB** (DIGU) with Rev on.
+
+{: .warning }
+Transmit in DIGL or DIGU, not in the radio's RTTY mode. The radio takes no DAX audio in RTTY: PTT keys and no power comes out. gtty shows *AFSK in RTTY* in the header bar when it is set up that way.
+
+Things to know:
+
+- **Use AetherSDR's CAT port, not the radio's own port 4992.** Hamlib's *SmartSDR Slice* models connect to the radio as a second client beside AetherSDR. They key PTT, but they cannot select the radio's RTTY mode, and the transmit audio stream belongs to AetherSDR.
+- **The audio is as wide as the slice's filter.** DAX audio is taken after the filter, so open the filter to 3 kHz in DIGL or DIGU for a full waterfall and for the Skimmer. A spectrum wider than that needs the radio's IQ stream, which gtty does not read yet ([#60](https://github.com/gjyoung1974/GTTY/issues/60)).
+- Set the drive with **Tune** and the **AFSK level**, watching the level on the applet's **TX** row; AetherSDR's own gain on that row applies too.
+- AetherSDR's TCI server is not used: gtty does not speak TCI.
+
 ## Listing Hamlib models
 
 ```

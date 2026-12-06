@@ -46,6 +46,10 @@ Nothing is decoded until the input works. The banner's **Preferences** button op
 - On Yaesu rigs, the CAT RTS menu must be OFF when gtty does not use RTS for PTT.
 - **Key PTT through the rig** under *Preferences → Transmit* must be on.
 
+## PTT keys but no power comes out
+
+With AFSK the rig has to take audio from the sound device, which most rigs do not do in their RTTY mode (the header bar shows *AFSK in RTTY*). Set **Rig mode on TX** under *Preferences → Transmit* to PKTLSB or PKTUSB (LSB or USB on rigs without a data mode). Then check that the output device under *Preferences → Audio* is the one that feeds the rig, and raise the **AFSK level**. For a FlexRadio see the [AetherSDR example](rig-control.md#example-flexradio-with-aethersdr-linux).
+
 ## The rig does not connect
 
 - Check the model number, the port and the serial speed; `gtty-cli rig --model N --device DEV --serial-baud B --debug` with the GUI closed shows Hamlib's trace.
