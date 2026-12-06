@@ -1,4 +1,5 @@
 // Decoder voting: alignment by character end time and confidence-weighted majority.
+#include <memory>
 #include <cmath>
 #include <string>
 #include <vector>
@@ -50,29 +51,32 @@ int main() {
   CHECK_EQ(text, std::string("ABC"));
   CHECK_EQ(totals.back(), 2);
 
-  // A lone weak (squelched) opinion is dropped; a lone confident one is kept.
+  // A lone weak (squelched) opinion is dropped; a lone confident one is kept, once a
+  // decision that more than one engine stands behind has followed it.
   v.add(1, {0x09, true, 0.0f, 18000});     // 'D' with zero confidence
   v.advance(20000);
   CHECK_EQ(text, std::string("ABC"));
   v.add(1, {0x09, true, 0.8f, 20000});
   v.advance(22000);
-  CHECK_EQ(text, std::string("ABCD"));
+  CHECK_EQ(text, std::string("ABC"));      // held: one of three, 0.27
 
   // Two characters from the same engine close together open separate groups.
   v.add(0, {0x01, true, 0.9f, 24000});     // 'E'
   v.add(0, {0x01, true, 0.9f, 24900});     // next 'E' (within half a char of the first: still separate)
   v.add(1, {0x01, true, 0.9f, 24100});
+  v.add(1, {0x01, true, 0.9f, 25000});
   v.advance(27000);
   CHECK_EQ(text, std::string("ABCDEE"));
 
   // Engines excluded from voting are ignored.
   v.setVoting(2, false);
   v.add(2, {0x1b, true, 0.9f, 30000});     // FIGS from the excluded engine
-  v.advance(32000);
+  v.advance(31000);
   CHECK_EQ(text, std::string("ABCDEE"));
 
   // An engine with a weight of three decides against two others that agree, unless they
   // are much surer than it is; its silence takes nothing from what the others agree on.
+  // What it reads alone, without being sure of it, waits for a sound decision to follow.
   {
     Voter w;
     w.configure(3, charSamples, 1500, BaudotVariant::ITA2, true);
@@ -90,10 +94,171 @@ int main() {
     w.add(0, {0x09, true, 0.9f, 16000});     // 'D': the heavy engine says nothing
     w.add(1, {0x09, true, 0.9f, 16050});
     w.add(2, {0x01, true, 0.5f, 18000});     // 'E': only the heavy engine reads it (a fade)
-    w.advance(30000);
-    CHECK_EQ(out, std::string("CBDE"));
-    CHECK(strengths.size() == 4 && std::fabs(strengths[2] - 0.6f) < 0.01f);   // two of three at 0.9, as without weights
-    CHECK(strengths.size() == 4 && std::fabs(strengths[3] - 0.3f) < 0.01f);   // 3 x 0.5 of a total weight of 5
+    w.advance(21000);
+    CHECK_EQ(out, std::string("CBD"));       // 'E' is held: it may be noise after the end
+    for (int s = 0; s < 3; ++s) w.add(s, {0x0d, true, 0.9f, 20000});   // 'F': the signal is back
+    w.advance(23000);
+    CHECK_EQ(out, std::string("CBDEF"));
+    CHECK(strengths.size() == 5 && std::fabs(strengths[2] - 0.6f) < 0.01f);   // two of three at 0.9, as without weights
+    CHECK(strengths.size() == 5 && std::fabs(strengths[3] - 0.3f) < 0.01f);   // 3 x 0.5 of a total weight of 5
+    w.add(2, {0x01, true, 0.9f, 22000});     // sure of it (2.7 of 5): printed at once, alone or not
+    w.advance(25000);
+    CHECK_EQ(out, std::string("CBDEFE"));
+  }
+
+  // The gate, with engines 0 and 1 as one witness (two matched filters) and 2 as another
+  // (the correlator), as the receiver sets them up.
+  auto gated = [&](std::string& out) {
+    auto g = std::make_unique<Voter>();
+    g->configure(3, charSamples, 1500, BaudotVariant::ITA2, true);
+    g->setWitness(1, 0);
+    g->onChar = [&out](char ch) { out.push_back(ch); };
+    return g;
+  };
+  auto all = [&](Voter& g, uint8_t code, uint64_t at, float conf = 0.85f) {
+    for (int e = 0; e < 3; ++e) g.add(e, {code, true, conf, at + 100 * e});
+  };
+  // A carrier coming up in the middle of a character: the two matched filters print the
+  // same wrong character, sure of it, and the correlator another. One witness does not
+  // start a transmission, so it is not printed; what all three then read is.
+  {
+    std::string out;
+    auto g = gated(out);
+    g->add(0, {0x1c, true, 0.64f, 10000});   // 'M'
+    g->add(1, {0x1c, true, 0.63f, 10100});
+    g->add(2, {0x15, true, 0.41f, 10200});
+    all(*g, 0x1f, 12000);
+    all(*g, 0x03, 14000);                    // 'A'
+    g->advance(17000);
+    CHECK_EQ(out, std::string("A"));
+  }
+  // After a transmission: the noise the matched filters print is held back as doubtful,
+  // and a chance agreement between the two of them does not let it out. When nothing
+  // sound has come for a while the transmission is over: the noise is dropped and one
+  // space sets the next transmission apart.
+  {
+    std::string out;
+    auto g = gated(out);
+    all(*g, 0x1f, 10000);
+    all(*g, 0x03, 12000);                    // 'A'
+    g->add(0, {0x19, true, 0.2f, 14000});    // 'B' and 'C': noise, the engines apart
+    g->add(1, {0x0e, true, 0.2f, 14100});
+    g->add(0, {0x09, true, 0.37f, 16000});   // 'D': noise the two happen to agree on
+    g->add(1, {0x09, true, 0.36f, 16100});
+    g->advance(19000);
+    CHECK_EQ(out, std::string("A"));         // still waiting to see what follows
+    g->advance(30000);
+    CHECK_EQ(out, std::string("A "));
+    g->advance(60000);
+    CHECK_EQ(out, std::string("A "));        // one space, however long the gap
+    all(*g, 0x1f, 62000);
+    all(*g, 0x01, 64000);                    // 'E'
+    g->advance(67000);
+    CHECK_EQ(out, std::string("A E"));
+  }
+  // A transmission that ends in a fade: its last characters are weak, but the witnesses
+  // agree on them, so they are printed when it is over. A weak one they differ on is not.
+  {
+    std::string out;
+    auto g = gated(out);
+    all(*g, 0x1f, 10000);
+    all(*g, 0x03, 12000);                    // 'A'
+    all(*g, 0x19, 14000, 0.15f);             // 'B', faded, all agree
+    g->add(0, {0x0e, true, 0.15f, 16000});   // 'C' against 'D', faded
+    g->add(2, {0x09, true, 0.15f, 16100});
+    g->advance(40000);
+    CHECK_EQ(out, std::string("AB "));
+  }
+  // A doubtful character inside a transmission is printed once a sound one follows.
+  {
+    std::string out;
+    auto g = gated(out);
+    all(*g, 0x1f, 10000);
+    all(*g, 0x03, 12000);
+    g->add(0, {0x19, true, 0.15f, 14000});   // 'B', weak, and one engine missed it
+    g->add(2, {0x19, true, 0.15f, 14100});
+    all(*g, 0x0e, 16000);                    // 'C'
+    g->advance(19000);
+    CHECK_EQ(out, std::string("ABC"));
+  }
+  // Without the second witness (the correlator switched off) the two matched filters
+  // count as one each, as before, and can start a transmission between them.
+  {
+    std::string out;
+    auto g = gated(out);
+    g->setVoting(2, false);
+    g->add(0, {0x1f, true, 0.85f, 10000});
+    g->add(1, {0x1f, true, 0.85f, 10100});
+    g->add(0, {0x03, true, 0.85f, 12000});
+    g->add(1, {0x03, true, 0.85f, 12100});
+    g->advance(15000);
+    CHECK_EQ(out, std::string("A"));
+  }
+  // The same with the ML engine as a fourth, three times as heavy, as the receiver has it.
+  auto four = [&](std::string& out) {
+    auto g = std::make_unique<Voter>();
+    g->configure(4, charSamples, 1500, BaudotVariant::ITA2, true);
+    g->setWitness(1, 0);
+    g->setWeight(3, 3.f);
+    g->onChar = [&out](char ch) { out.push_back(ch); };
+    return g;
+  };
+  auto all4 = [&](Voter& g, uint8_t code, uint64_t at, float conf = 0.85f) {
+    for (int e = 0; e < 4; ++e) g.add(e, {code, true, conf, at + 100 * e});
+  };
+  // After a transmission the ML engine goes on reading for a few characters, alone and
+  // half sure (0.25 to 0.5 on simulated contest traffic). They are held, and dropped when
+  // the transmission is over.
+  {
+    std::string out;
+    auto g = four(out);
+    all4(*g, 0x1f, 10000);
+    all4(*g, 0x03, 12000);                   // 'A'
+    g->add(3, {0x19, true, 0.43f, 14000});   // 'B', 'C', 'D' from the noise
+    g->add(3, {0x0e, true, 0.24f, 16000});
+    g->add(3, {0x09, true, 0.38f, 18000});
+    g->advance(40000);
+    CHECK_EQ(out, std::string("A "));
+  }
+  // In a fade it is the same engine, alone and half sure, but the signal comes back:
+  // what it read is printed then.
+  {
+    std::string out;
+    auto g = four(out);
+    all4(*g, 0x1f, 10000);
+    all4(*g, 0x03, 12000);
+    g->add(3, {0x19, true, 0.43f, 14000});
+    g->add(3, {0x0e, true, 0.38f, 16000});
+    g->advance(18500);
+    CHECK_EQ(out, std::string("A"));
+    all4(*g, 0x09, 18000);
+    g->advance(21000);
+    CHECK_EQ(out, std::string("ABCD"));
+  }
+  // The ML engine alone does not start a transmission, however sure it is.
+  {
+    std::string out;
+    auto g = four(out);
+    g->add(3, {0x03, true, 0.95f, 10000});
+    g->advance(13000);
+    CHECK_EQ(out, std::string(""));
+  }
+  // finish(): the input has ended before the slower engines reported the last character.
+  // They are late, not silent, so what the faster ones read stands as firmly as they
+  // read it (and the receiver does not take it for noise after the transmission).
+  {
+    std::string out;
+    std::vector<float> strengths;
+    auto g = four(out);
+    g->onChar = [&](char ch) { out.push_back(ch); strengths.push_back(g->lastStrength()); };
+    all4(*g, 0x1f, 10000);
+    all4(*g, 0x03, 12000);
+    g->advance(13600);
+    g->add(0, {0x19, true, 0.9f, 14000});    // 'B' from the two matched filters only
+    g->add(1, {0x19, true, 0.9f, 14100});
+    g->finish();
+    CHECK_EQ(out, std::string("AB"));
+    CHECK(strengths.size() == 2 && std::fabs(strengths[1] - 0.9f) < 0.01f);
   }
   TEST_MAIN_END();
 }
