@@ -70,6 +70,11 @@ MainWindow::~MainWindow() {
 // ------------------------------------------------------------- runtime glue
 
 void MainWindow::openAudio() {
+  engine_.closeInput();
+  engine_.closeOutput();
+  // With nothing open, PortAudio can look again for devices added since it started, such as an
+  // aggregate device made in Audio MIDI Setup (macOS only; see rescanDevices).
+  AudioEngine::rescanDevices();
   auto devices = AudioEngine::listDevices();
   // Finds the saved device. If it was found under a new ALSA card number, that name is saved;
   // a hw: device reached through the sound server only while PortAudio can't list it is not.
@@ -87,8 +92,6 @@ void MainWindow::openAudio() {
 
   std::string problem;   // first failure, shown in the banner
   std::string err;
-  engine_.closeInput();
-  engine_.closeOutput();
 
   const AudioDeviceInfo* in = find(settings_.inputDevice, true);
   if (!anyInput) {
@@ -103,7 +106,7 @@ void MainWindow::openAudio() {
   const AudioDeviceInfo* out = find(settings_.outputDevice, false);
   if (!anyOutput) {
     if (problem.empty()) problem = "No audio output devices found. AFSK transmit and the monitor are unavailable.";
-  } else if (!engine_.openOutput(out ? out->index : -1, 0, err, out ? out->serverNode : "")) {
+  } else if (!engine_.openOutput(out ? out->index : -1, 0, err, out ? out->serverNode : "", settings_.outputChannel)) {
     if (problem.empty())
       problem = "Audio output failed on " + describe(out, false) + ": " + err +
                 ". AFSK transmit and the monitor are unavailable.";
@@ -771,6 +774,9 @@ void MainWindow::onAction(GSimpleAction* a, GVariant*, gpointer p) {
   if (name == "close") {
     gtk_window_close(GTK_WINDOW(self->window_));   // through onCloseRequest, as the title-bar X
   } else if (name == "prefs") {
+    // Reopening the sound cards first lets Preferences list devices added since gtty started
+    // (see openAudio); not while transmitting, which that would cut off.
+    if (!self->tx_.transmitting()) self->openAudio();
     showPrefsDialog(self->window_, self->settings_, [self] {
       self->settings_.save();
       self->applySettings();
