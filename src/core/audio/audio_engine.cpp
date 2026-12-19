@@ -3,6 +3,7 @@
 #include <portaudio.h>
 
 #include <algorithm>
+#include <atomic>
 #include <cctype>
 #include <cmath>
 #include <chrono>
@@ -23,9 +24,12 @@
 namespace gtty {
 
 namespace {
-std::once_flag g_paInit;
+std::mutex g_paMutex;
+bool g_paUp = false;
+std::atomic<int> g_openStreams{0};  // across every AudioEngine; rescanDevices() waits for none
 void ensurePa() {
-  std::call_once(g_paInit, [] { Pa_Initialize(); });
+  std::lock_guard<std::mutex> lock(g_paMutex);
+  if (!g_paUp) g_paUp = Pa_Initialize() == paNoError;
 }
 
 #ifdef GTTY_HAVE_ALSA
@@ -275,6 +279,21 @@ const AudioDeviceInfo* findAudioDevice(const std::vector<AudioDeviceInfo>& devic
   return nullptr;
 }
 
+float pickChannel(const float* frame, int channels, int pick) {
+  if (channels == 1) return frame[0];
+  if (pick >= 0 && pick < channels) return frame[pick];
+  float v = 0;
+  for (int c = 0; c < channels; ++c) v += frame[c];
+  return v / static_cast<float>(channels);
+}
+
+void spreadToChannel(const float* mono, float* out, unsigned long frames, int channels, int pick) {
+  if (channels == 1) { std::copy(mono, mono + frames, out); return; }
+  std::fill(out, out + frames * static_cast<unsigned long>(channels), 0.f);
+  if (pick < 0 || pick >= channels) pick = 0;
+  for (unsigned long i = 0; i < frames; ++i) out[i * static_cast<unsigned long>(channels) + static_cast<unsigned long>(pick)] = mono[i];
+}
+
 AudioEngine::AudioEngine() { ensurePa(); }
 
 AudioEngine::~AudioEngine() {
@@ -360,6 +379,18 @@ std::vector<AudioDeviceInfo> AudioEngine::listDevices() {
   return v;
 }
 
+bool AudioEngine::rescanDevices() {
+#ifdef __APPLE__
+  std::lock_guard<std::mutex> lock(g_paMutex);
+  if (g_openStreams.load() != 0) return false;
+  if (g_paUp) Pa_Terminate();
+  g_paUp = Pa_Initialize() == paNoError;
+  return g_paUp;
+#else
+  return false;
+#endif
+}
+
 int AudioEngine::defaultInputDevice() { ensurePa(); return Pa_GetDefaultInputDevice(); }
 int AudioEngine::defaultOutputDevice() { ensurePa(); return Pa_GetDefaultOutputDevice(); }
 
@@ -379,11 +410,7 @@ int AudioEngine::inCallback(const void* in, void*, unsigned long frames,
     const unsigned long n = std::min(frames - off, cap);
     const float* blk = x + off * ch;
     for (unsigned long i = 0; i < n; ++i) {
-      float v;
-      if (ch == 1) v = blk[i];
-      else if (self->inChannel_ == 0) v = blk[i * ch];
-      else if (self->inChannel_ == 1) v = blk[i * ch + 1];
-      else { v = 0; for (int c = 0; c < ch; ++c) v += blk[i * ch + c]; v /= ch; }
+      const float v = pickChannel(blk + i * static_cast<unsigned long>(ch), ch, self->inChannel_);
       s[i] = v;
       peak = std::max(peak, std::fabs(v));
     }
@@ -400,8 +427,22 @@ int AudioEngine::outCallback(const void*, void* out, unsigned long frames,
   if (flags & paOutputUnderflow) self->underruns_.fetch_add(1);
   float* y = static_cast<float*>(out);
   TxSource* src = self->txSource_.load();
-  if (src) src->generate(y, frames);
-  else std::fill(y, y + frames, 0.f);
+  const int ch = self->outChannels_;
+  if (ch == 1) {
+    if (src) src->generate(y, frames);
+    else std::fill(y, y + frames, 0.f);
+    return paContinue;
+  }
+  // More than one channel open: generate mono, then put it on the chosen channel only.
+  float* s = self->outScratch_.data();
+  const unsigned long cap = self->outScratch_.size();
+  for (unsigned long off = 0; off < frames;) {
+    const unsigned long n = std::min(frames - off, cap);
+    if (src) src->generate(s, n);
+    else std::fill(s, s + n, 0.f);
+    spreadToChannel(s, y + off * static_cast<unsigned long>(ch), n, ch, self->outChannel_);
+    off += n;
+  }
   return paContinue;
 }
 
@@ -414,8 +455,16 @@ bool AudioEngine::openInput(int device, double sampleRate, int inChannel, std::s
   if (sampleRate <= 0) sampleRate = d->defaultSampleRate;
   PaStreamParameters p{};
   p.device = device;
-  p.channelCount = std::min(2, d->maxInputChannels);
-  if (p.channelCount < 1) { err = "device has no inputs"; return false; }
+  if (d->maxInputChannels < 1) { err = "device has no inputs"; return false; }
+  // Left and right on a mono device take its one channel, as they always did.
+  if (inChannel >= 2 && inChannel >= d->maxInputChannels) {
+    err = "input channel " + std::to_string(inChannel + 1) + " was chosen, but the device has " +
+          std::to_string(d->maxInputChannels) + (d->maxInputChannels == 1 ? " channel" : " channels");
+    return false;
+  }
+  // Mix (and left/right) opens the first two channels, as before; a further channel of a
+  // multichannel or aggregate device opens every channel up to it.
+  p.channelCount = inChannel >= 2 ? inChannel + 1 : std::min(2, d->maxInputChannels);
   p.sampleFormat = paFloat32;
   p.suggestedLatency = d->defaultLowInputLatency;
   if (Pa_IsFormatSupported(&p, nullptr, sampleRate) != paFormatIsSupported) {
@@ -451,12 +500,14 @@ bool AudioEngine::openInput(int device, double sampleRate, int inChannel, std::s
     in_ = nullptr;
   }
   if (e != paNoError) { err = Pa_GetErrorText(e); return false; }
+  g_openStreams.fetch_add(1);
   inRate_ = sampleRate;
   rx_.clear();
   return true;
 }
 
-bool AudioEngine::openOutput(int device, double sampleRate, std::string& err, const std::string& serverNode) {
+bool AudioEngine::openOutput(int device, double sampleRate, std::string& err, const std::string& serverNode,
+                             int outChannel) {
   closeOutput();
   ServerTarget target(device, serverNode, false);
   if (device < 0) device = Pa_GetDefaultOutputDevice();
@@ -465,8 +516,18 @@ bool AudioEngine::openOutput(int device, double sampleRate, std::string& err, co
   if (sampleRate <= 0) sampleRate = d->defaultSampleRate;
   PaStreamParameters p{};
   p.device = device;
-  p.channelCount = 1;
   if (d->maxOutputChannels < 1) { err = "device has no outputs"; return false; }
+  if (outChannel < 0) outChannel = 0;
+  if (outChannel >= d->maxOutputChannels) {
+    err = "output channel " + std::to_string(outChannel + 1) + " was chosen, but the device has " +
+          std::to_string(d->maxOutputChannels) + (d->maxOutputChannels == 1 ? " channel" : " channels");
+    return false;
+  }
+  // Channel 1 opens a mono stream, as before; a later channel opens every channel up to it.
+  p.channelCount = outChannel + 1;
+  outChannels_ = p.channelCount;
+  outChannel_ = outChannel;
+  outScratch_.assign(8192, 0.f);
   p.sampleFormat = paFloat32;
   p.suggestedLatency = d->defaultLowOutputLatency;
   if (Pa_IsFormatSupported(nullptr, &p, sampleRate) != paFormatIsSupported) {
@@ -493,16 +554,17 @@ bool AudioEngine::openOutput(int device, double sampleRate, std::string& err, co
     out_ = nullptr;
   }
   if (e != paNoError) { err = Pa_GetErrorText(e); return false; }
+  g_openStreams.fetch_add(1);
   outRate_ = sampleRate;
   return true;
 }
 
 void AudioEngine::closeInput() {
-  if (in_) { Pa_StopStream(in_); Pa_CloseStream(in_); in_ = nullptr; }
+  if (in_) { Pa_StopStream(in_); Pa_CloseStream(in_); in_ = nullptr; g_openStreams.fetch_sub(1); }
 }
 
 void AudioEngine::closeOutput() {
-  if (out_) { Pa_StopStream(out_); Pa_CloseStream(out_); out_ = nullptr; }
+  if (out_) { Pa_StopStream(out_); Pa_CloseStream(out_); out_ = nullptr; g_openStreams.fetch_sub(1); }
 }
 
 }  // namespace gtty

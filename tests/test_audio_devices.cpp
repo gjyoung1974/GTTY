@@ -100,5 +100,23 @@ int main() {
   builtIn.serverInputName = "Intel Corporation microphones";
   CHECK_EQ(builtIn.label(true), std::string("Intel Corporation microphones — Internal microphones (hw:0,3)"));
 
+  // Channels of a macOS aggregate device of two stereo codecs (issue #91): 1-2 are the first
+  // codec's left and right, 3-4 the second's.
+  {
+    const float frame[4] = {0.1f, 0.2f, 0.3f, 0.4f};
+    CHECK_EQ(pickChannel(frame, 4, 0), 0.1f);
+    CHECK_EQ(pickChannel(frame, 4, 3), 0.4f);
+    CHECK_EQ(pickChannel(frame, 2, 1), 0.2f);
+    CHECK_EQ(pickChannel(frame, 2, -1), 0.15f);   // mix of left and right
+    CHECK_EQ(pickChannel(frame, 1, 1), 0.1f);     // right on a mono device: its one channel
+    const float mono[3] = {1.f, 2.f, 3.f};
+    float out[12];
+    spreadToChannel(mono, out, 3, 4, 2);
+    const float want[12] = {0, 0, 1, 0, 0, 0, 2, 0, 0, 0, 3, 0};
+    for (int i = 0; i < 12; ++i) CHECK_EQ(out[i], want[i]);
+    spreadToChannel(mono, out, 3, 1, 0);
+    for (int i = 0; i < 3; ++i) CHECK_EQ(out[i], mono[i]);
+  }
+
   TEST_MAIN_END();
 }

@@ -58,7 +58,7 @@ nav_order: 16
 
 | Page | Contents |
 |---|---|
-| **Audio** | Input and output device, input channel |
+| **Audio** | Input and output device, input and output channel |
 | **Rig** | Hamlib model, device, speed; PTT method and device, poll interval; filter width on connect; dial frequency without rig |
 | **RTTY** | Baud, tone preset, mark and space tones, follow the rig's sideband, stop bits; character set, unshift on space; AFC range, Net |
 | **Decoders** | Per engine: enabled, pane, vote, mode and custom values; best-guess pane and whether it sits below (default) or above the engine panes; Skimmer, channel step and callsigns on the waterfall; the radio's built-in decoder (serial device and speed) |
