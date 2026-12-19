@@ -14,6 +14,8 @@ Nothing is decoded until the input works. The banner's **Preferences** button op
 - On macOS, if the device opens but the waterfall stays blank and the level meter reads zero, gtty (or, when run from a build tree, the terminal running it) has not been granted microphone access. Allow it under System Settings → Privacy & Security → Microphone and restart gtty.
 - Another program may hold the device exclusively. Close it or use a PipeWire or PulseAudio device instead of the raw hardware device.
 - A device that was configured but is no longer present falls back to the system default with a toast.
+- *Input channel N was chosen, but the device has M channels*: the **Input channel** under *Preferences → Audio* is beyond what this device has, usually after switching from an aggregate device to a single sound card. Pick a channel the device has. The same goes for the **Output channel**, whose failure appears in the banner as *Audio output failed*.
+- On macOS, a device plugged in or an aggregate device made in Audio MIDI Setup after gtty started appears in the list the next time Preferences opens. While transmitting, the list is not refreshed; open Preferences again after the transmission ends.
 
 ## The waterfall shows the band but nothing decodes
 
@@ -48,7 +50,7 @@ Nothing is decoded until the input works. The banner's **Preferences** button op
 
 ## PTT keys but no power comes out
 
-With AFSK the rig has to take audio from the sound device, which most rigs do not do in their RTTY mode (the header bar shows *AFSK in RTTY*). Set **Rig mode on TX** under *Preferences → Transmit* to PKTLSB or PKTUSB (LSB or USB on rigs without a data mode). Then check that the output device under *Preferences → Audio* is the one that feeds the rig, and raise the **AFSK level**. For a FlexRadio see the [AetherSDR example](rig-control.md#example-flexradio-with-aethersdr-linux).
+With AFSK the rig has to take audio from the sound device, which most rigs do not do in their RTTY mode (the header bar shows *AFSK in RTTY*). Set **Rig mode on TX** under *Preferences → Transmit* to PKTLSB or PKTUSB (LSB or USB on rigs without a data mode). Then check that the output device under *Preferences → Audio* is the one that feeds the rig, that the **Output channel** is the one the rig takes its transmit audio from (on an aggregate device, the channels of its second codec start at 3), and raise the **AFSK level**. For a FlexRadio see the [AetherSDR example](rig-control.md#example-flexradio-with-aethersdr-linux).
 
 ## The rig does not connect
 

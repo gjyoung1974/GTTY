@@ -29,7 +29,7 @@ struct Prefs {
   std::function<void()> onApply;
   std::vector<std::string> inputs, outputs;
   std::vector<RigModelInfo> models;
-  GtkWidget *inDev, *outDev, *inChan;
+  GtkWidget *inDev, *outDev, *inChan, *outChan;
   GtkWidget *rigEnabled, *rigModel, *rigDevice, *rigBaud, *pttType, *pttDevice, *pollMs, *manualDial, *rigFilter;
   GtkWidget *monitorLevel, *cwIdAtEnd, *cwIdText, *cwIdWpm, *cwIdTone, *tuneTimeout;
   GtkWidget *clEnabled, *clHost, *clPort, *clLogin, *clCommands, *clRttyOnly, *clMaxAge, *clThisBand;
@@ -284,6 +284,7 @@ gboolean onCloseRequest(GtkWindow*, gpointer p) {
   s.inputDevice = in > 0 ? pr->inputs[in] : "";
   s.outputDevice = out > 0 ? pr->outputs[out] : "";
   s.inputChannel = selected(pr->inChan) - 1;
+  s.outputChannel = selected(pr->outChan);
 
   s.rig.enabled = active(pr->rigEnabled);
   int m = selected(pr->rigModel);
@@ -480,7 +481,21 @@ void showPrefsDialog(GtkWidget* parent, Settings& s, std::function<void()> onApp
     }
     pr->inDev = combo(g, "Input device", ins, inSel, true, true);
     pr->outDev = combo(g, "Output device", outs, outSel, true, true);
-    pr->inChan = combo(g, "Input channel", {"Mix", "Left", "Right"}, s.inputChannel + 1);
+    // As many channels as the widest device has (an aggregate device of two stereo codecs has
+    // four: the first codec's left and right, then the second's), and the saved one.
+    int inMax = 2, outMax = 2;
+    for (const auto& d : devices) { inMax = std::max(inMax, d.maxInputs); outMax = std::max(outMax, d.maxOutputs); }
+    inMax = std::min(std::max(inMax, s.inputChannel + 1), 32);
+    outMax = std::min(std::max(outMax, s.outputChannel + 1), 32);
+    auto channelName = [](int c) {
+      return "Channel " + std::to_string(c + 1) + (c == 0 ? " (left)" : c == 1 ? " (right)" : "");
+    };
+    std::vector<std::string> inChans{"Mix of left and right"}, outChans;
+    for (int c = 0; c < inMax; ++c) inChans.push_back(channelName(c));
+    for (int c = 0; c < outMax; ++c) outChans.push_back(channelName(c));
+    pr->inChan = combo(g, "Input channel", inChans, s.inputChannel + 1);
+    pr->outChan = combo(g, "Output channel", outChans, s.outputChannel);
+    adw_action_row_set_subtitle(ADW_ACTION_ROW(pr->outChan), "The channel AFSK transmit audio and the monitor play on; the others are silent");
   }
   // --- Rig
   {

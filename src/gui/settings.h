@@ -81,7 +81,8 @@ struct Settings {
   // audio
   std::string inputDevice;    // PortAudio device name ("" = default)
   std::string outputDevice;
-  int inputChannel = -1;      // -1 mix, 0 left, 1 right
+  int inputChannel = -1;      // -1 mix of left and right, else the channel, 0-based (0 left, 1 right, 2.. further)
+  int outputChannel = 0;      // the channel AFSK and the monitor play on, 0-based (0 left, 1 right, 2.. further)
   // rig
   RigConfig rig;
   double manualDialHz = 14080000;  // used for band/GridTracker/logging when no rig is connected

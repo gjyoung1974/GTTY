@@ -54,6 +54,14 @@ inline constexpr const char* kServerPrefix = "server:";
 // server's device for that card and PCM (PortAudio can't list a hw: device the server has open).
 const AudioDeviceInfo* findAudioDevice(const std::vector<AudioDeviceInfo>& devices, const std::string& name, bool input);
 
+// One sample from an interleaved frame of `channels` samples: channel `pick` (0-based), or
+// with pick < 0 the average of all of them. Used by the receive callback.
+float pickChannel(const float* frame, int channels, int pick);
+
+// Writes `frames` mono samples into channel `pick` (0-based) of an interleaved buffer of
+// `channels` channels, and silence into the others. Used by the transmit callback.
+void spreadToChannel(const float* mono, float* out, unsigned long frames, int channels, int pick);
+
 class TxSource {
  public:
   virtual ~TxSource() = default;
@@ -69,14 +77,23 @@ class AudioEngine {
   AudioEngine& operator=(const AudioEngine&) = delete;
 
   static std::vector<AudioDeviceInfo> listDevices();
+  // Has PortAudio look for devices again, which it otherwise does only once, at startup: an
+  // aggregate device made in Audio MIDI Setup, or a sound card plugged in, after gtty started
+  // is not listed until then. Only on macOS, and only while no stream is open anywhere (it
+  // restarts PortAudio); returns whether it did. Device indices from before are then stale.
+  static bool rescanDevices();
   static int defaultInputDevice();
   static int defaultOutputDevice();
 
-  // inChannel: 0 = left, 1 = right, -1 = mix. sampleRate 0 = device default.
+  // inChannel: the device channel to receive, 0-based (0 = left, 1 = right, 2 and up the
+  // further channels of a multichannel or aggregate device), or -1 = the mix of left and right.
+  // sampleRate 0 = device default.
   // serverNode: for the sound server's devices (AudioDeviceInfo::serverNode), with device
   // their PortAudio "pipewire"/"pulse" index.
   bool openInput(int device, double sampleRate, int inChannel, std::string& err, const std::string& serverNode = {});
-  bool openOutput(int device, double sampleRate, std::string& err, const std::string& serverNode = {});
+  // outChannel: the device channel to transmit on, 0-based; the others carry silence.
+  bool openOutput(int device, double sampleRate, std::string& err, const std::string& serverNode = {},
+                  int outChannel = 0);
   void closeInput();
   void closeOutput();
   bool inputOpen() const { return in_ != nullptr; }
@@ -108,12 +125,15 @@ class AudioEngine {
   double inRate_ = 0, outRate_ = 0;
   int inChannels_ = 1;
   int inChannel_ = -1;
+  int outChannels_ = 1;
+  int outChannel_ = 0;
   SpscRing<float> rx_{1 << 17};
   std::atomic<float> inPeak_{0};
   std::atomic<size_t> overruns_{0};
   std::atomic<size_t> underruns_{0};
   std::atomic<TxSource*> txSource_{nullptr};
   std::vector<float> scratch_;
+  std::vector<float> outScratch_;
 };
 
 }  // namespace gtty
