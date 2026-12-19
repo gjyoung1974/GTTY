@@ -259,6 +259,7 @@ bool Settings::loadFrom(const std::string& path) {
   inputDevice = str(kf, "audio", "input", inputDevice);
   outputDevice = str(kf, "audio", "output", outputDevice);
   inputChannel = integer(kf, "audio", "channel", inputChannel);
+  outputChannel = integer(kf, "audio", "out_channel", outputChannel);
 
   rig.enabled = boolean(kf, "rig", "enabled", rig.enabled);
   rig.model = integer(kf, "rig", "model", rig.model);
@@ -437,6 +438,7 @@ bool Settings::saveTo(const std::string& path) const {
   g_key_file_set_string(kf, "audio", "input", inputDevice.c_str());
   g_key_file_set_string(kf, "audio", "output", outputDevice.c_str());
   g_key_file_set_integer(kf, "audio", "channel", inputChannel);
+  g_key_file_set_integer(kf, "audio", "out_channel", outputChannel);
 
   g_key_file_set_boolean(kf, "rig", "enabled", rig.enabled);
   g_key_file_set_integer(kf, "rig", "model", rig.model);
