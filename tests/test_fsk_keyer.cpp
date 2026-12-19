@@ -6,6 +6,7 @@
 #include <stdlib.h>
 #include <unistd.h>
 
+#include <algorithm>
 #include <chrono>
 #include <mutex>
 #include <string>
@@ -37,10 +38,11 @@ std::vector<uint8_t> readFor(int fd, int ms, size_t want = SIZE_MAX) {
 
 // What arrives until `last` does, or for `ms` at most: for something that is due but
 // whose moment depends on how fast the machine is (the riscv64 tests run under emulation).
+// One read can bring more than `last`: a diddle sent after it is in what is returned.
 std::vector<uint8_t> readUntil(int fd, int ms, uint8_t last) {
   std::vector<uint8_t> got;
   auto until = std::chrono::steady_clock::now() + std::chrono::milliseconds(ms);
-  while (got.empty() || got.back() != last) {
+  while (std::find(got.begin(), got.end(), last) == got.end()) {
     auto left = std::chrono::duration_cast<std::chrono::milliseconds>(until - std::chrono::steady_clock::now()).count();
     if (left <= 0) break;
     auto more = readFor(fd, static_cast<int>(left), 1);
@@ -120,8 +122,17 @@ int main() {
     k.sendCode(0x0a);
     k.stop();
     CHECK(!k.active());
+    // The keyer thread may have sent the code and gone on to a diddle before stop() was
+    // called (it does under emulation): one LTRS after the code is not a line still keyed.
     got = readUntil(master, 3000, 0x0a);
-    CHECK(!got.empty() && got.back() == 0x0a);
+    auto rest = readFor(master, 150);
+    got.insert(got.end(), rest.begin(), rest.end());
+    auto lf = std::find(got.begin(), got.end(), uint8_t{0x0a});
+    CHECK(lf != got.end());
+    if (lf != got.end()) {
+      CHECK(got.end() - lf <= 2);
+      for (auto it = lf + 1; it != got.end(); ++it) CHECK_EQ(static_cast<int>(*it), 0x1f);
+    }
     CHECK(readFor(master, 150).empty());
 
     // A queue cleared is not sent.
