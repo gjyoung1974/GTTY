@@ -16,8 +16,8 @@ int main() {
   char tmpl[] = "/tmp/gtty-profiles-XXXXXX";
   const char* tmp = g_mkdtemp(tmpl);
   CHECK(tmp != nullptr);
-  setenv("XDG_CONFIG_HOME", tmp, 1);
-  setenv("XDG_DATA_HOME", tmp, 1);
+  g_setenv("XDG_CONFIG_HOME", tmp, TRUE);
+  g_setenv("XDG_DATA_HOME", tmp, TRUE);
 
   // Fresh install: only Default, which exists without a file.
   auto names = Profiles::list();

@@ -1,10 +1,12 @@
 #include "core/log/log_upload.h"
 
+#ifndef _WIN32
 #include <fcntl.h>
 #include <poll.h>
 #include <signal.h>
 #include <sys/wait.h>
 #include <unistd.h>
+#endif
 
 #include <cerrno>
 #include <chrono>
@@ -362,6 +364,7 @@ std::string adifFile(const std::vector<Qso>& qsos, const std::string& myCall, co
 
 // ---------------------------------------------------------------- running things
 
+#ifndef _WIN32   // Windows: run_program_win.cpp
 bool runProgram(const std::vector<std::string>& argv, int timeoutSec, int& exitStatus, std::string& output, std::string& err,
                 const std::atomic<bool>* cancel) {
   output.clear();
@@ -426,6 +429,7 @@ bool runProgram(const std::vector<std::string>& argv, int timeoutSec, int& exitS
   exitStatus = WEXITSTATUS(st);
   return true;
 }
+#endif
 
 bool httpAvailable() {
 #ifdef GTTY_HAVE_CURL
@@ -443,6 +447,11 @@ bool httpPost(const HttpRequest& req, const std::string& userAgent, long& status
   curl_slist* headers = nullptr;
   for (const auto& h : req.headers) headers = curl_slist_append(headers, h.c_str());
   curl_easy_setopt(c, CURLOPT_URL, req.url.c_str());
+#ifdef _WIN32
+  // The certificate authorities Windows trusts: this libcurl's own list is a file that
+  // is not on the machine.
+  curl_easy_setopt(c, CURLOPT_SSL_OPTIONS, static_cast<long>(CURLSSLOPT_NATIVE_CA));
+#endif
   curl_easy_setopt(c, CURLOPT_POST, 1L);
   curl_easy_setopt(c, CURLOPT_POSTFIELDS, req.body.data());
   curl_easy_setopt(c, CURLOPT_POSTFIELDSIZE_LARGE, static_cast<curl_off_t>(req.body.size()));
@@ -481,6 +490,19 @@ UploadResult unreachable(const std::string& err) {
   return r;
 }
 
+#ifdef _WIN32
+UploadResult uploadLotw(const UploadConfig& cfg, const std::vector<Qso>& qsos, const std::atomic<bool>* cancel) {
+  UploadResult r;
+  std::string path, err;
+  if (!writeTempFile("gtty-lotw-", ".adi", adifFile(qsos, cfg.myCall, cfg.myGrid), path, err)) { r.message = "no temporary file: " + err; return r; }
+  int status = 0;
+  std::string output;
+  if (runProgram(tqslCommand(cfg, path), cfg.tqslTimeoutSec, status, output, err, cancel)) r = tqslResult(status, output);
+  else r.message = err + " (TQSL is ARRL's program for LoTW: install it, or give its path under Preferences → Online logs)";
+  std::remove(path.c_str());
+  return r;
+}
+#else
 UploadResult uploadLotw(const UploadConfig& cfg, const std::vector<Qso>& qsos, const std::atomic<bool>* cancel) {
   const char* tmp = std::getenv("TMPDIR");
   std::string path = std::string(tmp && *tmp ? tmp : "/tmp") + "/gtty-lotw-XXXXXX.adi";
@@ -500,6 +522,7 @@ UploadResult uploadLotw(const UploadConfig& cfg, const std::vector<Qso>& qsos, c
   unlink(path.c_str());
   return r;
 }
+#endif
 
 }  // namespace
 

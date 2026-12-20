@@ -239,10 +239,10 @@ GtkListItemFactory* wideListFactory(GtkWidget* row) {
     };
     update(G_OBJECT(r), nullptr, item);
     gulong id = g_signal_connect(r, "notify::selected", G_CALLBACK(update), item);
-    g_object_set_data(obj, "sel-handler", reinterpret_cast<gpointer>(id));
+    g_object_set_data(obj, "sel-handler", reinterpret_cast<gpointer>(static_cast<guintptr>(id)));
   }), row);
   g_signal_connect(f, "unbind", G_CALLBACK(+[](GtkSignalListItemFactory*, GObject* obj, gpointer r) {
-    auto id = reinterpret_cast<gulong>(g_object_get_data(obj, "sel-handler"));
+    auto id = static_cast<gulong>(reinterpret_cast<guintptr>(g_object_get_data(obj, "sel-handler")));
     if (id) g_signal_handler_disconnect(r, id);
     g_object_set_data(obj, "sel-handler", nullptr);
   }), row);

@@ -157,6 +157,11 @@ bool Callbook::http(const std::string& url, std::string& body, std::string& err)
   if (!c) { err = "curl init failed"; return false; }
   body.clear();
   curl_easy_setopt(c, CURLOPT_URL, url.c_str());
+#ifdef _WIN32
+  // The certificate authorities Windows trusts: this libcurl's own list is a file that
+  // is not on the machine.
+  curl_easy_setopt(c, CURLOPT_SSL_OPTIONS, static_cast<long>(CURLSSLOPT_NATIVE_CA));
+#endif
   curl_easy_setopt(c, CURLOPT_TIMEOUT, 15L);
   curl_easy_setopt(c, CURLOPT_FOLLOWLOCATION, 1L);
   curl_easy_setopt(c, CURLOPT_USERAGENT, "gtty");

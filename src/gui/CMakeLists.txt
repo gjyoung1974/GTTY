@@ -12,13 +12,29 @@ add_executable(gtty
   main_window_gridtracker.cpp
   main_window_upload.cpp
   prefs_dialog.cpp
-  secret_store.cpp
 )
 target_link_libraries(gtty PRIVATE gttycore PkgConfig::GTK4 PkgConfig::ADW)
 # The callbook password goes to the system keyring where there is one to build against:
 # the Secret Service (libsecret) on Linux, the Keychain on macOS. Without, it stays in
 # the configuration file.
-if(GTTY_KEYRING AND APPLE)
+if(WIN32)
+  # A window program (no console behind it; main.cpp finds the console again when it was
+  # started from one), with its icon and manifest compiled in.
+  set_target_properties(gtty PROPERTIES WIN32_EXECUTABLE TRUE)
+  target_sources(gtty PRIVATE ${CMAKE_SOURCE_DIR}/packaging/windows/gtty.rc)
+  set_source_files_properties(${CMAKE_SOURCE_DIR}/packaging/windows/gtty.rc PROPERTIES
+    COMPILE_FLAGS "-I${CMAKE_SOURCE_DIR}/packaging/windows"
+    OBJECT_DEPENDS "${CMAKE_SOURCE_DIR}/packaging/windows/gtty.ico;${CMAKE_SOURCE_DIR}/packaging/windows/gtty.exe.manifest")
+endif()
+# The keyring: the Credential Manager on Windows (always there), else secret_store.cpp
+# with whichever of its backends the build finds.
+if(GTTY_KEYRING AND WIN32)
+  target_sources(gtty PRIVATE secret_store_win.cpp)
+else()
+  target_sources(gtty PRIVATE secret_store.cpp)
+endif()
+if(GTTY_KEYRING AND WIN32)
+elseif(GTTY_KEYRING AND APPLE)
   target_compile_definitions(gtty PRIVATE GTTY_HAVE_KEYCHAIN=1)
   target_link_libraries(gtty PRIVATE "-framework Security" "-framework CoreFoundation")
 elseif(GTTY_KEYRING)
@@ -31,6 +47,9 @@ elseif(GTTY_KEYRING)
   endif()
 endif()
 install(TARGETS gtty RUNTIME DESTINATION bin)
+if(WIN32)
+  return()   # the rest is for the Linux desktop: packaging/build-winzip.sh makes the Windows folder
+endif()
 install(FILES ${CMAKE_SOURCE_DIR}/data/io.github.gtty.desktop DESTINATION share/applications)
 install(FILES ${CMAKE_SOURCE_DIR}/data/io.github.gtty.svg DESTINATION share/icons/hicolor/scalable/apps)
 # PNG rendering of the SVG: AppImage .DirIcon must be a PNG, and some launchers want a bitmap.
