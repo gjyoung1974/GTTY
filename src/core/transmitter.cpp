@@ -14,6 +14,7 @@ Transmitter::Transmitter(AudioEngine* engine, RigControl* rig, EventQueue* event
 Transmitter::~Transmitter() {
   abortTx();
   if (cwThread_.joinable()) cwThread_.join();
+  joinKeying();
 }
 
 bool Transmitter::monitorActive() const {
@@ -128,11 +129,41 @@ bool Transmitter::keysPtt() const {
 
 void Transmitter::setPtt(bool on) {
   if (on && onPtt) onPtt(true);
+  joinKeying();   // PTT off must not overtake a PTT on that is still with the backend
   if (keysPtt()) {
-    if (!rig_->setPtt(on) && events_) events_->push(MessageEvent{"PTT failed: " + rig_->state().error, true});
+    if (on) keyRig();
+    else if (!rig_->setPtt(false) && events_) events_->push(MessageEvent{"PTT failed: " + rig_->state().error, true});
   }
   if (!on && onPtt) onPtt(false);
   if (events_) events_->push(PttEvent{on});
+}
+
+// The backend's PTT call runs on a thread of its own, because it can return long after the
+// rig has keyed, and everything the transmission starts with (the lead-in, the audio, the
+// FSK keyer) waits for this to return. With a backend that answers promptly this returns
+// when it has answered, as a plain call would.
+void Transmitter::keyRig() {
+  {
+    std::lock_guard<std::mutex> lk(pttMu_);
+    pttIssued_ = false;
+    pttDone_ = false;
+  }
+  pttThread_ = std::thread([this] {
+    bool ok = rig_->setPtt(true, [this] {
+      { std::lock_guard<std::mutex> lk(pttMu_); pttIssued_ = true; }
+      pttCv_.notify_all();
+    });
+    if (!ok && events_) events_->push(MessageEvent{"PTT failed: " + rig_->state().error, true});
+    { std::lock_guard<std::mutex> lk(pttMu_); pttDone_ = true; }
+    pttCv_.notify_all();
+  });
+  std::unique_lock<std::mutex> lk(pttMu_);
+  pttCv_.wait(lk, [this] { return pttIssued_ || pttDone_; });
+  pttCv_.wait_for(lk, std::chrono::milliseconds(cfg_.pttAckWaitMs), [this] { return pttDone_; });
+}
+
+void Transmitter::joinKeying() {
+  if (pttThread_.joinable()) pttThread_.join();
 }
 
 void Transmitter::startTx() {
