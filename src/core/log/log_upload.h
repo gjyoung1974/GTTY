@@ -102,6 +102,10 @@ std::string adifFile(const std::vector<Qso>& qsos, const std::string& myCall, co
 // or `cancel` became true while it ran (it is told to end).
 bool runProgram(const std::vector<std::string>& argv, int timeoutSec, int& exitStatus, std::string& output, std::string& err,
                 const std::atomic<bool>* cancel = nullptr);
+#ifdef _WIN32
+// Writes `content` to a new file in the temporary directory (run_program_win.cpp).
+bool writeTempFile(const std::string& prefix, const std::string& suffix, const std::string& content, std::string& path, std::string& err);
+#endif
 // One HTTP POST. False with `err` when the server was not reached; an HTTP error status is an answer.
 // `retryAfterSec`, when asked for, is the answer's Retry-After in seconds (0: none).
 bool httpPost(const HttpRequest& req, const std::string& userAgent, long& status, std::string& response, std::string& err,

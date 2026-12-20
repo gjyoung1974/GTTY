@@ -32,6 +32,18 @@ if(NOT CMAKE_BUILD_TYPE)
   set(CMAKE_BUILD_TYPE RelWithDebInfo)
 endif()
 add_compile_options(-Wall -Wextra -Wno-unused-parameter)
+if(WIN32)
+  # Windows (experimental), with MinGW-w64 for the Universal C runtime: in MSYS2's UCRT64
+  # shell, or from Linux with cmake/toolchain-mingw-ucrt64.cmake.
+  #   _USE_MATH_DEFINES                M_PI, which is not ISO C++ and <cmath> keeps to that
+  #   _POSIX_THREAD_SAFE_FUNCTIONS     gmtime_r() and localtime_r(), from MinGW's <time.h>
+  #   _WIN32_WINNT                     Windows 10 and later
+  add_compile_definitions(_USE_MATH_DEFINES _POSIX_THREAD_SAFE_FUNCTIONS _WIN32_WINNT=0x0A00
+                          WIN32_LEAN_AND_MEAN NOMINMAX)
+  # The compiler's own libraries inside the programs: the DLLs shipped alongside are
+  # MSYS2's, built with another version of it.
+  add_link_options(-static-libgcc -static-libstdc++)
+endif()
 # Sanitizer builds, each in a build directory of its own:
 #   -DGTTY_SANITIZE=address   AddressSanitizer and UndefinedBehaviorSanitizer
 #   -DGTTY_SANITIZE=thread    ThreadSanitizer

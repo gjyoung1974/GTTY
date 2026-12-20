@@ -222,6 +222,9 @@ std::vector<ServerDevice> queryServerDevices() {
 class ServerTarget {
  public:
   ServerTarget(int device, const std::string& node, bool input) {
+#ifdef _WIN32
+    (void)device; (void)node; (void)input;  // no sound server between PortAudio and the devices
+#else
     const PaDeviceInfo* d = node.empty() ? nullptr : Pa_GetDeviceInfo(device);
     if (!d) return;
     const std::string via = d->name;
@@ -229,11 +232,14 @@ class ServerTarget {
     if (var_.empty()) return;
     if (const char* old = std::getenv(var_.c_str())) { had_ = true; old_ = old; }
     ::setenv(var_.c_str(), node.c_str(), 1);
+#endif
   }
   ~ServerTarget() {
+#ifndef _WIN32
     if (var_.empty()) return;
     if (had_) ::setenv(var_.c_str(), old_.c_str(), 1);
     else ::unsetenv(var_.c_str());
+#endif
   }
   ServerTarget(const ServerTarget&) = delete;
   ServerTarget& operator=(const ServerTarget&) = delete;
