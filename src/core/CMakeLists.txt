@@ -23,10 +23,6 @@ add_library(gttycore STATIC
   audio/audio_engine.cpp
   audio/wav_file.cpp
   rig/rig_control.cpp
-  rig/fsk_keyer.cpp
-  rig/serial_ptt.cpp
-  rig/rig_decode_port.cpp
-  rig/serial_ports.cpp
   log/logbook.cpp
   log/adif.cpp
   log/callsign.cpp
@@ -46,6 +42,24 @@ add_library(gttycore STATIC
   transmitter.cpp
   receiver.cpp
 )
+# The serial port is the part written per system: termios on Linux and macOS, the Win32
+# comm functions on Windows, where starting a program (TQSL) has a file of its own too.
+if(WIN32)
+  target_sources(gttycore PRIVATE
+    rig/serial_win.cpp
+    rig/fsk_keyer_win.cpp
+    rig/serial_ptt_win.cpp
+    rig/rig_decode_port_win.cpp
+    rig/serial_ports_win.cpp
+    log/run_program_win.cpp)
+  target_link_libraries(gttycore PUBLIC ws2_32 winmm)
+else()
+  target_sources(gttycore PRIVATE
+    rig/fsk_keyer.cpp
+    rig/serial_ptt.cpp
+    rig/rig_decode_port.cpp
+    rig/serial_ports.cpp)
+endif()
 target_include_directories(gttycore PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/..)
 target_link_libraries(gttycore PUBLIC
   PkgConfig::HAMLIB PkgConfig::PORTAUDIO PkgConfig::FFTW3F

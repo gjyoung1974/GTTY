@@ -8,6 +8,12 @@
 #include "core/version.h"
 #include "main_window.h"
 
+#ifdef _WIN32
+#include <io.h>
+#include <windows.h>
+#include <mmsystem.h>
+#endif
+
 namespace {
 std::unique_ptr<gtty::MainWindow> g_window;
 
@@ -60,6 +66,17 @@ void activate(AdwApplication* app, gpointer) {
 }  // namespace
 
 int main(int argc, char** argv) {
+#ifdef _WIN32
+  // Built as a window program, so that no console opens behind the window; started from
+  // a console all the same, --version and messages belong there (unless they were sent
+  // somewhere already: `gtty --version > file`).
+  const bool console = AttachConsole(ATTACH_PARENT_PROCESS);
+  for (FILE* f : {stdout, stderr})
+    if (console && (_fileno(f) < 0 || _get_osfhandle(_fileno(f)) < 0)) std::freopen("CONOUT$", "w", f);
+  // Timers and sleeps in steps of a millisecond: Windows wakes sleepers every 15.6 ms
+  // unless asked for better, which is most of an RTTY bit.
+  timeBeginPeriod(1);
+#endif
   for (int i = 1; i < argc; ++i) {
     if (!std::strcmp(argv[i], "--version")) { std::printf("gtty %s\n", gtty::version()); return 0; }
   }

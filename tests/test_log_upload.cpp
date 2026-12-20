@@ -1,11 +1,12 @@
 // Uploads to the online logbooks: the requests as text, the answers read, the logbook's
 // record of what has been uploaded, and the whole path against stand-ins: a small HTTP
 // server here for QRZ.com, Wavelog and World Radio League, a shell script for TQSL. Nothing leaves the machine.
-#include <arpa/inet.h>
-#include <netinet/in.h>
-#include <sys/socket.h>
+#ifndef _WIN32
 #include <sys/stat.h>
 #include <unistd.h>
+#else
+#include <process.h>   // getpid
+#endif
 
 #include <atomic>
 #include <chrono>
@@ -17,6 +18,7 @@
 #include <vector>
 
 #include "core/log/log_upload.h"
+#include "core/net/socket_compat.h"
 #include "check.h"
 
 using namespace gtty;
@@ -37,7 +39,7 @@ struct HttpStandIn {
   std::string extraHeaders;            // "Name: value\r\n"..., set by `answer` for the answer it gives
 
   bool start() {
-    fd = socket(AF_INET, SOCK_STREAM, 0);
+    fd = net::socketFd(AF_INET, SOCK_STREAM, 0);
     sockaddr_in a{};
     a.sin_family = AF_INET;
     a.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
@@ -53,7 +55,7 @@ struct HttpStandIn {
         char buf[4096];
         size_t want = std::string::npos;
         for (;;) {
-          ssize_t n = read(c, buf, sizeof buf);
+          ssize_t n = recv(c, buf, sizeof buf, 0);
           if (n <= 0) break;
           req.append(buf, static_cast<size_t>(n));
           size_t head = req.find("\r\n\r\n");
@@ -70,16 +72,20 @@ struct HttpStandIn {
         { std::lock_guard<std::mutex> lk(mu); requests.push_back(req); }
         std::string out = "HTTP/1.1 " + std::to_string(a2.first) + " X\r\nContent-Type: text/plain\r\nConnection: close\r\n" + extraHeaders + "Content-Length: " +
                           std::to_string(a2.second.size()) + "\r\n\r\n" + a2.second;
-        ssize_t ignored = write(c, out.data(), out.size());
+        ssize_t ignored = send(c, out.data(), out.size(), net::sendFlags());
         (void)ignored;
-        close(c);
+        net::closeFd(c);
       }
     });
     return true;
   }
   ~HttpStandIn() {
     run = false;
+#ifdef _WIN32
+    if (fd >= 0) net::closeFd(fd);   // ends the accept() that waits on it
+#else
     if (fd >= 0) { shutdown(fd, SHUT_RDWR); close(fd); }
+#endif
     if (thread.joinable()) thread.join();
   }
   std::string url() const { return "http://127.0.0.1:" + std::to_string(port); }
@@ -370,26 +376,35 @@ int main() {
 
   // ----------------------------------------------- running a program
   {
+#ifdef _WIN32
+    const std::vector<std::string> sayAndFail{"cmd", "/c", "echo out& echo err 1>&2& exit 9"};
+    const std::vector<std::string> sleeper{"ping", "-n", "30", "127.0.0.1"};
+    const std::vector<std::string> reader{"cmd", "/c", "set /p x= & echo no-input"};
+#else
+    const std::vector<std::string> sayAndFail{"/bin/sh", "-c", "echo out; echo err >&2; exit 9"};
+    const std::vector<std::string> sleeper{"/bin/sh", "-c", "sleep 30"};
+    const std::vector<std::string> reader{"/bin/sh", "-c", "read x || echo no-input"};
+#endif
     int status = -1;
     std::string out, err;
-    CHECK(runProgram({"/bin/sh", "-c", "echo out; echo err >&2; exit 9"}, 10, status, out, err));
+    CHECK(runProgram(sayAndFail, 10, status, out, err));
     CHECK_EQ(status, 9);
     CHECK(has(out, "out") && has(out, "err"));
     CHECK(!runProgram({"/no/such/gtty-program"}, 10, status, out, err));
     CHECK(has(err, "/no/such/gtty-program"));
     auto t0 = std::chrono::steady_clock::now();
-    CHECK(!runProgram({"/bin/sh", "-c", "sleep 30"}, 1, status, out, err));
+    CHECK(!runProgram(sleeper, 1, status, out, err));
     CHECK(has(err, "did not finish"));
     CHECK(std::chrono::steady_clock::now() - t0 < std::chrono::seconds(5));
     // Told to stop while it runs: ended, and no answer.
     std::atomic<bool> cancel{false};
     std::thread stopper([&] { std::this_thread::sleep_for(std::chrono::milliseconds(300)); cancel = true; });
     t0 = std::chrono::steady_clock::now();
-    CHECK(!runProgram({"/bin/sh", "-c", "sleep 30"}, 60, status, out, err, &cancel));
+    CHECK(!runProgram(sleeper, 60, status, out, err, &cancel));
     stopper.join();
     CHECK(has(err, "stopped"));
     CHECK(std::chrono::steady_clock::now() - t0 < std::chrono::seconds(5));
-    CHECK(runProgram({"/bin/sh", "-c", "read x || echo no-input"}, 10, status, out, err));   // nothing to read: it cannot wait for the keyboard
+    CHECK(runProgram(reader, 10, status, out, err));   // nothing to read: it cannot wait for the keyboard
     CHECK(has(out, "no-input"));
   }
 
@@ -436,6 +451,15 @@ int main() {
   // ----------------------------------------------- LoTW through a stand-in for TQSL
   {
     // Notes its arguments and the file it was given; its exit status is in a file beside it.
+#ifdef _WIN32
+    const fs::path tqsl = dir / "tqsl.cmd";
+    {
+      std::ofstream f(tqsl, std::ios::binary);
+      f << "@echo off\r\nset d=%~dp0\r\nbreak > \"%d%args\"\r\n:next\r\nif \"%~1\"==\"\" goto done\r\n"
+           ">>\"%d%args\" echo %~1\r\nset last=%~1\r\nshift\r\ngoto next\r\n:done\r\n"
+           "copy /y \"%last%\" \"%d%log.adi\" >nul\r\necho signing %last%\r\nset /p s=<\"%d%status\"\r\nexit %s%\r\n";
+    }
+#else
     const fs::path tqsl = dir / "tqsl";
     {
       std::ofstream f(tqsl);
@@ -443,6 +467,7 @@ int main() {
            "echo \"signing $last\"\nexit $(cat \"$d/status\")\n";
     }
     chmod(tqsl.c_str(), 0755);
+#endif
     auto setStatus = [&](int s) { std::ofstream(dir / "status") << s; };
     UploadConfig cfg;
     cfg.myCall = "N0CALL";
@@ -785,9 +810,14 @@ int main() {
 
   // ----------------------------------------------- stopping in the middle of a TQSL run
   {
+#ifdef _WIN32
+    const fs::path slow = dir / "slow-tqsl.cmd";
+    { std::ofstream f(slow, std::ios::binary); f << "@ping -n 30 127.0.0.1 >nul\r\n"; }
+#else
     const fs::path slow = dir / "slow-tqsl";
     { std::ofstream f(slow); f << "#!/bin/sh\nexec sleep 30\n"; }
     chmod(slow.c_str(), 0755);
+#endif
     UploadConfig cfg;
     cfg.myCall = "N0CALL";
     cfg.tqslPath = slow.string();
