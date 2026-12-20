@@ -178,17 +178,19 @@ bool RigControl::setMode(const std::string& mode, int widthHz) {
   return rc == RIG_OK;
 }
 
-bool RigControl::setPtt(bool on) {
+bool RigControl::setPtt(bool on, const std::function<void()>& issued) {
   std::lock_guard<std::mutex> lk(mu_);
   if (ownPttPort_) {
     // Never fall back to the rig: with NET rigctl that would key through whatever
     // rigctld was started with, which is not what was asked for.
     std::string e = pttPortError_;
+    if (pttPort_.isOpen() && issued) issued();
     bool ok = pttPort_.isOpen() && pttPort_.set(on, &e);
     if (ok) state_.ptt = on; else setError(e);
     return ok;
   }
   if (!rig_) return false;
+  if (issued) issued();
   int rc = rig_set_ptt(rig_, RIG_VFO_CURR, on ? RIG_PTT_ON : RIG_PTT_OFF);
   if (rc == RIG_OK) state_.ptt = on; else setError(rigerror2(rc));
   return rc == RIG_OK;
