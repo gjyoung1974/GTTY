@@ -79,7 +79,7 @@ class WidthCheck {
 class RigControl {
  public:
   RigControl();
-  ~RigControl();
+  virtual ~RigControl();
   RigControl(const RigControl&) = delete;
   RigControl& operator=(const RigControl&) = delete;
 
@@ -102,7 +102,11 @@ class RigControl {
   bool setFreq(double hz);
   // mode: Hamlib mode name (RTTY, RTTYR, USB, LSB, PKTUSB ...). width -1 = no change.
   bool setMode(const std::string& mode, int widthHz = -1);
-  bool setPtt(bool on);
+  // `issued`, if given, is called on this thread just before the keying command goes out
+  // (not at all when there is nothing to key). The call itself returns when the backend
+  // has answered, which can be long after the rig keyed: flrig confirms the change with
+  // the rig before it answers.
+  virtual bool setPtt(bool on, const std::function<void()>& issued = {});
   // Receiver filter: passband width in Hz for the current mode (rig_set_mode). True means
   // only that the command went out: a rig that then stays on another width is reported
   // by the poller in RigState::widthRefusedHz.

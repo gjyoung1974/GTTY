@@ -6,6 +6,7 @@
 #include <functional>
 #include <atomic>
 #include <chrono>
+#include <condition_variable>
 #include <mutex>
 #include <string>
 #include <thread>
@@ -40,6 +41,12 @@ struct TxConfig {
   bool oliviaEdgeTones = true;   // Olivia: the two tones at the band edges before and after the text
   int ltrsPreamble = 2;       // LTRS characters before the text
   int pttLeadMs = 100;        // delay between PTT on and first character
+  // How long to wait for the rig backend to confirm PTT once the command has gone out,
+  // before carrying on without the confirmation. A rig answers its own CAT command well
+  // inside this. flrig keys the rig at once and then confirms the change with it before
+  // answering, and with an IC-7600 the audio started a second late (issue #94): all of
+  // it carrier with nothing on it.
+  int pttAckWaitMs = 50;
   // TX monitor for the FSK / CAT keying methods: an AFSK copy of what is being
   // keyed is played on the output device at this level (0 = off).
   float monitorLevel = 0.f;
@@ -97,6 +104,8 @@ class Transmitter : private TxSource {
  private:
   void generate(float* out, size_t n) override;  // TxSource (audio thread)
   void setPtt(bool on);
+  void keyRig();                 // PTT on: returns when the rig is keyed or pttAckWaitMs after the command
+  void joinKeying();             // wait for a keyRig() still with the backend
   // Whether gtty keys PTT at all. A line on a serial port of its own (Preferences → Rig)
   // is always keyed: naming the port is the instruction, and "through the rig" does not
   // describe it. That option decides only about PTT through the rig backend.
@@ -139,6 +148,11 @@ class Transmitter : private TxSource {
   bool cwRequested_ = false;              // ID requested for the end of this transmission
   bool sentText_ = false;                 // something other than the preamble went out
   std::thread cwThread_;
+  std::thread pttThread_;                 // keyRig(): the backend's PTT call, which may dawdle
+  std::mutex pttMu_;
+  std::condition_variable pttCv_;
+  bool pttIssued_ = false;                // the command has gone out (pttMu_)
+  bool pttDone_ = true;                   // the backend has answered (pttMu_)
   std::chrono::steady_clock::time_point txStart_;
   std::chrono::steady_clock::time_point lastTxActivity_;
   std::chrono::steady_clock::time_point drainedAt_{};  // when the queue was first seen empty while stopping
