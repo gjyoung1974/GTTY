@@ -91,6 +91,46 @@ The `deb` job runs `lintian` on each package and fails on an error or a warning;
 
 Locally: `cd build && cpack -G DEB` makes a `.deb`; `packaging/build-appimage.sh` makes an AppImage.
 
+## Windows (experimental)
+
+gtty builds for 64-bit Windows 10 and 11 with MinGW-w64, either in an MSYS2 UCRT64 shell
+or cross-compiled from Linux. It is experimental: nobody has yet transmitted with it, and
+the serial code in particular (FSK keying, PTT) has been run only as far as Wine goes.
+There is no Windows package in a release; the `windows` CI job builds one on every push
+and keeps the `.zip` and the installer as artifacts of the run.
+
+What differs from Linux and macOS is kept in a few places:
+
+- `src/core/net/socket_compat.h`: Winsock in place of BSD sockets. The network code
+  calls `net::closeFd()`, `net::pollFds()` and `net::lastError()`, which are `close()`,
+  `poll()` and `errno` everywhere else.
+- `src/core/rig/*_win.cpp`: the serial ports, in files of their own beside the POSIX
+  ones. A change to the keying loops in `fsk_keyer.cpp` has to be made in
+  `fsk_keyer_win.cpp` too. Windows opens a COM port for one user at a time, so
+  `serial_win.cpp` shares one handle between the keyer, the PTT line and the decode port.
+- `src/core/log/run_program_win.cpp` (starting TQSL) and `src/gui/secret_store_win.cpp`
+  (the Credential Manager).
+
+From Linux (Debian 13 or Ubuntu 24.04 and later):
+
+```
+sudo apt install g++-mingw-w64-ucrt64 zstd zip nsis wine
+packaging/fetch-win-sysroot.py        # MSYS2's builds of the libraries, into ~/.cache/gtty/win-sysroot
+packaging/build-win-hamlib.sh         # Hamlib, which MSYS2 does not package
+cmake -S . -B build-win -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_TOOLCHAIN_FILE=cmake/toolchain-mingw-ucrt64.cmake
+cmake --build build-win
+ctest --test-dir build-win            # under Wine
+packaging/build-winzip.sh             # build-win/gtty-<version>-windows-x64.zip
+packaging/build-wininstaller.sh       # ...-setup.exe (NSIS, unsigned)
+```
+
+If the linker says that `libstdc++.a` has no index, the distribution's package was made
+without one: `sudo x86_64-w64-mingw32ucrt-ranlib $(dirname $(x86_64-w64-mingw32ucrt-g++ -print-file-name=libstdc++.a))/*.a`,
+once. The serial-port tests need pseudo-terminals and are left out of a Windows build.
+
+In MSYS2, install the packages the `windows` job in `.github/workflows/build.yml` lists,
+then the same commands without the toolchain file and without `fetch-win-sysroot.py`.
+
 ## Version numbers
 
 No version number is written in the sources. Every build takes its version from git (`cmake/GttyVersion.cmake`) and reports it in the About dialog, `gtty --version`, `gtty-cli --version`, the XML-RPC `fldigi.version` call, the WSJT-X heartbeat sent to GridTracker, both man pages, the package version and the AppStream metadata:
