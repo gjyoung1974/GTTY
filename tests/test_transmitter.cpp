@@ -3,6 +3,8 @@
 // abort, dropping what is queued, Tune and its time-out, the CW ID, and the PTT events
 // around all of them. No sound device and no rig: the audio is pulled here.
 // (The audio modes are covered in test_olivia, PTT lines in test_ptt.)
+// The last part keys Hamlib's dummy rig, made slow to answer as flrig can be.
+#include <atomic>
 #include <chrono>
 #include <cmath>
 #include <string>
@@ -63,6 +65,19 @@ double toneHz(const std::vector<float>& x, size_t from, size_t to, double fs) {
     if ((x[i - 1] < 0) != (x[i] < 0)) ++crossings;
   return crossings * fs / (2.0 * static_cast<double>(to - from));
 }
+
+// Hamlib's dummy rig behind a backend that keys at once and answers `answerMs` later,
+// as flrig does while it confirms the change with the rig.
+struct SlowRig : RigControl {
+  int answerMs = 0;
+  std::atomic<int> answers{0};
+  bool setPtt(bool on, const std::function<void()>& issued = {}) override {
+    bool ok = RigControl::setPtt(on, issued);
+    if (on) std::this_thread::sleep_for(std::chrono::milliseconds(answerMs));
+    ++answers;
+    return ok;
+  }
+};
 
 float peakOf(const std::vector<float>& x) {
   float p = 0;
@@ -309,6 +324,59 @@ int main() {
     std::string err;
     CHECK(!tx.configure(tc, RttyParams{}, err));
     CHECK(err.find("/dev/gtty-no-such-port") != std::string::npos);
+  }
+
+  // ----------------------------------------------- a rig backend slow to confirm PTT
+  // The rig is keyed when the command goes out. What the backend does before it answers
+  // must not hold the audio back: that is carrier with nothing on it.
+  {
+    using clock = std::chrono::steady_clock;
+    using std::chrono::milliseconds;
+    SlowRig rig;
+    RigConfig rc;
+    rc.enabled = true;
+    rc.model = 1;
+    std::string err;
+    CHECK(rig.open(rc, err));
+    AudioEngine engine;
+    EventQueue events;
+    Transmitter tx(&engine, &rig, &events);
+    TxConfig tc;
+    tc.pttLeadMs = 0;
+    CHECK(tx.configure(tc, p, err));
+    std::vector<float> buf(480);
+
+    rig.answerMs = 2000;
+    auto t0 = clock::now();
+    tx.startTx();
+    CHECK(clock::now() - t0 < milliseconds(1000));
+    CHECK_EQ(rig.answers.load(), 0);          // the backend has not answered yet
+    CHECK(rig.state().ptt);                    // and the rig is keyed
+    CHECK(engine.txSource() != nullptr);
+    if (engine.txSource()) {
+      engine.txSource()->generate(buf.data(), buf.size());
+      CHECK(peakOf(buf) > 0.1f);               // the preamble is going out
+    }
+    // PTT off waits for the answer to PTT on: the two reach the rig in that order.
+    tx.abortTx();
+    CHECK_EQ(rig.answers.load(), 2);
+    CHECK(clock::now() - t0 >= milliseconds(2000));
+    CHECK(!rig.state().ptt);
+
+    // A backend that answers promptly is waited for, as before.
+    rig.answerMs = 10;
+    rig.answers = 0;
+    tx.startTx();
+    CHECK_EQ(rig.answers.load(), 1);
+    CHECK(rig.state().ptt);
+    tx.abortTx();
+    CHECK(!rig.state().ptt);
+    bool failed = false;
+    Event e;
+    while (events.pop(e))
+      if (auto* m = std::get_if<MessageEvent>(&e)) failed = failed || m->text.find("PTT failed") != std::string::npos;
+    CHECK(!failed);
+    rig.close();
   }
 
   TEST_MAIN_END();
