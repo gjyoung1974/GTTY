@@ -2,12 +2,6 @@
 // shims in socket_compat.h (close-on-exec, non-blocking, SIGPIPE suppression)
 // and the XML-RPC server's accept/serve path. The rest of the XML-RPC tests
 // only cover parsing and serialization.
-#include <arpa/inet.h>
-#include <fcntl.h>
-#include <netinet/in.h>
-#include <poll.h>
-#include <unistd.h>
-
 #include <chrono>
 #include <string>
 #include <thread>
@@ -28,7 +22,7 @@ int connectLoopback(uint16_t port) {
   sa.sin_family = AF_INET;
   sa.sin_port = htons(port);
   inet_pton(AF_INET, "127.0.0.1", &sa.sin_addr);
-  if (::connect(fd, reinterpret_cast<sockaddr*>(&sa), sizeof sa) < 0) { ::close(fd); return -1; }
+  if (::connect(fd, reinterpret_cast<sockaddr*>(&sa), sizeof sa) < 0) { net::closeFd(fd); return -1; }
   return fd;
 }
 
@@ -40,16 +34,23 @@ int main() {
     int fd = net::socketFd(AF_INET, SOCK_STREAM, 0);
     CHECK(fd >= 0);
     if (fd >= 0) {
+#ifndef _WIN32   // Windows has neither flag to read back
       CHECK((::fcntl(fd, F_GETFD) & FD_CLOEXEC) != 0);
       CHECK((::fcntl(fd, F_GETFL) & O_NONBLOCK) == 0);  // not requested
-      ::close(fd);
+#endif
+      net::closeFd(fd);
     }
     int nb = net::socketFd(AF_INET, SOCK_DGRAM, 0, /*nonblock=*/true);
     CHECK(nb >= 0);
     if (nb >= 0) {
+#ifndef _WIN32
       CHECK((::fcntl(nb, F_GETFD) & FD_CLOEXEC) != 0);
       CHECK((::fcntl(nb, F_GETFL) & O_NONBLOCK) != 0);
-      ::close(nb);
+#else
+      char byte;
+      CHECK(::recv(nb, &byte, 1, 0) < 0 && net::lastError() == EWOULDBLOCK);   // it does not wait
+#endif
+      net::closeFd(nb);
     }
   }
 
@@ -94,8 +95,8 @@ int main() {
     std::string resp;
     char buf[2048];
     for (int i = 0; i < 100; ++i) {
-      pollfd p{fd, POLLIN, 0};
-      if (::poll(&p, 1, 100) <= 0) continue;
+      pollfd p = net::pollEntry(fd, POLLIN);
+      if (net::pollFds(&p, 1, 100) <= 0) continue;
       ssize_t n = ::recv(fd, buf, sizeof buf, 0);
       if (n <= 0) break;
       resp.append(buf, static_cast<size_t>(n));
@@ -104,7 +105,7 @@ int main() {
     CHECK(resp.find("200 OK") != std::string::npos);
     CHECK(resp.find("got:CQ DE N0CALL") != std::string::npos);
     CHECK_EQ(server.requestCount(), static_cast<uint64_t>(1));
-    ::close(fd);
+    net::closeFd(fd);
   }
 
   // ---------------- two programs at once. One keeps its connection open between
@@ -124,8 +125,8 @@ int main() {
       auto end = std::chrono::steady_clock::now() + std::chrono::milliseconds(ms);
       if (closed) *closed = false;
       while (std::chrono::steady_clock::now() < end) {
-        pollfd p{s, POLLIN, 0};
-        if (::poll(&p, 1, 20) <= 0) continue;
+        pollfd p = net::pollEntry(s, POLLIN);
+        if (net::pollFds(&p, 1, 20) <= 0) continue;
         ssize_t n = ::recv(s, buf, sizeof buf, 0);
         if (n <= 0) { if (closed) *closed = true; break; }
         resp.append(buf, static_cast<size_t>(n));
@@ -151,7 +152,7 @@ int main() {
     CHECK(resp.find("14080.5") != std::string::npos);
     CHECK(closed);                                   // HTTP/1.0: closed once answered
     CHECK(took < std::chrono::milliseconds(1000));   // not held up by the idle connection
-    ::close(once);
+    net::closeFd(once);
 
     // The kept connection still works, also for two requests sent back to back.
     std::string two = r1 + r1;
@@ -159,7 +160,7 @@ int main() {
     std::string both = readReply(keep, nullptr, 500, nullptr);
     size_t first = both.find("</methodResponse>");
     CHECK(first != std::string::npos && both.find("</methodResponse>", first + 1) != std::string::npos);
-    ::close(keep);
+    net::closeFd(keep);
     CHECK_EQ(server.requestCount(), static_cast<uint64_t>(5));
   }
 
@@ -177,7 +178,7 @@ int main() {
       if (n <= 0) break;  // EPIPE/ECONNRESET reported, not signaled: what we want
       std::this_thread::sleep_for(std::chrono::milliseconds(1));
     }
-    ::close(dead);
+    net::closeFd(dead);
   }
   std::printf("survived writing to a closed peer\n");
 

@@ -2,12 +2,6 @@
 
 #include "core/net/socket_compat.h"
 
-#include <arpa/inet.h>
-#include <netdb.h>
-#include <netinet/in.h>
-#include <sys/socket.h>
-#include <unistd.h>
-
 #include <cstring>
 #include <ctime>
 
@@ -216,17 +210,18 @@ bool WsjtxUdpClient::open(const std::string& host, uint16_t port, const std::str
   hints.ai_family = AF_UNSPEC;
   hints.ai_socktype = SOCK_DGRAM;
   addrinfo* res = nullptr;
+  net::init();
   int rc = getaddrinfo(host.c_str(), std::to_string(port).c_str(), &hints, &res);
   if (rc != 0 || !res) { err = std::string("resolve ") + host + ": " + gai_strerror(rc); return false; }
   fd_ = net::socketFd(res->ai_family, SOCK_DGRAM, 0, /*nonblock=*/true);
-  if (fd_ < 0) { err = strerror(errno); freeaddrinfo(res); return false; }
+  if (fd_ < 0) { err = strerror(net::lastError()); freeaddrinfo(res); return false; }
   dest_.assign(reinterpret_cast<uint8_t*>(res->ai_addr), reinterpret_cast<uint8_t*>(res->ai_addr) + res->ai_addrlen);
   // Multicast destinations (GridTracker can listen on 224.0.0.x): set TTL 1.
   if (res->ai_family == AF_INET) {
     auto* sin = reinterpret_cast<sockaddr_in*>(res->ai_addr);
     if ((ntohl(sin->sin_addr.s_addr) >> 28) == 0xE) {
       unsigned char ttl = 1;
-      setsockopt(fd_, IPPROTO_IP, IP_MULTICAST_TTL, &ttl, sizeof ttl);
+      setsockopt(fd_, IPPROTO_IP, IP_MULTICAST_TTL, reinterpret_cast<const char*>(&ttl), sizeof ttl);
     }
   }
   freeaddrinfo(res);
@@ -234,12 +229,12 @@ bool WsjtxUdpClient::open(const std::string& host, uint16_t port, const std::str
 }
 
 void WsjtxUdpClient::close() {
-  if (fd_ >= 0) { ::close(fd_); fd_ = -1; }
+  if (fd_ >= 0) { net::closeFd(fd_); fd_ = -1; }
 }
 
 bool WsjtxUdpClient::send(const std::vector<uint8_t>& datagram) {
   if (fd_ < 0) return false;
-  ssize_t n = ::sendto(fd_, datagram.data(), datagram.size(), 0,
+  ssize_t n = ::sendto(fd_, reinterpret_cast<const char*>(datagram.data()), datagram.size(), 0,
                        reinterpret_cast<const sockaddr*>(dest_.data()), static_cast<socklen_t>(dest_.size()));
   return n == static_cast<ssize_t>(datagram.size());
 }
@@ -248,7 +243,7 @@ void WsjtxUdpClient::poll() {
   if (fd_ < 0) return;
   uint8_t buf[65536];
   for (int i = 0; i < 32; ++i) {
-    ssize_t n = ::recv(fd_, buf, sizeof buf, 0);
+    ssize_t n = ::recv(fd_, reinterpret_cast<char*>(buf), sizeof buf, 0);
     if (n <= 0) break;
     wsjtx::Incoming in;
     if (wsjtx::decodeIncoming(buf, static_cast<size_t>(n), in) && onIncoming) onIncoming(in);

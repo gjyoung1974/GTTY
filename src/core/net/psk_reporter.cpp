@@ -1,9 +1,5 @@
 #include "core/net/psk_reporter.h"
 
-#include <netdb.h>
-#include <sys/socket.h>
-#include <unistd.h>
-
 #include <algorithm>
 #include <cerrno>
 #include <cmath>
@@ -131,7 +127,7 @@ std::vector<std::vector<uint8_t>> encode(const PskReceiverInfo& rx, const std::v
 }  // namespace pskreporter
 
 PskReporter::Net::~Net() {
-  if (fd >= 0) ::close(fd);
+  if (fd >= 0) gtty::net::closeFd(fd);
 }
 
 PskReporter::~PskReporter() = default;
@@ -164,7 +160,7 @@ bool PskReporter::open(const PskReceiverInfo& rx, std::string& err, const std::s
     if (!net) return false;
     std::lock_guard<std::mutex> lock(net->mu);
     if (net->fd < 0) return false;
-    ssize_t n = ::sendto(net->fd, d.data(), d.size(), 0, reinterpret_cast<const sockaddr*>(net->dest.data()),
+    ssize_t n = ::sendto(net->fd, reinterpret_cast<const char*>(d.data()), d.size(), 0, reinterpret_cast<const sockaddr*>(net->dest.data()),
                          static_cast<socklen_t>(net->dest.size()));
     return n == static_cast<ssize_t>(d.size());
   };
@@ -185,12 +181,13 @@ void PskReporter::resolve(uint32_t nowUnix) {
     hints.ai_family = AF_UNSPEC;
     hints.ai_socktype = SOCK_DGRAM;
     addrinfo* res = nullptr;
+    gtty::net::init();
     int rc = getaddrinfo(host.c_str(), std::to_string(port).c_str(), &hints, &res);
     std::lock_guard<std::mutex> lock(net->mu);
     net->busy = false;
     if (rc != 0 || !res) { net->err = "resolve " + host + ": " + gai_strerror(rc); return; }
     int fd = gtty::net::socketFd(res->ai_family, SOCK_DGRAM, 0, /*nonblock=*/true);
-    if (fd < 0) { net->err = strerror(errno); freeaddrinfo(res); return; }
+    if (fd < 0) { net->err = strerror(gtty::net::lastError()); freeaddrinfo(res); return; }
     net->fd = fd;
     net->dest.assign(reinterpret_cast<uint8_t*>(res->ai_addr),
                      reinterpret_cast<uint8_t*>(res->ai_addr) + res->ai_addrlen);

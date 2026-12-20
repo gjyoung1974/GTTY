@@ -3,13 +3,6 @@
 #include "core/log/callsign.h"
 #include "core/net/socket_compat.h"
 
-#include <arpa/inet.h>
-#include <fcntl.h>
-#include <netinet/in.h>
-#include <poll.h>
-#include <sys/socket.h>
-#include <unistd.h>
-
 #include <algorithm>
 #include <cctype>
 #include <cerrno>
@@ -138,21 +131,20 @@ bool SpotServer::start(const std::string& bindAddr, uint16_t port, const std::st
   stop();
   spotter_ = upper(spotter.empty() ? std::string("GTTY") : spotter) + "-#";
   fd_ = net::socketFd(AF_INET, SOCK_STREAM, 0, /*nonblock=*/true);
-  if (fd_ < 0) { err = std::strerror(errno); return false; }
-  int one = 1;
-  setsockopt(fd_, SOL_SOCKET, SO_REUSEADDR, &one, sizeof one);
+  if (fd_ < 0) { err = std::strerror(net::lastError()); return false; }
+  net::reuseAddr(fd_);
   sockaddr_in sa{};
   sa.sin_family = AF_INET;
   sa.sin_port = htons(port);
   if (inet_pton(AF_INET, bindAddr.empty() ? "127.0.0.1" : bindAddr.c_str(), &sa.sin_addr) != 1) {
     err = "bad bind address " + bindAddr;
-    ::close(fd_); fd_ = -1; return false;
+    net::closeFd(fd_); fd_ = -1; return false;
   }
   if (::bind(fd_, reinterpret_cast<sockaddr*>(&sa), sizeof sa) < 0) {
-    err = std::string("bind ") + bindAddr + ":" + std::to_string(port) + ": " + std::strerror(errno);
-    ::close(fd_); fd_ = -1; return false;
+    err = std::string("bind ") + bindAddr + ":" + std::to_string(port) + ": " + std::strerror(net::lastError());
+    net::closeFd(fd_); fd_ = -1; return false;
   }
-  if (::listen(fd_, 8) < 0) { err = std::strerror(errno); ::close(fd_); fd_ = -1; return false; }
+  if (::listen(fd_, 8) < 0) { err = std::strerror(net::lastError()); net::closeFd(fd_); fd_ = -1; return false; }
   run_ = true;
   thread_ = std::thread([this] { loop(); });
   return true;
@@ -161,7 +153,7 @@ bool SpotServer::start(const std::string& bindAddr, uint16_t port, const std::st
 void SpotServer::stop() {
   run_ = false;
   if (thread_.joinable()) thread_.join();
-  if (fd_ >= 0) { ::close(fd_); fd_ = -1; }
+  if (fd_ >= 0) { net::closeFd(fd_); fd_ = -1; }
   clients_ = 0;
   std::lock_guard<std::mutex> lk(mu_);
   pending_.clear();
@@ -178,7 +170,7 @@ void SpotServer::flush(Client& c) {
   while (!c.out.empty()) {
     ssize_t n = ::send(c.fd, c.out.data(), c.out.size(), net::sendFlags());
     if (n > 0) { c.out.erase(0, static_cast<size_t>(n)); continue; }
-    if (n < 0 && (errno == EAGAIN || errno == EWOULDBLOCK)) {
+    if (n < 0 && (net::lastError() == EAGAIN || net::lastError() == EWOULDBLOCK)) {
       if (c.out.size() > kMaxBacklog) c.closing = true;
       return;
     }
@@ -214,20 +206,18 @@ void SpotServer::loop() {
   std::vector<Client> clients;
   while (run_) {
     std::vector<pollfd> pfds;
-    pfds.push_back({fd_, POLLIN, 0});
-    for (const auto& c : clients) pfds.push_back({c.fd, static_cast<short>(POLLIN | (c.out.empty() ? 0 : POLLOUT)), 0});
-    int r = ::poll(pfds.data(), pfds.size(), 100);
-    if (r < 0 && errno != EINTR) break;
+    pfds.push_back(net::pollEntry(fd_, POLLIN));
+    for (const auto& c : clients) pfds.push_back(net::pollEntry(c.fd, static_cast<short>(POLLIN | (c.out.empty() ? 0 : POLLOUT))));
+    int r = net::pollFds(pfds.data(), pfds.size(), 100);
+    if (r < 0 && net::lastError() != EINTR) break;
 
     if (r > 0 && (pfds[0].revents & POLLIN)) {
       int fd = ::accept(fd_, nullptr, nullptr);
       if (fd >= 0) {
         if (clients.size() >= kMaxClients) {
-          ::close(fd);
+          net::closeFd(fd);
         } else {
-          net::noSigPipe(fd);
-          ::fcntl(fd, F_SETFD, FD_CLOEXEC);
-          ::fcntl(fd, F_SETFL, ::fcntl(fd, F_GETFL) | O_NONBLOCK);
+          net::prepareAccepted(fd);
           Client c;
           c.fd = fd;
           c.out = "gtty skimmer spot feed\r\nlogin: ";
@@ -238,12 +228,12 @@ void SpotServer::loop() {
 
     for (size_t i = 0; r > 0 && i + 1 < pfds.size() && i < clients.size(); ++i) {
       Client& c = clients[i];
-      if (pfds[i + 1].fd != c.fd) continue;
+      if (net::pollFdOf(pfds[i + 1]) != c.fd) continue;
       if (pfds[i + 1].revents & (POLLERR | POLLHUP | POLLNVAL)) c.closing = true;
       if (!(pfds[i + 1].revents & POLLIN)) continue;
       char tmp[1024];
       ssize_t n = ::recv(c.fd, tmp, sizeof tmp, 0);
-      if (n == 0 || (n < 0 && errno != EAGAIN && errno != EWOULDBLOCK)) { c.closing = true; c.out.clear(); continue; }
+      if (n == 0 || (n < 0 && net::lastError() != EAGAIN && net::lastError() != EWOULDBLOCK)) { c.closing = true; c.out.clear(); continue; }
       for (ssize_t k = 0; k < n; ++k) {
         unsigned char ch = static_cast<unsigned char>(tmp[k]);
         if (ch == '\n') { onLine(c, c.in); c.in.clear(); }
@@ -267,12 +257,12 @@ void SpotServer::loop() {
 
     for (auto& c : clients) flush(c);
     for (auto it = clients.begin(); it != clients.end();) {
-      if (it->closing) { ::close(it->fd); it = clients.erase(it); }
+      if (it->closing) { net::closeFd(it->fd); it = clients.erase(it); }
       else ++it;
     }
     clients_ = clients.size();
   }
-  for (auto& c : clients) ::close(c.fd);
+  for (auto& c : clients) net::closeFd(c.fd);
   clients_ = 0;
 }
 

@@ -2,11 +2,6 @@
 // Xlog 2.0.25's tcp_client_activity_7311() does: one read of at most 1024
 // bytes, then the connection is closed; the record is split on '\1' and each
 // field on its first ':'.
-#include <arpa/inet.h>
-#include <netinet/in.h>
-#include <poll.h>
-#include <unistd.h>
-
 #include <atomic>
 #include <chrono>
 #include <map>
@@ -48,8 +43,7 @@ struct FakeXlog {
 
   bool start() {
     fd = net::socketFd(AF_INET, SOCK_STREAM, 0);
-    int one = 1;
-    setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &one, sizeof one);
+    net::reuseAddr(fd);
     for (uint16_t p = 17311; p < 17331; ++p) {
       sockaddr_in sa{};
       sa.sin_family = AF_INET;
@@ -64,16 +58,16 @@ struct FakeXlog {
   void stop() {
     run = false;
     if (thread.joinable()) thread.join();
-    if (fd >= 0) ::close(fd);
+    if (fd >= 0) net::closeFd(fd);
   }
   void loop() {
     while (run) {
-      pollfd p{fd, POLLIN, 0};
-      if (::poll(&p, 1, 50) <= 0) continue;
+      pollfd p = net::pollEntry(fd, POLLIN);
+      if (net::pollFds(&p, 1, 50) <= 0) continue;
       int c = ::accept(fd, nullptr, nullptr);
       if (c < 0) continue;
-      pollfd cp{c, POLLIN, 0};
-      if (::poll(&cp, 1, 2000) > 0) {
+      pollfd cp = net::pollEntry(c, POLLIN);
+      if (net::pollFds(&cp, 1, 2000) > 0) {
         std::this_thread::sleep_for(std::chrono::milliseconds(30));
         char buf[1024];
         ssize_t n = ::recv(c, buf, sizeof buf, 0);
@@ -82,7 +76,7 @@ struct FakeXlog {
           records.emplace_back(buf, static_cast<size_t>(n));
         }
       }
-      ::close(c);
+      net::closeFd(c);
     }
   }
 };
