@@ -1,8 +1,6 @@
 // PSK Reporter client: the IPFIX datagram layout from pskreporter.info/pskdev.html,
 // splitting into datagrams, and the reporter's de-duplication and pacing.
-#include <netinet/in.h>
-#include <sys/socket.h>
-#include <unistd.h>
+#include "core/net/socket_compat.h"
 
 #include <chrono>
 #include <cstdint>
@@ -162,15 +160,20 @@ int main() {
 
   // ------------------------------------------ over UDP, resolved in the background
   {
-    int srv = ::socket(AF_INET, SOCK_DGRAM, 0);
+    int srv = net::socketFd(AF_INET, SOCK_DGRAM, 0);
     sockaddr_in a{};
     a.sin_family = AF_INET;
     a.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
     CHECK(::bind(srv, reinterpret_cast<sockaddr*>(&a), sizeof a) == 0);
     socklen_t len = sizeof a;
     ::getsockname(srv, reinterpret_cast<sockaddr*>(&a), &len);
+#ifdef _WIN32
+    DWORD tv = 2000;   // milliseconds here
+    ::setsockopt(srv, SOL_SOCKET, SO_RCVTIMEO, reinterpret_cast<const char*>(&tv), sizeof tv);
+#else
     timeval tv{2, 0};
     ::setsockopt(srv, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof tv);
+#endif
 
     PskReporter r;
     std::string err;
@@ -182,7 +185,7 @@ int main() {
     }
     CHECK_EQ(r.pending(), size_t(0));
     std::vector<uint8_t> buf(2048);
-    ssize_t n = ::recv(srv, buf.data(), buf.size(), 0);
+    ssize_t n = ::recv(srv, reinterpret_cast<char*>(buf.data()), buf.size(), 0);
     CHECK(n > 16);
     if (n > 16) {
       buf.resize(static_cast<size_t>(n));
@@ -190,7 +193,7 @@ int main() {
       CHECK_EQ(sets(buf).size(), size_t(4));
     }
     r.close(1700000002);
-    ::close(srv);
+    net::closeFd(srv);
   }
 
   TEST_MAIN_END();
