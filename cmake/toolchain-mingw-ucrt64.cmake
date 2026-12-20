@@ -1,0 +1,54 @@
+# Cross-compiling gtty for 64-bit Windows from Linux (experimental):
+#
+#   packaging/fetch-win-sysroot.py          MSYS2's builds of the libraries
+#   packaging/build-win-hamlib.sh           Hamlib, which MSYS2 does not package
+#   cmake -S . -B build-win -G Ninja -DCMAKE_TOOLCHAIN_FILE=cmake/toolchain-mingw-ucrt64.cmake
+#   cmake --build build-win
+#   ctest --test-dir build-win              under Wine, when it is installed
+#
+# The compiler is Debian's and Ubuntu's g++-mingw-w64-ucrt64. WIN_SYSROOT (the
+# environment variable, or -DWIN_SYSROOT=) names the libraries' directory, by default
+# ~/.cache/gtty/win-sysroot; WIN_CROSS another compiler prefix.
+set(CMAKE_SYSTEM_NAME Windows)
+set(CMAKE_SYSTEM_PROCESSOR x86_64)
+
+if(NOT WIN_SYSROOT)
+  if(DEFINED ENV{WIN_SYSROOT})
+    set(WIN_SYSROOT "$ENV{WIN_SYSROOT}")
+  else()
+    set(WIN_SYSROOT "$ENV{HOME}/.cache/gtty/win-sysroot")
+  endif()
+endif()
+if(NOT WIN_CROSS)
+  if(DEFINED ENV{WIN_CROSS})
+    set(WIN_CROSS "$ENV{WIN_CROSS}")
+  else()
+    set(WIN_CROSS x86_64-w64-mingw32ucrt-)
+  endif()
+endif()
+set(WIN_SYSROOT "${WIN_SYSROOT}" CACHE PATH "MSYS2 UCRT64 libraries (packaging/fetch-win-sysroot.py)")
+set(WIN_CROSS "${WIN_CROSS}" CACHE STRING "Prefix of the cross compiler's programs")
+# try_compile() projects read this file again, without the cache
+list(APPEND CMAKE_TRY_COMPILE_PLATFORM_VARIABLES WIN_SYSROOT WIN_CROSS)
+
+set(CMAKE_C_COMPILER ${WIN_CROSS}gcc)
+set(CMAKE_CXX_COMPILER ${WIN_CROSS}g++)
+set(CMAKE_RC_COMPILER ${WIN_CROSS}windres)
+
+set(CMAKE_FIND_ROOT_PATH ${WIN_SYSROOT}/ucrt64)
+set(CMAKE_FIND_ROOT_PATH_MODE_PROGRAM NEVER)
+set(CMAKE_FIND_ROOT_PATH_MODE_LIBRARY ONLY)
+set(CMAKE_FIND_ROOT_PATH_MODE_INCLUDE ONLY)
+set(CMAKE_FIND_ROOT_PATH_MODE_PACKAGE ONLY)
+
+# pkg-config answers for the sysroot only: its .pc files say prefix=/ucrt64.
+set(ENV{PKG_CONFIG_SYSROOT_DIR} "${WIN_SYSROOT}")
+set(ENV{PKG_CONFIG_LIBDIR} "${WIN_SYSROOT}/ucrt64/lib/pkgconfig:${WIN_SYSROOT}/ucrt64/share/pkgconfig")
+set(ENV{PKG_CONFIG_PATH} "")
+
+# The tests are Windows programs: ctest runs them through Wine, which finds the DLLs
+# through WINEPATH (set per test in tests/CMakeLists.txt).
+find_program(WINE_EXECUTABLE wine)
+if(WINE_EXECUTABLE)
+  set(CMAKE_CROSSCOMPILING_EMULATOR ${WINE_EXECUTABLE})
+endif()
