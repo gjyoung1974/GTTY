@@ -63,6 +63,12 @@ bool FskKeyer::open(const std::string& device, Method m, const RttyParams& p, bo
   if (fd_ < 0) { err = std::string("open ") + device + ": " + strerror(errno); return false; }
   int flags = fcntl(fd_, F_GETFL);
   fcntl(fd_, F_SETFL, flags & ~O_NONBLOCK);
+  // Opening a serial port asserts DTR and RTS. Let go of both: the line that does
+  // not key FSK may be the rig's PTT input (Yaesu RPTT SELECT = RTS), and left
+  // asserted it holds the transmitter keyed for as long as the port is open.
+  // Not an error where the device has no modem lines (a pty in the tests).
+  int both = TIOCM_DTR | TIOCM_RTS;
+  ioctl(fd_, TIOCMBIC, &both);
   if (method_ == Method::Uart) {
     if (!configureUart(err)) { ::close(fd_); fd_ = -1; return false; }
   } else {

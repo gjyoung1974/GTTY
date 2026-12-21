@@ -118,5 +118,23 @@ int main() {
     for (int i = 0; i < 3; ++i) CHECK_EQ(out[i], mono[i]);
   }
 
+  // An input that opened but brings no audio (issue #91: an aggregate device whose waterfall
+  // stayed black with no message).
+  {
+    auto is = [](InputHealth a, InputHealth b) { return a == b; };
+    // Too soon to tell, even with nothing yet.
+    CHECK(is(inputHealth(0, false, 48000, 1.0), InputHealth::Waiting));
+    // Any sample other than zero settles it, early or late.
+    CHECK(is(inputHealth(4800, true, 48000, 0.1), InputHealth::Ok));
+    CHECK(is(inputHealth(10, true, 48000, 10), InputHealth::Ok));
+    // No frames, or a trickle, after 3 s.
+    CHECK(is(inputHealth(0, false, 48000, 3), InputHealth::NoData));
+    CHECK(is(inputHealth(10000, false, 48000, 3), InputHealth::NoData));
+    // Frames at the full rate, all zero: what macOS feeds an app without microphone access.
+    CHECK(is(inputHealth(144000, false, 48000, 3), InputHealth::DigitalSilence));
+    // No rate known: don't guess.
+    CHECK(is(inputHealth(0, false, 0, 5), InputHealth::Waiting));
+  }
+
   TEST_MAIN_END();
 }

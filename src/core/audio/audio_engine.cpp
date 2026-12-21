@@ -14,6 +14,9 @@
 #include <string>
 #include <tuple>
 
+#ifdef __APPLE__
+#include <CoreAudio/CoreAudio.h>
+#endif
 #ifdef GTTY_HAVE_ALSA
 #include <alsa/asoundlib.h>
 #endif
@@ -27,7 +30,26 @@ namespace {
 std::mutex g_paMutex;
 bool g_paUp = false;
 std::atomic<int> g_openStreams{0};  // across every AudioEngine; rescanDevices() waits for none
+std::atomic<uint64_t> g_deviceChanges{0};  // see AudioEngine::deviceChanges
+#ifdef __APPLE__
+OSStatus onDeviceListChanged(AudioObjectID, UInt32, const AudioObjectPropertyAddress*, void*) {
+  g_deviceChanges.fetch_add(1);
+  return noErr;
+}
+// Core Audio calls the listener on a thread of its own, for as long as the process lives.
+void watchDeviceList() {
+  static std::once_flag once;
+  std::call_once(once, [] {
+    const AudioObjectPropertyAddress devices = {kAudioHardwarePropertyDevices, kAudioObjectPropertyScopeGlobal,
+                                                kAudioObjectPropertyElementMain};
+    AudioObjectAddPropertyListener(kAudioObjectSystemObject, &devices, onDeviceListChanged, nullptr);
+  });
+}
+#else
+void watchDeviceList() {}
+#endif
 void ensurePa() {
+  watchDeviceList();
   std::lock_guard<std::mutex> lock(g_paMutex);
   if (!g_paUp) g_paUp = Pa_Initialize() == paNoError;
 }
@@ -294,6 +316,13 @@ void spreadToChannel(const float* mono, float* out, unsigned long frames, int ch
   for (unsigned long i = 0; i < frames; ++i) out[i * static_cast<unsigned long>(channels) + static_cast<unsigned long>(pick)] = mono[i];
 }
 
+InputHealth inputHealth(uint64_t frames, bool heard, double rate, double seconds) {
+  if (heard) return InputHealth::Ok;
+  if (seconds < 3 || rate <= 0) return InputHealth::Waiting;
+  if (static_cast<double>(frames) < rate * seconds / 10) return InputHealth::NoData;
+  return InputHealth::DigitalSilence;
+}
+
 AudioEngine::AudioEngine() { ensurePa(); }
 
 AudioEngine::~AudioEngine() {
@@ -391,6 +420,8 @@ bool AudioEngine::rescanDevices() {
 #endif
 }
 
+uint64_t AudioEngine::deviceChanges() { return g_deviceChanges.load(); }
+
 int AudioEngine::defaultInputDevice() { ensurePa(); return Pa_GetDefaultInputDevice(); }
 int AudioEngine::defaultOutputDevice() { ensurePa(); return Pa_GetDefaultOutputDevice(); }
 
@@ -418,6 +449,8 @@ int AudioEngine::inCallback(const void* in, void*, unsigned long frames,
     off += n;
   }
   self->inPeak_.store(peak);
+  self->inFrames_.fetch_add(frames);
+  if (peak > 0) self->inHeard_.store(true);
   return paContinue;
 }
 
@@ -448,6 +481,9 @@ int AudioEngine::outCallback(const void*, void* out, unsigned long frames,
 
 bool AudioEngine::openInput(int device, double sampleRate, int inChannel, std::string& err, const std::string& serverNode) {
   closeInput();
+  inDevice_ = device;
+  inAskedRate_ = sampleRate;
+  inNode_ = serverNode;
   ServerTarget target(device, serverNode, true);
   if (device < 0) device = Pa_GetDefaultInputDevice();
   const PaDeviceInfo* d = Pa_GetDeviceInfo(device);
@@ -474,6 +510,8 @@ bool AudioEngine::openInput(int device, double sampleRate, int inChannel, std::s
   inChannel_ = inChannel;
   scratch_.assign(8192, 0.f);
   overruns_.store(0);
+  inFrames_.store(0);
+  inHeard_.store(false);
   // Receive latency does not matter for RTTY; lost samples do. Asking for the device's
   // "low" latency together with a fixed callback size makes PortAudio adapt a host
   // buffer smaller than one callback block, and on some codecs it then overflows all
@@ -557,6 +595,18 @@ bool AudioEngine::openOutput(int device, double sampleRate, std::string& err, co
   g_openStreams.fetch_add(1);
   outRate_ = sampleRate;
   return true;
+}
+
+bool AudioEngine::inputStopped() const { return in_ && Pa_IsStreamActive(in_) == 0; }
+
+bool AudioEngine::restartInput(std::string& err) {
+  if (!in_) { err = "no input is open"; return false; }
+  Pa_StopStream(in_);   // from "stopped by the callback" to "stopped", which can be started
+  inFrames_.store(0);
+  inHeard_.store(false);
+  if (Pa_StartStream(in_) == paNoError) return true;
+  const std::string node = inNode_;   // openInput assigns inNode_
+  return openInput(inDevice_, inAskedRate_, inChannel_, err, node);
 }
 
 void AudioEngine::closeInput() {
