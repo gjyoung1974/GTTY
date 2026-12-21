@@ -129,6 +129,8 @@ void MainWindow::openAudioStreams() {
   showAudioProblem(problem);
   // Opening is not the same as receiving: watch the input until audio arrives (issue #91).
   inputWarned_ = false;
+  inputRestarts_ = 0;
+  inputRestartedAt_ = 0;
   inputOpenedAt_ = problem.empty() && engine_.inputOpen() ? g_get_monotonic_time() : 0;
 }
 
@@ -800,6 +802,23 @@ void MainWindow::showAudioProblem(const std::string& msg) {
 }
 
 void MainWindow::checkInputHealth() {
+  // An input that stopped by itself is started again, up to three times and a second apart;
+  // after that the banner below reports it (issue #91).
+  const int64_t now = g_get_monotonic_time();
+  if (engine_.inputStopped() && inputRestarts_ < 3 && now - inputRestartedAt_ > G_USEC_PER_SEC) {
+    ++inputRestarts_;
+    inputRestartedAt_ = now;
+    std::string err;
+    if (engine_.restartInput(err)) {
+      inputOpenedAt_ = now;   // watch it again from here
+      inputWarned_ = false;
+    } else {
+      inputOpenedAt_ = 0;
+      showAudioProblem("Audio input " + inputLabel_ + " stopped and could not be started again: " + err +
+                       ". Nothing is being decoded.");
+    }
+    return;
+  }
   if (inputOpenedAt_ == 0) return;
   if (!engine_.inputOpen()) { inputOpenedAt_ = 0; return; }
   const double seconds = static_cast<double>(g_get_monotonic_time() - inputOpenedAt_) / G_USEC_PER_SEC;
