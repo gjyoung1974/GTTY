@@ -95,6 +95,12 @@ class AudioEngine {
   // is not listed until then. Only on macOS, and only while no stream is open anywhere (it
   // restarts PortAudio); returns whether it did. Device indices from before are then stale.
   static bool rescanDevices();
+  // How many times the system's list of sound devices has changed since gtty started (macOS
+  // only; always 0 elsewhere). When a USB sound card drops off the bus and comes back, as a
+  // radio's codec can, macOS gives it a new device id and moves the open streams to another
+  // device without any error: gtty would go on receiving from the laptop's microphone. A
+  // change here is the only sign, so the window reopens the saved devices when it sees one.
+  static uint64_t deviceChanges();
   static int defaultInputDevice();
   static int defaultOutputDevice();
 

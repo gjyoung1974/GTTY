@@ -70,6 +70,15 @@ MainWindow::~MainWindow() {
 // ------------------------------------------------------------- runtime glue
 
 void MainWindow::openAudio() {
+  openAudioStreams();
+  std::string txErr;
+  TxConfig txc = settings_.tx;
+  if (txc.cwIdText.empty()) txc.cwIdText = settings_.myCall;
+  if (!tx_.configure(txc, activeRtty(), txErr)) toast("TX: " + txErr);
+  updateWarnings();
+}
+
+void MainWindow::openAudioStreams() {
   engine_.closeInput();
   engine_.closeOutput();
   // With nothing open, PortAudio can look again for devices added since it started, such as an
@@ -121,11 +130,34 @@ void MainWindow::openAudio() {
   // Opening is not the same as receiving: watch the input until audio arrives (issue #91).
   inputWarned_ = false;
   inputOpenedAt_ = problem.empty() && engine_.inputOpen() ? g_get_monotonic_time() : 0;
-  std::string txErr;
-  TxConfig txc = settings_.tx;
-  if (txc.cwIdText.empty()) txc.cwIdText = settings_.myCall;
-  if (!tx_.configure(txc, activeRtty(), txErr)) toast("TX: " + txErr);
+}
+
+void MainWindow::checkAudioDevices() {
+  const uint64_t n = AudioEngine::deviceChanges();
+  if (n != deviceChangesSeen_) {
+    deviceChangesSeen_ = n;
+    devicesChangedAt_ = g_get_monotonic_time();
+    return;
+  }
+  // A card that re-enumerates leaves the list and comes back: wait until the list has been
+  // still for a moment, and never cut a transmission off.
+  if (devicesChangedAt_ == 0 || g_get_monotonic_time() - devicesChangedAt_ < 1500 * 1000 || tx_.transmitting()) return;
+  const int64_t now = g_get_monotonic_time();
+  devicesChangedAt_ = 0;
+  // A card that drops off the bus each time it is opened would have gtty reopen it forever:
+  // the codec in a Yaesu FT-710 does at 48 kHz with input and output both open. After three
+  // reopenings in 30 s, stop and say so; the next change after a quiet 30 s is acted on again.
+  if (now - reopenWindowAt_ > 30 * G_USEC_PER_SEC) { reopenWindowAt_ = now; reopenCount_ = 0; }
+  if (++reopenCount_ > 3) {
+    if (reopenCount_ == 4)
+      showAudioProblem("The sound card keeps dropping off USB and coming back, so audio was not reopened again. "
+                       "Set the card to 44.1 kHz (Audio MIDI Setup on macOS), then reopen Preferences → Audio.");
+    return;
+  }
+  // The streams only: reopening the keyer and PTT ports as well would toggle their lines.
+  openAudioStreams();
   updateWarnings();
+  toast("Sound devices changed: audio reopened on " + inputLabel_);
 }
 
 void MainWindow::openRadioDecoder() {
@@ -411,6 +443,7 @@ gboolean MainWindow::onTick(gpointer p) {
 
 void MainWindow::poll() {
   tx_.tick();
+  checkAudioDevices();
   checkInputHealth();
   gtTick();
   pskr_.tick(static_cast<uint32_t>(g_get_real_time() / G_USEC_PER_SEC));

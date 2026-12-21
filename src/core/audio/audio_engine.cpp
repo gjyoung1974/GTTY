@@ -14,6 +14,9 @@
 #include <string>
 #include <tuple>
 
+#ifdef __APPLE__
+#include <CoreAudio/CoreAudio.h>
+#endif
 #ifdef GTTY_HAVE_ALSA
 #include <alsa/asoundlib.h>
 #endif
@@ -27,7 +30,26 @@ namespace {
 std::mutex g_paMutex;
 bool g_paUp = false;
 std::atomic<int> g_openStreams{0};  // across every AudioEngine; rescanDevices() waits for none
+std::atomic<uint64_t> g_deviceChanges{0};  // see AudioEngine::deviceChanges
+#ifdef __APPLE__
+OSStatus onDeviceListChanged(AudioObjectID, UInt32, const AudioObjectPropertyAddress*, void*) {
+  g_deviceChanges.fetch_add(1);
+  return noErr;
+}
+// Core Audio calls the listener on a thread of its own, for as long as the process lives.
+void watchDeviceList() {
+  static std::once_flag once;
+  std::call_once(once, [] {
+    const AudioObjectPropertyAddress devices = {kAudioHardwarePropertyDevices, kAudioObjectPropertyScopeGlobal,
+                                                kAudioObjectPropertyElementMain};
+    AudioObjectAddPropertyListener(kAudioObjectSystemObject, &devices, onDeviceListChanged, nullptr);
+  });
+}
+#else
+void watchDeviceList() {}
+#endif
 void ensurePa() {
+  watchDeviceList();
   std::lock_guard<std::mutex> lock(g_paMutex);
   if (!g_paUp) g_paUp = Pa_Initialize() == paNoError;
 }
@@ -397,6 +419,8 @@ bool AudioEngine::rescanDevices() {
   return false;
 #endif
 }
+
+uint64_t AudioEngine::deviceChanges() { return g_deviceChanges.load(); }
 
 int AudioEngine::defaultInputDevice() { ensurePa(); return Pa_GetDefaultInputDevice(); }
 int AudioEngine::defaultOutputDevice() { ensurePa(); return Pa_GetDefaultOutputDevice(); }
