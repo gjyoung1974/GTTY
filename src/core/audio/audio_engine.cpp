@@ -294,6 +294,13 @@ void spreadToChannel(const float* mono, float* out, unsigned long frames, int ch
   for (unsigned long i = 0; i < frames; ++i) out[i * static_cast<unsigned long>(channels) + static_cast<unsigned long>(pick)] = mono[i];
 }
 
+InputHealth inputHealth(uint64_t frames, bool heard, double rate, double seconds) {
+  if (heard) return InputHealth::Ok;
+  if (seconds < 3 || rate <= 0) return InputHealth::Waiting;
+  if (static_cast<double>(frames) < rate * seconds / 10) return InputHealth::NoData;
+  return InputHealth::DigitalSilence;
+}
+
 AudioEngine::AudioEngine() { ensurePa(); }
 
 AudioEngine::~AudioEngine() {
@@ -418,6 +425,8 @@ int AudioEngine::inCallback(const void* in, void*, unsigned long frames,
     off += n;
   }
   self->inPeak_.store(peak);
+  self->inFrames_.fetch_add(frames);
+  if (peak > 0) self->inHeard_.store(true);
   return paContinue;
 }
 
@@ -474,6 +483,8 @@ bool AudioEngine::openInput(int device, double sampleRate, int inChannel, std::s
   inChannel_ = inChannel;
   scratch_.assign(8192, 0.f);
   overruns_.store(0);
+  inFrames_.store(0);
+  inHeard_.store(false);
   // Receive latency does not matter for RTTY; lost samples do. Asking for the device's
   // "low" latency together with a fixed callback size makes PortAudio adapt a host
   // buffer smaller than one callback block, and on some codecs it then overflows all

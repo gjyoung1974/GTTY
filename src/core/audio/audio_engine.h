@@ -3,6 +3,7 @@
 // float samples into a lock-free ring; the TX callback pulls from a TxSource.
 #pragma once
 #include <atomic>
+#include <cstdint>
 #include <string>
 #include <vector>
 
@@ -62,6 +63,18 @@ float pickChannel(const float* frame, int channels, int pick);
 // `channels` channels, and silence into the others. Used by the transmit callback.
 void spreadToChannel(const float* mono, float* out, unsigned long frames, int channels, int pick);
 
+// Whether an open input stream is delivering audio, from what it has delivered `seconds` after
+// it opened. An input can open without error and still bring nothing: a macOS aggregate device
+// whose input sub-device isn't running, or an app without microphone permission, which macOS
+// feeds exact zeros. Both look like a dead band, so the window says so (issue #91).
+enum class InputHealth {
+  Waiting,         // too soon to tell
+  Ok,              // a sample other than zero has arrived
+  NoData,          // fewer than a tenth of the expected frames have arrived
+  DigitalSilence,  // frames arrive, but every sample is exactly zero
+};
+InputHealth inputHealth(uint64_t frames, bool heard, double rate, double seconds);
+
 class TxSource {
  public:
   virtual ~TxSource() = default;
@@ -108,6 +121,10 @@ class AudioEngine {
   // means the decoders are being fed audio with holes in it.
   size_t inputOverruns() const { return overruns_.load(); }
   size_t outputUnderruns() const { return underruns_.load(); }
+  // Frames delivered since the input stream was opened, and whether any sample was not zero;
+  // see inputHealth().
+  uint64_t inputFrames() const { return inFrames_.load(); }
+  bool inputHeard() const { return inHeard_.load(); }
 
   void setTxSource(TxSource* s) { txSource_.store(s); }
   TxSource* txSource() const { return txSource_.load(); }
@@ -131,6 +148,8 @@ class AudioEngine {
   std::atomic<float> inPeak_{0};
   std::atomic<size_t> overruns_{0};
   std::atomic<size_t> underruns_{0};
+  std::atomic<uint64_t> inFrames_{0};
+  std::atomic<bool> inHeard_{false};
   std::atomic<TxSource*> txSource_{nullptr};
   std::vector<float> scratch_;
   std::vector<float> outScratch_;
