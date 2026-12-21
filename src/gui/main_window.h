@@ -61,7 +61,8 @@ class MainWindow {
   void applyTheme();
 
   // runtime
-  void openAudio();
+  void openAudio();          // the sound cards, then the transmitter (keyer port) on top of them
+  void openAudioStreams();   // the sound cards only
   void openRig();
   void openRadioDecoder();
   // The radio's built-in decoder has the text slot after the engines and the vote.
@@ -152,6 +153,7 @@ class MainWindow {
   void toast(const std::string& msg);
   void showAudioProblem(const std::string& msg);   // empty hides the banner
   void checkInputHealth();   // warns in the banner while the open input brings no audio
+  void checkAudioDevices();  // reopens the saved devices after the system's device list changed
 
   // configuration profiles (WSJT-X style "Configurations")
   void applySettings();            // re-open devices and services after settings_ changed
@@ -329,6 +331,13 @@ class MainWindow {
   int64_t inputOpenedAt_ = 0;
   std::string inputLabel_;
   bool inputWarned_ = false;
+  // What checkAudioDevices has seen of AudioEngine::deviceChanges, and when it last moved
+  // (0 = nothing to act on).
+  uint64_t deviceChangesSeen_ = 0;
+  int64_t devicesChangedAt_ = 0;
+  // Reopenings by checkAudioDevices in the 30 s that began at reopenWindowAt_.
+  int64_t reopenWindowAt_ = 0;
+  int reopenCount_ = 0;
   GMenu* profilesMenu_ = nullptr;
   GSimpleAction* bandMapAction_ = nullptr;
   GSimpleAction* modemOnlyAction_ = nullptr;
