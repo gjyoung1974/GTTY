@@ -151,6 +151,7 @@ class MainWindow {
   void exportAdif();
   void toast(const std::string& msg);
   void showAudioProblem(const std::string& msg);   // empty hides the banner
+  void checkInputHealth();   // warns in the banner while the open input brings no audio
 
   // configuration profiles (WSJT-X style "Configurations")
   void applySettings();            // re-open devices and services after settings_ changed
@@ -323,6 +324,11 @@ class MainWindow {
   GtkWidget* window_ = nullptr;
   AdwToastOverlay* toasts_ = nullptr;
   GtkWidget* audioBanner_ = nullptr;         // persistent "audio not working" notice above the content
+  // The input being watched by checkInputHealth: when it opened (0 = not watching), its name
+  // for the banner, and whether the banner is showing a warning about it.
+  int64_t inputOpenedAt_ = 0;
+  std::string inputLabel_;
+  bool inputWarned_ = false;
   GMenu* profilesMenu_ = nullptr;
   GSimpleAction* bandMapAction_ = nullptr;
   GSimpleAction* modemOnlyAction_ = nullptr;
