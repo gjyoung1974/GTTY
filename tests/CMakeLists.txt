@@ -67,7 +67,7 @@ endif()
 #   GTTY_INTEGRATION=1 ctest --test-dir build -R not1mm
 # and reports "skipped" otherwise, or when Not1MM or a display is missing.
 find_package(Python3 COMPONENTS Interpreter)
-if(Python3_FOUND AND TARGET gtty)
+if(Python3_FOUND AND TARGET gtty AND NOT WIN32)   # they drive the Linux desktop's programs
   add_test(NAME not1mm_integration
            COMMAND Python3::Interpreter ${CMAKE_CURRENT_SOURCE_DIR}/integration/test_not1mm.py)
   set_tests_properties(not1mm_integration PROPERTIES
