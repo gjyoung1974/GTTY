@@ -17,6 +17,8 @@
 set -eu
 cd "$(dirname "$0")/.."
 
+# the cross compiler's programs, where its packages were unpacked without installing them
+[ -d "$HOME/.cache/gtty/cross/root/usr/bin" ] && PATH=$PATH:$HOME/.cache/gtty/cross/root/usr/bin
 BUILD=${BUILD:-build-win}
 if [ -n "${MINGW_PREFIX:-}" ] && [ -z "${WIN_SYSROOT:-}" ]; then
     PREFIX=$MINGW_PREFIX
