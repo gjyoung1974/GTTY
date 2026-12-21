@@ -116,6 +116,13 @@ class AudioEngine {
   void closeInput();
   void closeOutput();
   bool inputOpen() const { return in_ != nullptr; }
+  // The input stream is open but has stopped by itself. PortAudio stops a stream for good when
+  // one read from the device fails: on macOS a read from an aggregate device can fail with
+  // "Audio Unit: cannot do in current context" (-10863), and the waterfall then stays black
+  // although the device opened (issue #91).
+  bool inputStopped() const;
+  // Starts a stopped input stream again; if that fails, opens the device afresh as before.
+  bool restartInput(std::string& err);
   bool outputOpen() const { return out_ != nullptr; }
   double inputRate() const { return inRate_; }
   double outputRate() const { return outRate_; }
@@ -148,6 +155,9 @@ class AudioEngine {
   double inRate_ = 0, outRate_ = 0;
   int inChannels_ = 1;
   int inChannel_ = -1;
+  int inDevice_ = -1;          // what openInput was last asked for, for restartInput
+  double inAskedRate_ = 0;
+  std::string inNode_;
   int outChannels_ = 1;
   int outChannel_ = 0;
   SpscRing<float> rx_{1 << 17};

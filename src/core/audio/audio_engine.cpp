@@ -481,6 +481,9 @@ int AudioEngine::outCallback(const void*, void* out, unsigned long frames,
 
 bool AudioEngine::openInput(int device, double sampleRate, int inChannel, std::string& err, const std::string& serverNode) {
   closeInput();
+  inDevice_ = device;
+  inAskedRate_ = sampleRate;
+  inNode_ = serverNode;
   ServerTarget target(device, serverNode, true);
   if (device < 0) device = Pa_GetDefaultInputDevice();
   const PaDeviceInfo* d = Pa_GetDeviceInfo(device);
@@ -592,6 +595,18 @@ bool AudioEngine::openOutput(int device, double sampleRate, std::string& err, co
   g_openStreams.fetch_add(1);
   outRate_ = sampleRate;
   return true;
+}
+
+bool AudioEngine::inputStopped() const { return in_ && Pa_IsStreamActive(in_) == 0; }
+
+bool AudioEngine::restartInput(std::string& err) {
+  if (!in_) { err = "no input is open"; return false; }
+  Pa_StopStream(in_);   // from "stopped by the callback" to "stopped", which can be started
+  inFrames_.store(0);
+  inHeard_.store(false);
+  if (Pa_StartStream(in_) == paNoError) return true;
+  const std::string node = inNode_;   // openInput assigns inNode_
+  return openInput(inDevice_, inAskedRate_, inChannel_, err, node);
 }
 
 void AudioEngine::closeInput() {

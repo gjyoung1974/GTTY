@@ -331,6 +331,9 @@ class MainWindow {
   int64_t inputOpenedAt_ = 0;
   std::string inputLabel_;
   bool inputWarned_ = false;
+  // Times checkInputHealth has restarted the input since it was opened, and when it last did.
+  int inputRestarts_ = 0;
+  int64_t inputRestartedAt_ = 0;
   // What checkAudioDevices has seen of AudioEngine::deviceChanges, and when it last moved
   // (0 = nothing to act on).
   uint64_t deviceChangesSeen_ = 0;
