@@ -87,6 +87,13 @@ mkdir -p "$OUT/share/icons/hicolor/scalable/apps" "$OUT/share/icons/hicolor/256x
 cp data/io.github.gtty.svg "$OUT/share/icons/hicolor/scalable/apps/"
 cp data/io.github.gtty.png "$OUT/share/icons/hicolor/256x256/apps/"
 
+# fontconfig's configuration: only read when Pango is told to use fontconfig, which
+# main.cpp does under Wine
+if [ -d "$PREFIX/etc/fonts" ]; then
+    mkdir -p "$OUT/etc"
+    cp -RL "$PREFIX/etc/fonts" "$OUT/etc/"
+fi
+
 cp README.md LICENSE packaging/copyright "$OUT/share/doc/gtty/"
 # the libraries' own licences (LGPL for most): MSYS2 keeps them by package
 [ -d "$PREFIX/share/licenses" ] && cp -R "$PREFIX/share/licenses" "$OUT/share/"

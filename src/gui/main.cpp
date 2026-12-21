@@ -41,6 +41,11 @@ int main(int argc, char** argv) {
   // Timers and sleeps in steps of a millisecond: Windows wakes sleepers every 15.6 ms
   // unless asked for better, which is most of an RTTY bit.
   timeBeginPeriod(1);
+  // Under Wine, text laid out through its DirectWrite comes out with pieces of the
+  // letters missing: have Pango use fontconfig and FreeType there, as it does on Linux.
+  // Windows itself keeps its own text rendering.
+  if (HMODULE ntdll = GetModuleHandleA("ntdll.dll"); ntdll && GetProcAddress(ntdll, "wine_get_version"))
+    g_setenv("PANGOCAIRO_BACKEND", "fc", FALSE);
 #endif
   for (int i = 1; i < argc; ++i) {
     if (!std::strcmp(argv[i], "--version")) { std::printf("gtty %s\n", gtty::version()); return 0; }
