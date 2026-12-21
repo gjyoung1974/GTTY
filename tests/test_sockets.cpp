@@ -47,8 +47,13 @@ int main() {
       CHECK((::fcntl(nb, F_GETFD) & FD_CLOEXEC) != 0);
       CHECK((::fcntl(nb, F_GETFL) & O_NONBLOCK) != 0);
 #else
+      // It does not wait. (Bound first: Windows refuses to read a socket with no address.)
+      sockaddr_in any{};
+      any.sin_family = AF_INET;
+      any.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+      CHECK(::bind(nb, reinterpret_cast<sockaddr*>(&any), sizeof any) == 0);
       char byte;
-      CHECK(::recv(nb, &byte, 1, 0) < 0 && net::lastError() == EWOULDBLOCK);   // it does not wait
+      CHECK(::recv(nb, &byte, 1, 0) < 0 && net::lastError() == EWOULDBLOCK);
 #endif
       net::closeFd(nb);
     }
