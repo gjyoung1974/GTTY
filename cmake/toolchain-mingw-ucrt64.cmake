@@ -31,9 +31,17 @@ set(WIN_CROSS "${WIN_CROSS}" CACHE STRING "Prefix of the cross compiler's progra
 # try_compile() projects read this file again, without the cache
 list(APPEND CMAKE_TRY_COMPILE_PLATFORM_VARIABLES WIN_SYSROOT WIN_CROSS)
 
-set(CMAKE_C_COMPILER ${WIN_CROSS}gcc)
-set(CMAKE_CXX_COMPILER ${WIN_CROSS}g++)
-set(CMAKE_RC_COMPILER ${WIN_CROSS}windres)
+# The compiler from the PATH, or else from where its packages were unpacked without
+# installing them (dpkg -x into ~/.cache/gtty/cross/root).
+foreach(tool gcc g++ windres)
+  find_program(WIN_CROSS_${tool} ${WIN_CROSS}${tool} HINTS "$ENV{HOME}/.cache/gtty/cross/root/usr/bin")
+  if(NOT WIN_CROSS_${tool})
+    message(FATAL_ERROR "No ${WIN_CROSS}${tool}: sudo apt install g++-mingw-w64-ucrt64 (see docs/development.md, Windows)")
+  endif()
+endforeach()
+set(CMAKE_C_COMPILER ${WIN_CROSS_gcc})
+set(CMAKE_CXX_COMPILER ${WIN_CROSS_g++})
+set(CMAKE_RC_COMPILER ${WIN_CROSS_windres})
 
 set(CMAKE_FIND_ROOT_PATH ${WIN_SYSROOT}/ucrt64)
 set(CMAKE_FIND_ROOT_PATH_MODE_PROGRAM NEVER)
