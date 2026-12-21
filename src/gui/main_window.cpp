@@ -102,6 +102,7 @@ void MainWindow::openAudio() {
   } else if (!settings_.inputDevice.empty() && !in) {
     toast("Audio input device \"" + settings_.inputDevice + "\" not found; using the system default");
   }
+  inputLabel_ = describe(in, true);
 
   const AudioDeviceInfo* out = find(settings_.outputDevice, false);
   if (!anyOutput) {
@@ -117,6 +118,9 @@ void MainWindow::openAudio() {
     problem += " Choose another device in Preferences → Audio. On a PipeWire system the pipewire-alsa "
                "package must be installed for the default and pipewire devices to work.";
   showAudioProblem(problem);
+  // Opening is not the same as receiving: watch the input until audio arrives (issue #91).
+  inputWarned_ = false;
+  inputOpenedAt_ = problem.empty() && engine_.inputOpen() ? g_get_monotonic_time() : 0;
   std::string txErr;
   TxConfig txc = settings_.tx;
   if (txc.cwIdText.empty()) txc.cwIdText = settings_.myCall;
@@ -407,6 +411,7 @@ gboolean MainWindow::onTick(gpointer p) {
 
 void MainWindow::poll() {
   tx_.tick();
+  checkInputHealth();
   gtTick();
   pskr_.tick(static_cast<uint32_t>(g_get_real_time() / G_USEC_PER_SEC));
   Event e;
@@ -759,6 +764,31 @@ void MainWindow::showAudioProblem(const std::string& msg) {
   if (!audioBanner_) return;
   adw_banner_set_title(ADW_BANNER(audioBanner_), msg.c_str());
   adw_banner_set_revealed(ADW_BANNER(audioBanner_), !msg.empty());
+}
+
+void MainWindow::checkInputHealth() {
+  if (inputOpenedAt_ == 0) return;
+  if (!engine_.inputOpen()) { inputOpenedAt_ = 0; return; }
+  const double seconds = static_cast<double>(g_get_monotonic_time() - inputOpenedAt_) / G_USEC_PER_SEC;
+  const InputHealth h = inputHealth(engine_.inputFrames(), engine_.inputHeard(), engine_.inputRate(), seconds);
+  if (h == InputHealth::Waiting) return;
+  if (h == InputHealth::Ok) {
+    if (inputWarned_) showAudioProblem("");
+    inputWarned_ = false;
+    inputOpenedAt_ = 0;   // it works: stop watching
+    return;
+  }
+  if (inputWarned_) return;
+  inputWarned_ = true;
+  if (h == InputHealth::NoData) {
+    showAudioProblem("Audio input " + inputLabel_ + " opened, but no audio is arriving from it. For an aggregate "
+                     "device, check in Audio MIDI Setup that its input sub-device is ticked and runs at the "
+                     "aggregate's sample rate, then reopen Preferences → Audio.");
+  } else {
+    showAudioProblem("Audio input " + inputLabel_ + " is sending only silence (every sample is zero). On macOS, "
+                     "allow GTTY under System Settings → Privacy & Security → Microphone and restart it. "
+                     "Also check that the Input channel in Preferences → Audio is the one the radio's audio is on.");
+  }
 }
 
 void MainWindow::toast(const std::string& msg) {
