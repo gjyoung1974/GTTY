@@ -37,3 +37,10 @@ tlfmarkers
 .paras
 .bmdata.dat
 /*.log
+# the Windows build: its programs and packages (they belong in build-win/), and what
+# `gh run download` brings from the windows CI job
+*.exe
+*.dll
+*.zip
+/gtty-windows.png
+/unpacked/
