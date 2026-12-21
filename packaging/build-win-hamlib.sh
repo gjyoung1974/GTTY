@@ -54,6 +54,10 @@ if [ ! -f "$TARBALL" ]; then
 fi
 echo "$HAMLIB_SHA256  $TARBALL" | sha256sum -c - >&2 || { rm -f "$TARBALL"; exit 1; }
 
+# Hamlib 4.6 is C as compilers took it before GCC 15 made C23 the default, and one of
+# its Windows files uses assert() without its header.
+export CFLAGS="${CFLAGS:--O2} -std=gnu17 -include assert.h"
+
 SRC=$WORK/hamlib-$HAMLIB_VERSION
 rm -rf "$SRC"
 tar -xzf "$TARBALL" -C "$WORK"
