@@ -14,6 +14,8 @@
 # Skipped when that version is already there. Needs curl, tar, make and the compiler.
 set -eu
 
+# the cross compiler's programs, where its packages were unpacked without installing them
+[ -d "$HOME/.cache/gtty/cross/root/usr/bin" ] && PATH=$PATH:$HOME/.cache/gtty/cross/root/usr/bin
 HAMLIB_VERSION=${HAMLIB_VERSION:-4.6.5}
 HAMLIB_SHA256=${HAMLIB_SHA256:-90d6f1dba59417c00f8f4545131c7efd31930cd0e178598980a8210425e3852e}
 URL=https://github.com/Hamlib/Hamlib/releases/download/$HAMLIB_VERSION/hamlib-$HAMLIB_VERSION.tar.gz
