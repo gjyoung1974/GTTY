@@ -70,6 +70,15 @@ MainWindow::~MainWindow() {
 // ------------------------------------------------------------- runtime glue
 
 void MainWindow::openAudio() {
+  openAudioStreams();
+  std::string txErr;
+  TxConfig txc = settings_.tx;
+  if (txc.cwIdText.empty()) txc.cwIdText = settings_.myCall;
+  if (!tx_.configure(txc, activeRtty(), txErr)) toast("TX: " + txErr);
+  updateWarnings();
+}
+
+void MainWindow::openAudioStreams() {
   engine_.closeInput();
   engine_.closeOutput();
   // With nothing open, PortAudio can look again for devices added since it started, such as an
@@ -102,6 +111,7 @@ void MainWindow::openAudio() {
   } else if (!settings_.inputDevice.empty() && !in) {
     toast("Audio input device \"" + settings_.inputDevice + "\" not found; using the system default");
   }
+  inputLabel_ = describe(in, true);
 
   const AudioDeviceInfo* out = find(settings_.outputDevice, false);
   if (!anyOutput) {
@@ -117,11 +127,39 @@ void MainWindow::openAudio() {
     problem += " Choose another device in Preferences → Audio. On a PipeWire system the pipewire-alsa "
                "package must be installed for the default and pipewire devices to work.";
   showAudioProblem(problem);
-  std::string txErr;
-  TxConfig txc = settings_.tx;
-  if (txc.cwIdText.empty()) txc.cwIdText = settings_.myCall;
-  if (!tx_.configure(txc, activeRtty(), txErr)) toast("TX: " + txErr);
+  // Opening is not the same as receiving: watch the input until audio arrives (issue #91).
+  inputWarned_ = false;
+  inputRestarts_ = 0;
+  inputRestartedAt_ = 0;
+  inputOpenedAt_ = problem.empty() && engine_.inputOpen() ? g_get_monotonic_time() : 0;
+}
+
+void MainWindow::checkAudioDevices() {
+  const uint64_t n = AudioEngine::deviceChanges();
+  if (n != deviceChangesSeen_) {
+    deviceChangesSeen_ = n;
+    devicesChangedAt_ = g_get_monotonic_time();
+    return;
+  }
+  // A card that re-enumerates leaves the list and comes back: wait until the list has been
+  // still for a moment, and never cut a transmission off.
+  if (devicesChangedAt_ == 0 || g_get_monotonic_time() - devicesChangedAt_ < 1500 * 1000 || tx_.transmitting()) return;
+  const int64_t now = g_get_monotonic_time();
+  devicesChangedAt_ = 0;
+  // A card that drops off the bus each time it is opened would have gtty reopen it forever:
+  // the codec in a Yaesu FT-710 does at 48 kHz with input and output both open. After three
+  // reopenings in 30 s, stop and say so; the next change after a quiet 30 s is acted on again.
+  if (now - reopenWindowAt_ > 30 * G_USEC_PER_SEC) { reopenWindowAt_ = now; reopenCount_ = 0; }
+  if (++reopenCount_ > 3) {
+    if (reopenCount_ == 4)
+      showAudioProblem("The sound card keeps dropping off USB and coming back, so audio was not reopened again. "
+                       "Set the card to 44.1 kHz (Audio MIDI Setup on macOS), then reopen Preferences → Audio.");
+    return;
+  }
+  // The streams only: reopening the keyer and PTT ports as well would toggle their lines.
+  openAudioStreams();
   updateWarnings();
+  toast("Sound devices changed: audio reopened on " + inputLabel_);
 }
 
 void MainWindow::openRadioDecoder() {
@@ -407,6 +445,8 @@ gboolean MainWindow::onTick(gpointer p) {
 
 void MainWindow::poll() {
   tx_.tick();
+  checkAudioDevices();
+  checkInputHealth();
   gtTick();
   pskr_.tick(static_cast<uint32_t>(g_get_real_time() / G_USEC_PER_SEC));
   Event e;
@@ -759,6 +799,48 @@ void MainWindow::showAudioProblem(const std::string& msg) {
   if (!audioBanner_) return;
   adw_banner_set_title(ADW_BANNER(audioBanner_), msg.c_str());
   adw_banner_set_revealed(ADW_BANNER(audioBanner_), !msg.empty());
+}
+
+void MainWindow::checkInputHealth() {
+  // An input that stopped by itself is started again, up to three times and a second apart;
+  // after that the banner below reports it (issue #91).
+  const int64_t now = g_get_monotonic_time();
+  if (engine_.inputStopped() && inputRestarts_ < 3 && now - inputRestartedAt_ > G_USEC_PER_SEC) {
+    ++inputRestarts_;
+    inputRestartedAt_ = now;
+    std::string err;
+    if (engine_.restartInput(err)) {
+      inputOpenedAt_ = now;   // watch it again from here
+      inputWarned_ = false;
+    } else {
+      inputOpenedAt_ = 0;
+      showAudioProblem("Audio input " + inputLabel_ + " stopped and could not be started again: " + err +
+                       ". Nothing is being decoded.");
+    }
+    return;
+  }
+  if (inputOpenedAt_ == 0) return;
+  if (!engine_.inputOpen()) { inputOpenedAt_ = 0; return; }
+  const double seconds = static_cast<double>(g_get_monotonic_time() - inputOpenedAt_) / G_USEC_PER_SEC;
+  const InputHealth h = inputHealth(engine_.inputFrames(), engine_.inputHeard(), engine_.inputRate(), seconds);
+  if (h == InputHealth::Waiting) return;
+  if (h == InputHealth::Ok) {
+    if (inputWarned_) showAudioProblem("");
+    inputWarned_ = false;
+    inputOpenedAt_ = 0;   // it works: stop watching
+    return;
+  }
+  if (inputWarned_) return;
+  inputWarned_ = true;
+  if (h == InputHealth::NoData) {
+    showAudioProblem("Audio input " + inputLabel_ + " opened, but no audio is arriving from it. For an aggregate "
+                     "device, check in Audio MIDI Setup that its input sub-device is ticked and runs at the "
+                     "aggregate's sample rate, then reopen Preferences → Audio.");
+  } else {
+    showAudioProblem("Audio input " + inputLabel_ + " is sending only silence (every sample is zero). On macOS, "
+                     "allow GTTY under System Settings → Privacy & Security → Microphone and restart it. "
+                     "Also check that the Input channel in Preferences → Audio is the one the radio's audio is on.");
+  }
 }
 
 void MainWindow::toast(const std::string& msg) {

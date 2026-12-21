@@ -3,6 +3,7 @@
 // float samples into a lock-free ring; the TX callback pulls from a TxSource.
 #pragma once
 #include <atomic>
+#include <cstdint>
 #include <string>
 #include <vector>
 
@@ -62,6 +63,18 @@ float pickChannel(const float* frame, int channels, int pick);
 // `channels` channels, and silence into the others. Used by the transmit callback.
 void spreadToChannel(const float* mono, float* out, unsigned long frames, int channels, int pick);
 
+// Whether an open input stream is delivering audio, from what it has delivered `seconds` after
+// it opened. An input can open without error and still bring nothing: a macOS aggregate device
+// whose input sub-device isn't running, or an app without microphone permission, which macOS
+// feeds exact zeros. Both look like a dead band, so the window says so (issue #91).
+enum class InputHealth {
+  Waiting,         // too soon to tell
+  Ok,              // a sample other than zero has arrived
+  NoData,          // fewer than a tenth of the expected frames have arrived
+  DigitalSilence,  // frames arrive, but every sample is exactly zero
+};
+InputHealth inputHealth(uint64_t frames, bool heard, double rate, double seconds);
+
 class TxSource {
  public:
   virtual ~TxSource() = default;
@@ -82,6 +95,12 @@ class AudioEngine {
   // is not listed until then. Only on macOS, and only while no stream is open anywhere (it
   // restarts PortAudio); returns whether it did. Device indices from before are then stale.
   static bool rescanDevices();
+  // How many times the system's list of sound devices has changed since gtty started (macOS
+  // only; always 0 elsewhere). When a USB sound card drops off the bus and comes back, as a
+  // radio's codec can, macOS gives it a new device id and moves the open streams to another
+  // device without any error: gtty would go on receiving from the laptop's microphone. A
+  // change here is the only sign, so the window reopens the saved devices when it sees one.
+  static uint64_t deviceChanges();
   static int defaultInputDevice();
   static int defaultOutputDevice();
 
@@ -97,6 +116,13 @@ class AudioEngine {
   void closeInput();
   void closeOutput();
   bool inputOpen() const { return in_ != nullptr; }
+  // The input stream is open but has stopped by itself. PortAudio stops a stream for good when
+  // one read from the device fails: on macOS a read from an aggregate device can fail with
+  // "Audio Unit: cannot do in current context" (-10863), and the waterfall then stays black
+  // although the device opened (issue #91).
+  bool inputStopped() const;
+  // Starts a stopped input stream again; if that fails, opens the device afresh as before.
+  bool restartInput(std::string& err);
   bool outputOpen() const { return out_ != nullptr; }
   double inputRate() const { return inRate_; }
   double outputRate() const { return outRate_; }
@@ -108,6 +134,10 @@ class AudioEngine {
   // means the decoders are being fed audio with holes in it.
   size_t inputOverruns() const { return overruns_.load(); }
   size_t outputUnderruns() const { return underruns_.load(); }
+  // Frames delivered since the input stream was opened, and whether any sample was not zero;
+  // see inputHealth().
+  uint64_t inputFrames() const { return inFrames_.load(); }
+  bool inputHeard() const { return inHeard_.load(); }
 
   void setTxSource(TxSource* s) { txSource_.store(s); }
   TxSource* txSource() const { return txSource_.load(); }
@@ -125,12 +155,17 @@ class AudioEngine {
   double inRate_ = 0, outRate_ = 0;
   int inChannels_ = 1;
   int inChannel_ = -1;
+  int inDevice_ = -1;          // what openInput was last asked for, for restartInput
+  double inAskedRate_ = 0;
+  std::string inNode_;
   int outChannels_ = 1;
   int outChannel_ = 0;
   SpscRing<float> rx_{1 << 17};
   std::atomic<float> inPeak_{0};
   std::atomic<size_t> overruns_{0};
   std::atomic<size_t> underruns_{0};
+  std::atomic<uint64_t> inFrames_{0};
+  std::atomic<bool> inHeard_{false};
   std::atomic<TxSource*> txSource_{nullptr};
   std::vector<float> scratch_;
   std::vector<float> outScratch_;
