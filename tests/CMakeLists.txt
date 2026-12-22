@@ -4,6 +4,13 @@ foreach(t test_baudot test_modem test_ml test_macros test_callsign test_wsjtx te
   add_test(NAME ${t} COMMAND ${t})
 endforeach()
 
+# One device for receive and transmit (issue #91). Opens a real sound device, so it is opt-in:
+# GTTY_TEST_AUDIO_DEVICE names the device, see the file.
+add_executable(test_audio_same_device test_audio_same_device.cpp)
+target_link_libraries(test_audio_same_device PRIVATE gttycore)
+add_test(NAME test_audio_same_device COMMAND test_audio_same_device)
+set_tests_properties(test_audio_same_device PROPERTIES SKIP_RETURN_CODE 77)
+
 # Settings/profile storage lives in the GUI tree but needs only GLib.
 pkg_check_modules(GLIB IMPORTED_TARGET glib-2.0)
 if(GLIB_FOUND)

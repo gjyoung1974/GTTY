@@ -1,6 +1,9 @@
 #include "core/audio/audio_engine.h"
 
 #include <portaudio.h>
+#ifdef __APPLE__
+#include <pa_mac_core.h>
+#endif
 
 #include <algorithm>
 #include <atomic>
@@ -239,6 +242,30 @@ class ServerTarget {
   std::string var_, old_;
   bool had_ = false;
 };
+
+// The block size both directions of one device have to ask for, or 0 when each may ask for its
+// own. Core Audio has one buffer size per device, PortAudio sets it for every stream it opens,
+// and PortAudio's input stream does not survive the size changing under it: the next read
+// fails ("PaMacCore (AUHAL) Error on line 2523", err -10863 or -50), PortAudio stops the stream
+// without telling anyone, and the waterfall goes black. That is what opening the output did to
+// the input when both were on one device, since the two otherwise ask for different sizes
+// (issue #91: an Elecraft K4D's codecs in an aggregate device made in Audio MIDI Setup). With
+// one size for both, the second stream to open changes nothing. It is 1024 frames because
+// that is what Pa_IsFormatSupported asks for too: it opens a stream to find out, and so
+// stopped the input the same way. 1024 frames are short enough for the output (see
+// openOutput), and as host buffer and callback block alike they leave PortAudio nothing to
+// adapt (see openInput).
+unsigned long sharedBlock([[maybe_unused]] int device, [[maybe_unused]] const PaDeviceInfo* d) {
+#ifdef __APPLE__
+  if (d->maxInputChannels < 1 || d->maxOutputChannels < 1) return 0;
+  long lo = 0, hi = 0;
+  if (PaMacCore_GetBufferSizeRange(device, &lo, &hi) == paNoError && lo > 0 && hi >= lo)
+    return static_cast<unsigned long>(std::clamp(1024L, lo, hi));
+  return 1024;
+#else
+  return 0;
+#endif
+}
 
 // "Name (hw:C,D)" -> card C and device D; false for other names.
 bool parseHw(const std::string& name, int& card, int& dev, size_t& at) {
@@ -502,7 +529,9 @@ bool AudioEngine::openInput(int device, double sampleRate, int inChannel, std::s
   // multichannel or aggregate device opens every channel up to it.
   p.channelCount = inChannel >= 2 ? inChannel + 1 : std::min(2, d->maxInputChannels);
   p.sampleFormat = paFloat32;
-  p.suggestedLatency = d->defaultLowInputLatency;
+  const unsigned long shared = sharedBlock(device, d);
+  // With a shared block, the check must ask for that block too; see sharedBlock.
+  p.suggestedLatency = shared ? 0 : d->defaultLowInputLatency;
   if (Pa_IsFormatSupported(&p, nullptr, sampleRate) != paFormatIsSupported) {
     sampleRate = d->defaultSampleRate;
   }
@@ -521,14 +550,18 @@ bool AudioEngine::openInput(int device, double sampleRate, int inChannel, std::s
   // 100 % on that codec at any latency) and ask for a generous buffer. The later
   // attempts are fallbacks for a host that refuses the first; the last is what gtty
   // used before, which works on codecs that report a larger low latency.
+  // Before all of them, on a macOS device with both directions: the block size its output
+  // asks for too (see sharedBlock), as the host buffer and the callback block alike.
   struct Attempt { double latency; unsigned long frames; };
   const Attempt attempts[] = {
+      {0, shared},
       {std::max(d->defaultHighInputLatency, 0.1), paFramesPerBufferUnspecified},
       {d->defaultHighInputLatency, paFramesPerBufferUnspecified},
       {d->defaultLowInputLatency, 1024},
   };
   PaError e = paNoError;
   for (const Attempt& a : attempts) {
+    if (&a == &attempts[0] && !shared) continue;   // no shared block for this device
     p.suggestedLatency = a.latency;
     e = Pa_OpenStream(&in_, &p, nullptr, sampleRate, a.frames, paClipOff, inCallback, this);
     if (e != paNoError) { in_ = nullptr; continue; }
@@ -567,22 +600,27 @@ bool AudioEngine::openOutput(int device, double sampleRate, std::string& err, co
   outChannel_ = outChannel;
   outScratch_.assign(8192, 0.f);
   p.sampleFormat = paFloat32;
-  p.suggestedLatency = d->defaultLowOutputLatency;
+  const unsigned long shared = sharedBlock(device, d);
+  // With a shared block, the check must ask for that block too; see sharedBlock.
+  p.suggestedLatency = shared ? 0 : d->defaultLowOutputLatency;
   if (Pa_IsFormatSupported(nullptr, &p, sampleRate) != paFormatIsSupported) {
     sampleRate = d->defaultSampleRate;
   }
   underruns_.store(0);
   // As for the input: the host chooses the block size. The buffer is kept short because
   // the transmitter unkeys 120 ms after its queue drains, and whatever is still in this
-  // buffer at that moment would be cut off.
+  // buffer at that moment would be cut off. On a macOS device with both directions, first
+  // the block size its input asks for too (see sharedBlock).
   struct Attempt { double latency; unsigned long frames; };
   const Attempt attempts[] = {
+      {0, shared},
       {std::clamp(d->defaultHighOutputLatency, 0.03, 0.06), paFramesPerBufferUnspecified},
       {d->defaultLowOutputLatency, paFramesPerBufferUnspecified},
       {d->defaultLowOutputLatency, 1024},
   };
   PaError e = paNoError;
   for (const Attempt& a : attempts) {
+    if (&a == &attempts[0] && !shared) continue;   // no shared block for this device
     p.suggestedLatency = a.latency;
     e = Pa_OpenStream(&out_, nullptr, &p, sampleRate, a.frames, paClipOff, outCallback, this);
     if (e != paNoError) { out_ = nullptr; continue; }

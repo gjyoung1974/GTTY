@@ -16,7 +16,42 @@ std::unique_ptr<gtty::MainWindow> g_window;
 // machine-readable number we emit or parse (skimmer "DX de" spots, ADIF,
 // XML-RPC doubles, cluster spots) and is inconsistent with the rig display.
 // Keep translations/collation from the user's locale, but force C numerics.
-void startup(AdwApplication*, gpointer) { std::setlocale(LC_NUMERIC, "C"); }
+//
+// On macOS, GTK fills the application menu (the one named after the app, beside the Apple
+// menu) itself, and binds its About, Settings and Quit items to the actions app.about,
+// app.preferences and app.quit. An item whose action does not exist is greyed out, which is
+// what those three were (issue #91). They hand over to the window's own actions; Quit closes
+// the window as its close button does, so nothing is skipped on the way out.
+void appAction(GSimpleAction* action, GVariant*, gpointer data) {
+  GtkWindow* w = gtk_application_get_active_window(GTK_APPLICATION(data));
+  if (!w) {
+    GList* all = gtk_application_get_windows(GTK_APPLICATION(data));
+    w = all ? GTK_WINDOW(all->data) : nullptr;
+  }
+  const char* name = g_action_get_name(G_ACTION(action));
+  if (!std::strcmp(name, "quit")) {
+    if (w) gtk_window_close(w);
+    else g_application_quit(G_APPLICATION(data));
+  } else if (w) {
+    g_action_group_activate_action(G_ACTION_GROUP(w), !std::strcmp(name, "about") ? "about" : "prefs", nullptr);
+  }
+}
+
+void startup(AdwApplication* app, gpointer) {
+  std::setlocale(LC_NUMERIC, "C");
+  for (const char* name : {"about", "preferences", "quit"}) {
+    GSimpleAction* a = g_simple_action_new(name, nullptr);
+    g_signal_connect(a, "activate", G_CALLBACK(appAction), app);
+    g_action_map_add_action(G_ACTION_MAP(app), G_ACTION(a));
+    g_object_unref(a);
+  }
+#ifdef __APPLE__
+  const char* quitKeys[] = {"<Meta>q", nullptr};
+  const char* prefsKeys[] = {"<Meta>comma", nullptr};
+  gtk_application_set_accels_for_action(GTK_APPLICATION(app), "app.quit", quitKeys);
+  gtk_application_set_accels_for_action(GTK_APPLICATION(app), "app.preferences", prefsKeys);
+#endif
+}
 
 void activate(AdwApplication* app, gpointer) {
   if (!g_window) g_window = std::make_unique<gtty::MainWindow>(app);
