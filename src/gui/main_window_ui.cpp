@@ -1,4 +1,5 @@
 // MainWindow: building the widgets, actions, shortcuts and CSS.
+#include "core/version.h"
 #include "main_window_impl.h"
 
 namespace gtty {
@@ -702,7 +703,22 @@ GtkWidget* MainWindow::buildStatusBar() {
   gtk_label_set_single_line_mode(GTK_LABEL(statusLabel_), TRUE);
   gtk_label_set_max_width_chars(GTK_LABEL(statusLabel_), 60);
   gtk_widget_set_hexpand(statusLabel_, TRUE);
-  return statusLabel_;
+  // The version at the right end, so a screenshot or a report says which build it is
+  // (issue #101): the tag, or the tag and the commit for a build made between tags.
+  // "v0.6.0" as the tag is written; a build that saw no tag has only the commit, with no "v".
+  std::string v = gtty::version();
+  if (!v.empty() && g_ascii_isdigit(v[0]) && v.find('.') != std::string::npos) v = "v" + v;
+  GtkWidget* version = gtk_label_new(v.c_str());
+  gtk_widget_add_css_class(version, "caption");
+  gtk_widget_add_css_class(version, "dim-label");
+  gtk_widget_add_css_class(version, "numeric");
+  gtk_label_set_selectable(GTK_LABEL(version), TRUE);
+  gtk_widget_set_can_focus(version, FALSE);
+  gtk_widget_set_tooltip_text(version, "The version of gtty that is running");
+  GtkWidget* bar = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 12);
+  gtk_box_append(GTK_BOX(bar), statusLabel_);
+  gtk_box_append(GTK_BOX(bar), version);
+  return bar;
 }
 
 void MainWindow::installActions() {
