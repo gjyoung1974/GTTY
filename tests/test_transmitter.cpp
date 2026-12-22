@@ -3,10 +3,11 @@
 // abort, dropping what is queued, Tune and its time-out, the CW ID, and the PTT events
 // around all of them. No sound device and no rig: the audio is pulled here.
 // (The audio modes are covered in test_olivia, PTT lines in test_ptt.)
-// The last part keys Hamlib's dummy rig, made slow to answer as flrig can be.
+// The last parts key Hamlib's dummy rig, made slow to answer as flrig can be.
 #include <atomic>
 #include <chrono>
 #include <cmath>
+#include <mutex>
 #include <string>
 #include <thread>
 #include <vector>
@@ -66,15 +67,27 @@ double toneHz(const std::vector<float>& x, size_t from, size_t to, double fs) {
   return crossings * fs / (2.0 * static_cast<double>(to - from));
 }
 
-// Hamlib's dummy rig behind a backend that keys at once and answers `answerMs` later,
-// as flrig does while it confirms the change with the rig.
+// Hamlib's dummy rig behind a backend that acts at once and answers later, as flrig does
+// while it confirms the change with the rig. `calls` is what reached the rig, in order.
 struct SlowRig : RigControl {
-  int answerMs = 0;
+  int answerMs = 0;            // PTT on
+  int offAnswerMs = 0;         // PTT off
+  int modeAnswerMs = 0;        // a mode change
   std::atomic<int> answers{0};
+  std::mutex mu;
+  std::vector<std::string> calls;
+  void note(const std::string& what) { std::lock_guard<std::mutex> lk(mu); calls.push_back(what); }
+  std::vector<std::string> take() { std::lock_guard<std::mutex> lk(mu); auto c = calls; calls.clear(); return c; }
   bool setPtt(bool on, const std::function<void()>& issued = {}) override {
-    bool ok = RigControl::setPtt(on, issued);
-    if (on) std::this_thread::sleep_for(std::chrono::milliseconds(answerMs));
+    bool ok = RigControl::setPtt(on, [&] { note(on ? "ptt on" : "ptt off"); if (issued) issued(); });
+    std::this_thread::sleep_for(std::chrono::milliseconds(on ? answerMs : offAnswerMs));
     ++answers;
+    return ok;
+  }
+  bool setMode(const std::string& mode, int widthHz = -1) override {
+    note("mode " + mode);
+    bool ok = RigControl::setMode(mode, widthHz);
+    std::this_thread::sleep_for(std::chrono::milliseconds(modeAnswerMs));
     return ok;
   }
 };
@@ -357,10 +370,16 @@ int main() {
       engine.txSource()->generate(buf.data(), buf.size());
       CHECK(peakOf(buf) > 0.1f);               // the preamble is going out
     }
-    // PTT off waits for the answer to PTT on: the two reach the rig in that order.
+    // PTT off does not overtake a PTT on that is still with the backend, and the caller
+    // waits for neither.
+    auto t1 = clock::now();
     tx.abortTx();
+    CHECK(clock::now() - t1 < milliseconds(100));
+    CHECK(!tx.transmitting());
+    tx.waitForRig();
     CHECK_EQ(rig.answers.load(), 2);
     CHECK(clock::now() - t0 >= milliseconds(2000));
+    CHECK(rig.take() == std::vector<std::string>({"ptt on", "ptt off"}));
     CHECK(!rig.state().ptt);
 
     // A backend that answers promptly is waited for, as before.
@@ -370,12 +389,112 @@ int main() {
     CHECK_EQ(rig.answers.load(), 1);
     CHECK(rig.state().ptt);
     tx.abortTx();
+    tx.waitForRig();
     CHECK(!rig.state().ptt);
     bool failed = false;
     Event e;
     while (events.pop(e))
       if (auto* m = std::get_if<MessageEvent>(&e)) failed = failed || m->text.find("PTT failed") != std::string::npos;
     CHECK(!failed);
+    rig.close();
+  }
+
+  // ----------------------------------------------- a rig backend slow at the end (issue #98)
+  // PTT off and the mode restore each take the backend most of a second. The transmission
+  // is over for gtty when the PTT command goes out: the receiver is unmuted then, and
+  // nothing on the caller's thread waits for the answers.
+  {
+    using clock = std::chrono::steady_clock;
+    using std::chrono::milliseconds;
+    SlowRig rig;
+    RigConfig rc;
+    rc.enabled = true;
+    rc.model = 1;
+    std::string err;
+    CHECK(rig.open(rc, err));
+    CHECK(rig.RigControl::setMode("USB"));
+    AudioEngine engine;
+    EventQueue events;
+    std::mutex mu;
+    std::vector<bool> keyed;                   // onPtt calls in order
+    clock::time_point unkeyedAt{};             // the last onPtt(false)
+    auto keyedNow = [&] { std::lock_guard<std::mutex> lk(mu); return keyed; };
+    auto pttEvents = [&] {
+      std::vector<bool> v;
+      Event e;
+      while (events.pop(e))
+        if (auto* k = std::get_if<PttEvent>(&e)) v.push_back(k->on);
+      return v;
+    };
+    TxConfig tc;
+    tc.pttLeadMs = 0;
+    tc.txMode = "RTTY";
+    std::vector<float> buf(480);
+    {
+      Transmitter tx(&engine, &rig, &events);
+      tx.onPtt = [&](bool on) {
+        std::lock_guard<std::mutex> lk(mu);
+        keyed.push_back(on);
+        if (!on) unkeyedAt = clock::now();
+      };
+      CHECK(tx.configure(tc, p, err));
+      rig.offAnswerMs = 700;
+      rig.modeAnswerMs = 0;
+      tx.startTx();
+      CHECK_EQ(rig.state().mode, std::string("RTTY"));
+      rig.modeAnswerMs = 700;
+
+      // A graceful stop: no tick waits for the rig, and the receiver is back at once.
+      tx.sendText("RY");
+      tx.stopTx();
+      milliseconds longestTick{0};
+      clock::time_point ended{};
+      for (int i = 0; i < 3000 && tx.transmitting(); ++i) {
+        if (engine.txSource()) engine.txSource()->generate(buf.data(), buf.size());
+        if (tx.pending() == 0) std::this_thread::sleep_for(milliseconds(5));
+        auto a = clock::now();
+        tx.tick();
+        ended = clock::now();
+        longestTick = std::max(longestTick, std::chrono::duration_cast<milliseconds>(ended - a));
+      }
+      CHECK(!tx.transmitting());
+      CHECK(longestTick < milliseconds(100));
+      std::this_thread::sleep_for(milliseconds(100));
+      CHECK(keyedNow() == std::vector<bool>({true, false}));     // unmuted, the backend still busy
+      { std::lock_guard<std::mutex> lk(mu); CHECK(unkeyedAt - ended < milliseconds(100)); }
+      CHECK(rig.take() == std::vector<std::string>({"mode RTTY", "ptt on", "ptt off"}));   // the mode not yet
+      CHECK(pttEvents() == std::vector<bool>({true, false}));
+      // Both calls reach the rig, PTT off first.
+      tx.waitForRig();
+      CHECK(rig.take() == std::vector<std::string>({"mode USB"}));
+      CHECK_EQ(rig.state().mode, std::string("USB"));
+      CHECK(!rig.state().ptt);
+
+      // The next transmission starts while the last one's end is still with the backend:
+      // the rig sees the end first, and the mode that is saved is the one restored.
+      tx.startTx();
+      auto a = clock::now();
+      tx.abortTx();
+      CHECK(clock::now() - a < milliseconds(100));
+      tx.startTx();
+      CHECK(tx.transmitting());
+      CHECK(rig.state().ptt);
+      CHECK(rig.take() == std::vector<std::string>({"mode RTTY", "ptt on", "ptt off", "mode USB", "mode RTTY", "ptt on"}));
+      CHECK(keyedNow() == std::vector<bool>({true, false, true, false, true}));
+      // Tune ends the same way.
+      tx.abortTx();
+      CHECK(tx.startTune());
+      a = clock::now();
+      tx.stopTx();
+      CHECK(clock::now() - a < milliseconds(100));
+      CHECK(!tx.transmitting());
+      // Destroyed with the end of the transmission still queued: it reaches the rig first.
+    }
+    CHECK(rig.take() == std::vector<std::string>({"ptt off", "mode USB", "mode RTTY", "ptt on", "ptt off", "mode USB"}));
+    CHECK(keyedNow() == std::vector<bool>({true, false, true, false, true, false, true, false}));
+    CHECK(pttEvents() == std::vector<bool>({true, false, true, false, true, false}));
+    CHECK_EQ(rig.state().mode, std::string("USB"));
+    CHECK(!rig.state().ptt);
     rig.close();
   }
 

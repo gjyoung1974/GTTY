@@ -60,6 +60,7 @@ MainWindow::~MainWindow() {
   if (sessionFile_.is_open()) { sessionFile_ << "\n=== session end " << Logbook::nowUtc() << " UTC ===\n"; sessionFile_.close(); }
   if (gt_.isOpen()) gt_.send(wsjtx::encodeClose(gt_.id()));
   tx_.abortTx();
+  tx_.waitForRig();   // PTT off is with the rig thread: let it reach the rig
   rx_.stop();
   radioDecoder_.close();
   rig_.close();
@@ -185,6 +186,7 @@ void MainWindow::openRadioDecoder() {
 }
 
 void MainWindow::openRig() {
+  tx_.waitForRig();   // what the last transmission left with the rig thread goes to the rig it keyed
   rig_.close();
   rigState_ = RigState{};
   updateFreqDisplay(rigState_);

@@ -7,6 +7,8 @@
 #include <atomic>
 #include <chrono>
 #include <condition_variable>
+#include <deque>
+#include <memory>
 #include <mutex>
 #include <string>
 #include <thread>
@@ -62,8 +64,10 @@ struct TxConfig {
 class Transmitter : private TxSource {
  public:
   Transmitter(AudioEngine* engine, RigControl* rig, EventQueue* events);
-  // Called with true just before keying and with false just after unkeying, on the thread
-  // that keys: for muting the receiver without waiting for the PttEvent to be handled.
+  // Called with true just before keying and with false as the command to unkey goes out, on
+  // the thread that keys: for muting the receiver without waiting for the PttEvent to be
+  // handled. With a rig that is a thread of the transmitter's own, so set it before the
+  // first transmission and do no more in it than set a flag.
   std::function<void(bool on)> onPtt;
   ~Transmitter();
 
@@ -84,6 +88,10 @@ class Transmitter : private TxSource {
   void abortTx();   // immediate
   void cancelPending();  // drop everything queued but not yet started; follow with stopTx()
   bool transmitting() const { return txOn_.load(); }
+  // Returns when everything asked of the rig so far has been done: the end of a
+  // transmission leaves PTT off and the mode restore with the rig thread (issue #98).
+  // Call it before closing the rig.
+  void waitForRig();
   bool stopping() const { return stopping_.load(); }
   size_t pending() const;
 
@@ -104,8 +112,10 @@ class Transmitter : private TxSource {
  private:
   void generate(float* out, size_t n) override;  // TxSource (audio thread)
   void setPtt(bool on);
-  void keyRig();                 // PTT on: returns when the rig is keyed or pttAckWaitMs after the command
-  void joinKeying();             // wait for a keyRig() still with the backend
+  void keyRig();                 // TX mode and PTT on: returns when the rig is keyed or pttAckWaitMs after the command
+  void unkeyRig();               // PTT off and the mode back: returns at once
+  void askRig(std::function<void()> job);   // run `job` on the rig thread, after those before it
+  void rigLoop();
   // Whether gtty keys PTT at all. A line on a serial port of its own (Preferences → Rig)
   // is always keyed: naming the port is the instruction, and "through the rig" does not
   // describe it. That option decides only about PTT through the rig backend.
@@ -123,7 +133,7 @@ class Transmitter : private TxSource {
   const std::string& rigTxMode() const { return audio() ? cfg_.pskTxMode : cfg_.txMode; }
   void attachAudio();            // make this the sound card's TX source at its sample rate
   void beginCwId();
-  void finishTx();               // PTT off, restore rig mode, idle
+  void finishTx();               // idle; PTT off and the rig's mode are left with the rig thread
 
   AudioEngine* engine_;
   RigControl* rig_;
@@ -148,11 +158,17 @@ class Transmitter : private TxSource {
   bool cwRequested_ = false;              // ID requested for the end of this transmission
   bool sentText_ = false;                 // something other than the preamble went out
   std::thread cwThread_;
-  std::thread pttThread_;                 // keyRig(): the backend's PTT call, which may dawdle
-  std::mutex pttMu_;
-  std::condition_variable pttCv_;
-  bool pttIssued_ = false;                // the command has gone out (pttMu_)
-  bool pttDone_ = true;                   // the backend has answered (pttMu_)
+  // What a transmission asks of the rig (TX mode, PTT on, PTT off, the mode back) runs on
+  // one thread, in the order asked. A backend can take a second to answer any of them,
+  // and the owner thread, which also draws the window, must not wait that long. The
+  // thread runs while there is a rig; the destructor lets it finish what is queued.
+  struct Keying { bool issued = false, done = false; };   // one PTT on: command out, backend answered (rigMu_)
+  std::thread rigThread_;
+  std::mutex rigMu_;
+  std::condition_variable rigCv_;
+  std::deque<std::function<void()>> rigJobs_;   // rigMu_
+  bool rigBusy_ = false;                  // a job is running (rigMu_)
+  bool rigQuit_ = false;                  // rigMu_
   std::chrono::steady_clock::time_point txStart_;
   std::chrono::steady_clock::time_point lastTxActivity_;
   std::chrono::steady_clock::time_point drainedAt_{};  // when the queue was first seen empty while stopping
@@ -160,7 +176,7 @@ class Transmitter : private TxSource {
   mutable std::mutex catMu_;
   std::string catPending_;
   std::chrono::steady_clock::time_point catBusyUntil_;
-  std::string savedMode_;
+  std::string savedMode_;                 // the rig's mode before the transmission (rig thread only)
 };
 
 }  // namespace gtty
