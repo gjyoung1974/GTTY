@@ -213,6 +213,7 @@ void Receiver::muteChanged(bool muted) {
     for (auto& t : trailing_) t.reset();
     psk_.reset();
     olivia_.reset();
+    spectrum_.restart();   // the waterfall shows the band again at once, not as the silence leaves the window
   }
   mutedNow_ = muted;
 }
