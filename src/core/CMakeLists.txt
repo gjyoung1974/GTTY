@@ -30,6 +30,10 @@ add_library(gttycore STATIC
   log/grid.cpp
   log/callbook.cpp
   log/log_upload.cpp
+  log/contest.cpp
+  log/cabrillo.cpp
+  log/cty.cpp
+  log/scoring.cpp
   net/wsjtx_udp.cpp
   net/xmlrpc_server.cpp
   net/fldigi_rpc.cpp
@@ -38,6 +42,7 @@ add_library(gttycore STATIC
   net/xlog_client.cpp
   net/spot_server.cpp
   net/psk_reporter.cpp
+  net/n1mm_udp.cpp
   macros.cpp
   transmitter.cpp
   receiver.cpp

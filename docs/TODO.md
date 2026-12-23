@@ -97,9 +97,39 @@ decoder items, none of this is started.
       2.4 points there: a stretch that only the ML engine reads is taken for
       the end of the transmission. The mean over all points is unchanged
       (15.5 %).
-- [ ] **Contest support**: contest definitions (exchange templates,
-      multipliers, scoring), Enter-sends-message, automatic exchange grab,
-      Cabrillo export, N1MM-style UDP broadcast.
+- [ ] **Contest support**, first part done: a contest is set under
+      Preferences → Contest (three known by name: CQ WW RTTY, CQ WPX RTTY,
+      ARRL RTTY Roundup; any other by its Cabrillo name), with the exchange
+      sent (`<XCHG>`), a dupe check that keeps to the contest, the claimed
+      score, Cabrillo export, and the N1MM Logger+ UDP broadcasts (AppInfo,
+      RadioInfo, contactinfo). Still to do:
+  - [x] Multipliers and scoring, from a country file (`cty.dat`, read by
+        `core/log/cty.cpp`): the claimed score of the three contests in the
+        window, in the Cabrillo log and in the N1MM packets, and the country
+        of a call in the info label and the Skimmer list. The rules were
+        read on the sponsors' pages on 2026-12-23.
+  - [ ] The country file reader was written from the format as remembered
+        and tried on a cut made by hand: country-files.com refuses
+        programs, so neither its format page nor a real `cty.dat` was read
+        here. Load a real one and look up a dozen calls. For the same
+        reason gtty does not fetch the file itself; ask AD1C before adding
+        that.
+  - [ ] Scoring leaves out: the off-time and band-change rules, the
+        24 hours of a single operator in the Roundup, separate serial
+        numbers by band for multi-transmitter WPX entries, and what CQ WW
+        gives for a QSO with a station at sea (taken as no points).
+  - [ ] Show the country and the new multipliers in the band map as well,
+        and fill the zone in Exch rcvd from the country file in CQ WW.
+  - [ ] Enter-sends-message and automatic exchange grab.
+  - [ ] More contests by name (BARTG, WAE RTTY, NAQP RTTY, JARTS, Makrothen):
+        their Cabrillo names and QSO lines have to be read from the
+        sponsors' pages first.
+  - [ ] The N1MM contest names (`CQWWRTTY`, `CQWPXRTTY`, `ARRLRTTY`) are
+        from memory; the packet layout was checked against N1MM's manual
+        (External UDP Broadcasts, read 2026-12-23). No listening program
+        has been tried, and none is known to refuse `<app>GTTY</app>`.
+  - [ ] Cabrillo export from `gtty-cli`, which would also let a test read
+        the file the window writes.
 - [x] **Wavelog upload** directly (#83, with LoTW and QRZ.com; what is left of
       it is in section 4). Cloudlog itself is not done: Wavelog's older API is
       Cloudlog's, so it may work as it is, but nobody has tried.

@@ -5,7 +5,7 @@ nav_order: 13
 
 # Integrations
 
-gtty talks to other station software six ways, all set up under *Preferences → Integration*:
+gtty talks to other station software seven ways, all set up under *Preferences → Integration*:
 
 | Interface | Direction | Used by |
 |---|---|---|
@@ -13,6 +13,7 @@ gtty talks to other station software six ways, all set up under *Preferences →
 | [fldigi-compatible XML-RPC server](#fldigi-compatible-xml-rpc) | a logger drives gtty as its modem | TLF, Not1MM, CQRLOG |
 | [Logbook server](#logbook-server-fllog-qlog) | gtty hands each logged QSO to a logbook | fllog, QLog |
 | [Xlog remote data](#xlog) | gtty hands each logged QSO to Xlog | Xlog |
+| [N1MM Logger+ UDP broadcasts](#n1mm-logger-udp-broadcasts) | gtty reports logged QSOs and the radio's state | Score boards, logbooks and station displays that listen for N1MM Logger+ |
 | [Skimmer spot feed](#skimmer-spot-feed) | loggers connect to gtty as to a DX cluster | TLF, Not1MM, QLog and other band maps |
 | [PSK Reporter](#psk-reporter) | gtty reports the stations it decodes | the pskreporter.info map |
 
@@ -203,6 +204,32 @@ Each QSO logged in gtty then goes to Xlog with the date, time (UTC), callsign, f
 Xlog does not acknowledge a record. gtty reports a failure only when it cannot connect, so check Xlog's status bar ("Remote data received from gtty") the first time. If the QSO goes nowhere, Xlog has no log open, or the log is read-only.
 
 Xlog can also take QSOs as ADIF on UDP port 2333, but use the remote-data route above: Xlog maps its fields itself there. Do not send gtty's WSJT-X UDP messages to port 2333 for Xlog; they are in a binary format Xlog does not read.
+
+## N1MM Logger+ UDP broadcasts
+
+[N1MM Logger+](https://n1mmwp.hamdocs.com/) is the contest logger most stations run on Windows. It announces what it does in small XML packets over UDP, and other programs are written to listen for those packets: score boards, logbooks that take contacts from N1MM, station displays and recorders. gtty sends the same packets, so those programs hear gtty.
+
+1. In gtty, *Preferences → Integration → N1MM Logger+ UDP broadcasts*: tick **Enable**.
+2. Set **Host** and **UDP port** to where the listening program is. The defaults are 127.0.0.1 and 12060, the port N1MM itself suggests. To reach every machine on your network, use its broadcast address, for example `192.168.1.255`.
+3. In the listening program, choose N1MM Logger+ as the source and the same port.
+
+| Packet | When gtty sends it | What it carries |
+|---|---|---|
+| `AppInfo` | At the start, and when the contest or your callsign changes | Your callsign, the contest, the logbook's file name |
+| `RadioInfo` | When the frequency, the mode or transmit changes, and every 10 seconds | Frequency in units of 10 Hz, mode, transmitting or not, whether a rig is connected, running (Auto CQ) or not |
+| `contactinfo` | For each QSO you log | Time, callsign, band and frequency, mode, both reports, the exchange both ways, name, locator, the WPX prefix of the callsign; with a country file the country, the continent, the points and which multipliers are new |
+
+The two switches turn off the `contactinfo` packets or the `RadioInfo` packets.
+
+What a packet says about the contest comes from [Preferences → Contest](logging.md#contests-and-the-cabrillo-log). The contest goes out under N1MM's own name for it (`CQWWRTTY`, `CQWPXRTTY`, `ARRLRTTY`), a contest gtty does not know under its Cabrillo name, and no contest as `DX`, N1MM's general log. In CQ WW RTTY the received zone is in `zone` and the state, province or DX in `exchange1`; a received serial number is in `rcvnr`.
+
+Limits:
+
+- The country prefix, the continent, the points and the multiplier flags need a [country file](logging.md#the-country-file-and-the-score), and the points and flags a contest gtty scores. Without them the country and the continent are empty and the rest is 0, and a score board that adds up the points shows no score.
+- gtty sends no score packet of its own; a score board gets the points with each QSO.
+- The `app` element says `GTTY`, not `N1MM`. A listener that insists on `N1MM` ignores the packets.
+- gtty sends no `contactreplace` or `contactdelete`: a QSO cannot be edited or deleted in gtty yet.
+- The contest names `CQWWRTTY`, `CQWPXRTTY` and `ARRLRTTY` are as remembered, not checked against a running N1MM Logger+. Not tried with any listening program yet; reports welcome.
 
 ## Skimmer spot feed
 

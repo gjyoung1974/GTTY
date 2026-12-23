@@ -153,6 +153,7 @@ GtkWidget* MainWindow::buildHeader() {
   g_menu_append(menu, "Clear all _text", "win.clear-text");
   g_menu_append(menu, "Clear _notches", "win.clear-notches");
   g_menu_append(menu, "_Export ADIF…", "win.export-adif");
+  g_menu_append(menu, "Export Cab_rillo…", "win.export-cabrillo");
   g_menu_append(menu, "_Upload QSOs…", "win.upload-log");
   g_menu_append(menu, "_Help", "win.help");
   g_menu_append(menu, "_About gtty", "win.about");
@@ -723,7 +724,7 @@ GtkWidget* MainWindow::buildStatusBar() {
 
 void MainWindow::installActions() {
   struct A { const char* name; };
-  static const char* names[] = {"prefs", "reset-afc", "clear-rx", "export-adif", "upload-log", "about",
+  static const char* names[] = {"prefs", "reset-afc", "clear-rx", "export-adif", "export-cabrillo", "upload-log", "about",
                                 "log-qso", "clear-qso", "abort-tx", "start-tx", "stop-tx", "clear-notches",
                                 "clear-text", "profile-clone", "profile-rename", "profile-delete",
                                 "profile-reset", "cw-id", "help", "other-shift", "close", nullptr};

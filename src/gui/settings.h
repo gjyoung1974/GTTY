@@ -140,6 +140,28 @@ struct Settings {
   // logging
   std::string scpPath;
   std::string logDbPath;
+  std::string ctyPath;              // the country file (cty.dat from country-files.com)
+  // The contest being worked (core/log/contest.h). Each QSO logged carries its name, the
+  // dupe check keeps to it, and Export Cabrillo writes its log.
+  std::string contestId;            // the Cabrillo CONTEST name ("CQ-WPX-RTTY"); blank: no contest
+  std::string contestSince;         // UTC date its QSOs count from ("2026-02-14"); blank: all of that name
+  std::string contestExchange;      // the exchange sent, '#' for the serial number ("#", "05 CA"); blank: the serial number
+  // The header of the Cabrillo log
+  std::string cabLocation;          // ARRL or RAC section, state or province; DX
+  std::string cabOperator = "SINGLE-OP";
+  bool cabAssisted = false;
+  std::string cabBand = "ALL";
+  std::string cabPower = "LOW";
+  std::string cabTransmitter = "ONE";
+  std::string cabOverlay, cabStation, cabClub, cabOperators, cabName, cabEmail;
+  std::string cabAddress;           // lines separated by ';'
+  std::string cabSoapbox;
+  // N1MM Logger+ UDP broadcasts (core/net/n1mm_udp.h): what listens for N1MM hears gtty
+  bool n1mmEnabled = false;
+  std::string n1mmHost = "127.0.0.1";
+  int n1mmPort = 12060;
+  bool n1mmSendContacts = true;     // each logged QSO as a contactinfo packet
+  bool n1mmSendRadio = true;        // frequency, mode and transmit state as RadioInfo packets
   // GridTracker2 / WSJT-X UDP protocol
   bool gtEnabled = false;
   std::string gtHost = "127.0.0.1";

@@ -50,6 +50,7 @@ nav_order: 16
 | Clear all text | Clear the receive and transmit panes |
 | Clear notches | Remove every notch |
 | Export ADIF… | Write the logbook to an ADIF file |
+| Export Cabrillo… | Write the log of the contest set under *Preferences → Contest* as a Cabrillo file |
 | Upload QSOs… | Send what LoTW, QRZ.com, Wavelog and World Radio League have not had yet, after asking |
 | Help | Open this manual in a browser (**Ctrl+F1**) |
 | About gtty | Version and license |
@@ -63,12 +64,13 @@ nav_order: 16
 | **RTTY** | Baud, tone preset, mark and space tones, follow the rig's sideband, stop bits; character set, unshift on space; AFC range, Net |
 | **Decoders** | Per engine: enabled, pane, vote, mode and custom values; best-guess pane and whether it sits below (default) or above the engine panes; Skimmer, channel step and callsigns on the waterfall; the radio's built-in decoder (serial device and speed) |
 | **Transmit** | Keying method, FSK device and polarity, diddle, word mode, AFSK level; PTT through rig, rig mode on TX, LTRS preamble, PTT lead; for PSK, Olivia and Contestia their audio level, rig mode on TX, PSK preamble and postamble, Olivia edge tones; Auto RX and delay, clear TX pane; Auto CQ interval and macro; TX monitor level; CW ID; Tune time-out |
-| **Station** | Callsign, name, QTH, grid; logbook and SCP paths; waterfall range and direction; font size; timestamps; session file; appearance |
+| **Station** | Callsign, name, QTH, grid; logbook, SCP and country file paths; waterfall range and direction; font size; timestamps; session file; appearance |
 | **Cluster** | Host, port, login, commands; only spots of the mode in use, this band, maximum age |
 | **Callbook** | Service, username, password, auto-fill |
 | **Online logs** | For LoTW, QRZ.com, Wavelog and World Radio League each: upload off, as logged or on request; TQSL program and Station Location; QRZ.com logbook API key; Wavelog address, station location ID and token; World Radio League API key and logbook |
 | **Bands** | Dial frequency per band button, for RTTY, for PSK, and for Olivia and Contestia |
-| **Integration** | WSJT-X UDP (GridTracker, QLog, KLog, Wavelog) host, port and what to exchange; XML-RPC bind address and port; logbook server (fllog, QLog) host and port; Xlog host and port; skimmer spot feed bind address and port; PSK Reporter |
+| **Contest** | The contest (its Cabrillo name), the exchange you send and the date its QSOs count from; the header of the Cabrillo log: location, categories, club, operators, name, address |
+| **Integration** | WSJT-X UDP (GridTracker, QLog, KLog, Wavelog) host, port and what to exchange; XML-RPC bind address and port; logbook server (fllog, QLog) host and port; Xlog host and port; N1MM Logger+ UDP broadcasts host, port and what to send; skimmer spot feed bind address and port; PSK Reporter |
 
 ## Defaults
 
@@ -110,6 +112,7 @@ nav_order: 16
 | `~/.config/gtty/profiles/<name>.conf` | One file per configuration, GLib key-file format |
 | `~/.local/share/gtty/logbook.sqlite` | The logbook (SQLite) |
 | `~/.local/share/gtty/MASTER.SCP` | Super Check Partial database (download separately) |
+| `~/.local/share/gtty/cty.dat` | Country file, for the country of a callsign and the contest score (download separately from country-files.com) |
 | `~/.local/share/gtty/sessions/gtty-YYYY-MM-DD.txt` | Daily session files |
 
 ## Band table

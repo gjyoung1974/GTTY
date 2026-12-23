@@ -223,6 +223,12 @@ are not UTF-8 read as Latin-1). All spots are kept; which of them the band map
 shows is decided when it is drawn, by `spotMatchesMode` for the kind of mode in
 use, so changing mode does not lose what was heard.
 
+### Contests (src/core/log/contest.cpp, cabrillo.cpp; src/core/net/n1mm_udp.cpp)
+
+A contest is its Cabrillo name. The settings hold the name, the sent exchange (`#` for the serial number) and the date its QSOs count from; `Logbook::setContest()` takes the name and the date, and from then on `isDupe()` asks only about that contest's QSOs on the band. Each QSO is stored with the name in the `contest` column, which `Logbook::open()` adds to a logbook that has none.
+
+`cabrilloLog()` writes the header and one general `QSO:` line for each QSO from `Logbook::forContest()`; the exchange is kept as typed, so a two-part exchange is two columns by its own space. `n1mm::contactInfo()`, `radioInfo()` and `appInfo()` build the XML documents N1MM Logger+ broadcasts, element for element in N1MM's order, and `N1mmUdpSender` sends each as one datagram. `CountryFile` (cty.cpp) reads `cty.dat` and says where a callsign is: a callsign the file names whole first, then the part of a stroked call that says where the station is, then the longest prefix; the WAE-only entities are left out when asked, for ARRL's contests. `scoreContest()` (scoring.cpp) walks the contest's QSOs in order and returns the points and new multipliers of each and the totals. The window scores the whole log again after each QSO, which is a few thousand lookups at most; the N1MM packet and the Cabrillo header take their numbers from that.
+
 ### Other logbooks (src/core/net/fllog_client.cpp, xlog_client.cpp)
 
 A logged QSO is handed on the way fldigi hands it: to fllog and QLog as one

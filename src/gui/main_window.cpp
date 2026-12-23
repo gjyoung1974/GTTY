@@ -24,11 +24,15 @@ MainWindow::MainWindow(AdwApplication* app)
   else toast("Logbook: " + err);
   if (!settings_.scpPath.empty() && scp_.load(settings_.scpPath, err))
     toast("Loaded " + std::to_string(scp_.size()) + " calls from MASTER.SCP");
+  loadCountryFile();
+  log_.setContest(settings_.contestId, settings_.contestSince);
+  updateQsoCount();
 
   openRadioDecoder();   // before the keyer and the PTT port: see RigDecodePort
   openAudio();
   openRig();
   openGridTracker();
+  openN1mm();
   deferRpcUntilFirstFrame();
   openSpotServer();
   openPskReporter();
@@ -450,6 +454,7 @@ void MainWindow::poll() {
   checkAudioDevices();
   checkInputHealth();
   gtTick();
+  n1mmTick();
   pskr_.tick(static_cast<uint32_t>(g_get_real_time() / G_USEC_PER_SEC));
   Event e;
   int budget = 200;
@@ -876,6 +881,7 @@ void MainWindow::onAction(GSimpleAction* a, GVariant*, gpointer p) {
   else if (name == "clear-text") self->clearText();
   else if (name == "clear-notches") self->clearNotches();
   else if (name == "export-adif") self->exportAdif();
+  else if (name == "export-cabrillo") self->exportCabrillo();
   else if (name == "upload-log") self->uploadPending();
   else if (name == "log-qso") self->logQso();
   else if (name == "clear-qso") self->clearQsoFields();
@@ -907,16 +913,19 @@ void MainWindow::applySettings() {
     openLogPath_.clear();
     if (log_.open(settings_.logDbPath, err)) openLogPath_ = settings_.logDbPath;
     else toast("Logbook: " + err);
-    char cnt[32];
-    snprintf(cnt, sizeof cnt, "%d QSOs", log_.count());
-    gtk_label_set_text(GTK_LABEL(qsoCountLabel_), cnt);
-    updateDupe();
   }
+  loadCountryFile();
+  // The contest decides what a dupe is and which QSOs the count names.
+  log_.setContest(settings_.contestId, settings_.contestSince);
+  updateQsoCount();
+  updateDupe();
+  bandMapDirty_ = true;
   if (!settings_.scpPath.empty()) scp_.load(settings_.scpPath, err);
   openRadioDecoder();   // before the keyer and the PTT port: see RigDecodePort
   openAudio();
   openRig();
   openGridTracker();
+  openN1mm();
   openRpc();
   openSpotServer();
   openPskReporter();

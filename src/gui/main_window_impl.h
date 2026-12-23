@@ -19,6 +19,9 @@
 #include <stdexcept>
 
 #include "core/log/adif.h"
+#include "core/log/cabrillo.h"
+#include "core/log/contest.h"
+#include "core/log/scoring.h"
 #include "core/log/grid.h"
 #include "core/version.h"
 #include "main_window.h"

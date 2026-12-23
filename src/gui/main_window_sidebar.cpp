@@ -308,8 +308,13 @@ void MainWindow::rebuildSkimList() {
       if (log_.isDupe(shownCall, bandForFrequency(dialFreqHz()), modeName())) gtk_widget_add_css_class(row, "spot-dupe");
       else if (log_.find(shownCall).empty()) gtk_widget_add_css_class(row, "spot-new");
     }
-    gtk_widget_set_tooltip_text(row, inAudio ? "Click: tune the decoders to this signal and take the callsign"
-                                             : "Click: QSY the rig onto this station and take the callsign");
+    std::string tip = inAudio ? "Click: tune the decoders to this signal and take the callsign"
+                              : "Click: QSY the rig onto this station and take the callsign";
+    if (!shownCall.empty() && cty_.loaded()) {
+      const CountryInfo c = cty_.lookup(shownCall);
+      if (c.found) tip = c.name + ", " + c.continent + ", zone " + std::to_string(c.cqZone) + "\n" + tip;
+    }
+    gtk_widget_set_tooltip_text(row, tip.c_str());
     gtk_list_box_append(GTK_LIST_BOX(skimList_), row);
   }
 }

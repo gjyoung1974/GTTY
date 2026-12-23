@@ -178,22 +178,94 @@ void MainWindow::logQso() {
   q.exchRcvd = gtk_editable_get_text(GTK_EDITABLE(exchEntry_));
   q.name = gtk_editable_get_text(GTK_EDITABLE(nameEntry_));
   if (q.call == ctx_.call) { q.grid = ctx_.grid; q.qth = ctx_.qth; }  // from GridTracker, callbook or a previous QSO
-  char ser[8];
-  snprintf(ser, sizeof ser, "%03d", gtk_spin_button_get_value_as_int(GTK_SPIN_BUTTON(serialSpin_)));
-  q.exchSent = ser;
+  const int serial = gtk_spin_button_get_value_as_int(GTK_SPIN_BUTTON(serialSpin_));
+  q.exchSent = sentExchange(serial);
+  q.contest = settings_.contestId;
   std::string err;
   if (!log_.add(q, err)) { toast("Log failed: " + err); return; }
+  updateQsoCount();   // the score with this QSO in it, which the N1MM packet reports
   gtReportQso(q);
   fllogReportQso(q);
   xlogReportQso(q);
+  n1mmReportQso(q, serial);
   uploadLogged(q);
   toast("Logged " + q.call);
   bandMapDirty_ = true;   // dupe coloring
   gtk_spin_button_spin(GTK_SPIN_BUTTON(serialSpin_), GTK_SPIN_STEP_FORWARD, 1);
   clearQsoFields();
-  char cnt[32];
-  snprintf(cnt, sizeof cnt, "%d QSOs", log_.count());
-  gtk_label_set_text(GTK_LABEL(qsoCountLabel_), cnt);
+}
+
+std::string MainWindow::sentExchange(int serial) const {
+  return expandExchange(settings_.contestId.empty() ? std::string() : settings_.contestExchange, serial);
+}
+
+void MainWindow::loadCountryFile() {
+  if (settings_.ctyPath == ctyLoadedPath_ && cty_.loaded()) return;
+  ctyLoadedPath_.clear();
+  cty_ = CountryFile();
+  // No file is the usual case until one is fetched: nothing to say then.
+  if (settings_.ctyPath.empty() || !g_file_test(settings_.ctyPath.c_str(), G_FILE_TEST_EXISTS)) return;
+  std::string err;
+  if (cty_.load(settings_.ctyPath, err)) ctyLoadedPath_ = settings_.ctyPath;
+  else toast("Country file: " + err);
+}
+
+void MainWindow::updateQsoCount() {
+  score_ = ContestScore();
+  scoreIds_.clear();
+  std::string text, tip;
+  if (settings_.contestId.empty()) {
+    text = std::to_string(log_.count()) + " QSOs";
+  } else {
+    const std::vector<Qso> qsos = log_.forContest(settings_.contestId, settings_.contestSince);
+    for (const Qso& q : qsos) scoreIds_.push_back(q.id);
+    score_ = scoreContest(settings_.contestId, settings_.myCall, qsos, cty_);
+    if (score_.scored) {
+      text = std::to_string(score_.qsos) + " QSOs, " + std::to_string(score_.points) + " pts × " +
+             std::to_string(score_.multTotal()) + " = " + std::to_string(score_.total());
+      tip = settings_.contestId + ", claimed score:";
+      for (int i = 0; i < 3; ++i)
+        if (score_.multNames[i][0]) tip += std::string(i ? ", " : " ") + std::to_string(score_.mults[i]) + " " + score_.multNames[i];
+      tip += "; " + std::to_string(score_.dupes) + " dupes. " + std::to_string(log_.count()) + " QSOs in the logbook.";
+    } else {
+      text = std::to_string(log_.count()) + " QSOs (" + std::to_string(qsos.size()) + " in the contest)";
+      if (const ContestDef* def = findContest(settings_.contestId); def && def->scoring != ContestScoring::None)
+        tip = !cty_.loaded() ? "No score: there is no country file (Preferences → Station)"
+                             : "No score: the country file does not know your callsign (Preferences → Station)";
+    }
+  }
+  gtk_label_set_text(GTK_LABEL(qsoCountLabel_), text.c_str());
+  gtk_widget_set_tooltip_text(qsoCountLabel_, tip.empty() ? nullptr : tip.c_str());
+}
+
+std::string MainWindow::countryNote(const std::string& call) const {
+  if (!cty_.loaded()) return "";
+  const CountryInfo c = cty_.lookup(call);
+  if (!c.found) return c.maritime ? "at sea" : "";
+  std::string note = c.name + ", " + c.continent + ", zone " + std::to_string(c.cqZone);
+  if (!score_.scored) return note;
+  // What the score would gain from this station now, on this band, with what is in Exch rcvd.
+  std::vector<Qso> qsos = log_.forContest(settings_.contestId, settings_.contestSince);
+  Qso next;
+  next.call = call;
+  next.band = bandForFrequency(dialFreqHz());
+  next.exchRcvd = gtk_editable_get_text(GTK_EDITABLE(exchEntry_));
+  qsos.push_back(next);
+  const ContestScore with = scoreContest(settings_.contestId, settings_.myCall, qsos, cty_);
+  const QsoScore& q = with.perQso.back();
+  if (q.dupe || !q.counted) return note;
+  std::string gain;
+  for (int i = 0; i < 3; ++i) {
+    if (!q.mult[i]) continue;
+    std::string kind = with.multNames[i];        // one of them: "countries" -> "country"
+    if (kind == "countries") kind = "country";
+    else if (kind == "prefixes") kind = "prefix";
+    else if (!kind.empty() && kind.back() == 's') kind.pop_back();
+    gain += (gain.empty() ? "" : ", ") + kind;
+  }
+  note += " · " + std::to_string(q.points) + (q.points == 1 ? " pt" : " pts");
+  if (!gain.empty()) note += " · NEW " + gain;
+  return note;
 }
 
 void MainWindow::clearQsoFields() {
@@ -224,6 +296,61 @@ void MainWindow::onAdifSaved(GObject* src, GAsyncResult* res, gpointer p) {
   gchar* path = g_file_get_path(f);
   std::string e;
   if (self->log_.exportAdif(path, e)) self->toast(std::string("Exported to ") + path);
+  else self->toast("Export failed: " + e);
+  g_free(path);
+  g_object_unref(f);
+}
+
+// The log of the contest set under Preferences → Contest, for the sponsor's robot.
+void MainWindow::exportCabrillo() {
+  if (settings_.contestId.empty()) { toast("No contest is set: Preferences → Contest"); return; }
+  if (log_.countContest(settings_.contestId, settings_.contestSince) == 0) {
+    toast("No QSOs logged in " + settings_.contestId + (settings_.contestSince.empty() ? "" : " since " + settings_.contestSince));
+    return;
+  }
+  std::string name = settings_.myCall.empty() ? std::string("gtty") : upper(settings_.myCall);
+  for (char& c : name) if (c == '/') c = '-';
+  GtkFileDialog* d = gtk_file_dialog_new();
+  gtk_file_dialog_set_initial_name(d, (name + ".log").c_str());
+  gtk_file_dialog_save(d, GTK_WINDOW(window_), nullptr, onCabrilloSaved, this);
+}
+
+void MainWindow::onCabrilloSaved(GObject* src, GAsyncResult* res, gpointer p) {
+  auto* self = static_cast<MainWindow*>(p);
+  GError* err = nullptr;
+  GFile* f = gtk_file_dialog_save_finish(GTK_FILE_DIALOG(src), res, &err);
+  if (!f) { if (err) g_error_free(err); return; }
+  const Settings& s = self->settings_;
+  CabrilloHeader h;
+  h.contest = s.contestId;
+  h.callsign = s.myCall;
+  h.location = s.cabLocation;
+  h.categoryOperator = s.cabOperator;
+  h.categoryAssisted = s.cabAssisted ? "ASSISTED" : "NON-ASSISTED";
+  h.categoryBand = s.cabBand;
+  h.categoryPower = s.cabPower;
+  h.categoryTransmitter = s.cabTransmitter;
+  h.categoryOverlay = s.cabOverlay;
+  h.categoryStation = s.cabStation;
+  h.club = s.cabClub;
+  h.operators = s.cabOperators;
+  h.name = s.cabName;
+  h.email = s.cabEmail;
+  h.gridLocator = s.myGrid;
+  h.createdBy = std::string("gtty ") + gtty::version();
+  for (size_t a = 0; a <= s.cabAddress.size();) {
+    size_t b = s.cabAddress.find(';', a);
+    if (b == std::string::npos) b = s.cabAddress.size();
+    h.address.push_back(s.cabAddress.substr(a, b - a));
+    a = b + 1;
+  }
+  if (!s.cabSoapbox.empty()) h.soapbox.push_back(s.cabSoapbox);
+  self->updateQsoCount();
+  if (self->score_.scored) h.claimedScore = std::to_string(self->score_.total());
+  const std::vector<Qso> qsos = self->log_.forContest(s.contestId, s.contestSince);
+  gchar* path = g_file_get_path(f);
+  std::string e;
+  if (writeCabrillo(path, h, qsos, e)) self->toast(std::to_string(qsos.size()) + " QSOs exported to " + path);
   else self->toast("Export failed: " + e);
   g_free(path);
   g_object_unref(f);
@@ -262,6 +389,7 @@ void MainWindow::lookupCall() {
   } else {
     callInfo_ = "New";
   }
+  if (const std::string where = countryNote(call); !where.empty()) callInfo_ += " · " + where;
   gtk_label_set_text(GTK_LABEL(callInfoLabel_), callInfo_.c_str());
   if (callbook_.enabled()) callbook_.lookup(call);
 }
