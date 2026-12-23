@@ -34,7 +34,7 @@ True FSK keying can be done via an ordinary USB serial adapter, supports Hamlib 
   band buttons. [Rig control](docs/rig-control.md)
 - **Logging**: SQLite logbook, ADIF export, dupe check, Super Check Partial, callsign
   highlighting, click a word to fill the log row, QRZ.com and HamQTH lookups, uploads to LoTW (through
-  TQSL), the QRZ.com logbook and Wavelog.
+  TQSL), the QRZ.com logbook, Wavelog and World Radio League.
   [Logging](docs/logging.md)
 - **Macros** on F1 to F12 with fldigi's tags, Auto CQ. [Macros](docs/macros.md)
 - **Works with the rest of the station**: an fldigi-compatible XML-RPC server for TLF,

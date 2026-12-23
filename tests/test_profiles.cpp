@@ -208,7 +208,8 @@ int main() {
     Settings s;
     CHECK_EQ(s.lotwUpload, 0);
     CHECK_EQ(s.qrzLogUpload, 0);
-    CHECK_EQ(s.wavelogUpload, 0);                       // nothing is sent anywhere until it is asked for
+    CHECK_EQ(s.wavelogUpload, 0);
+    CHECK_EQ(s.wrlUpload, 0);                           // nothing is sent anywhere until it is asked for
     s.lotwUpload = 1;
     s.tqslPath = "/opt/tqsl/bin/tqsl";
     s.lotwLocation = "Home QTH";
@@ -219,6 +220,10 @@ int main() {
     s.wavelogKey = "wl2_secret";
     s.wavelogKeyInKeyring = true;
     s.wavelogStationId = 3;
+    s.wrlUpload = 1;
+    s.wrlKey = "wrl_live_secret";
+    s.wrlKeyInKeyring = true;
+    s.wrlLogbook = "POTA 2026";
     CHECK(s.saveTo(path));
     Settings r;
     CHECK(r.loadFrom(path));
@@ -232,9 +237,14 @@ int main() {
     CHECK_EQ(r.wavelogUrl, std::string("https://log.example.org"));
     CHECK(r.wavelogKeyInKeyring && r.wavelogKey.empty());
     CHECK_EQ(r.wavelogStationId, 3);
+    CHECK_EQ(r.wrlUpload, 1);
+    CHECK(r.wrlKeyInKeyring && r.wrlKey.empty());
+    CHECK_EQ(r.wrlLogbook, std::string("POTA 2026"));
+    CHECK(r.wrlUrl.empty());
     std::ifstream f(path);
     const std::string file((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
     CHECK(file.find("wl2_secret") == std::string::npos);
+    CHECK(file.find("wrl_live_secret") == std::string::npos);
     {
       std::ofstream bad(path);
       bad << "[lotw]\nupload=7\n[wavelog]\nstation_id=0\n";

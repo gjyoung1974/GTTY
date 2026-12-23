@@ -234,9 +234,10 @@ not be delivered is reported in the window.
 
 ### Online logbooks (src/core/log/log_upload.cpp)
 
-LoTW, the QRZ.com logbook and Wavelog. The requests and the reading of the
-answers are plain functions on text (`qrzInsertBody`, `parseQrzResponse`,
-`wavelogRequest`, `parseWavelogResponse`, `tqslCommand`, `tqslResult`), so
+LoTW, the QRZ.com logbook, Wavelog and World Radio League. The requests and
+the reading of the answers are plain functions on text (`qrzInsertBody`,
+`parseQrzResponse`, `wavelogRequest`, `parseWavelogResponse`,
+`wrlContactRequest`, `parseWrlResponse`, `tqslCommand`, `tqslResult`), so
 they are tested without a network. Every answer becomes an `UploadResult`:
 accepted (taken now, or the logbook had it already), try again later (not
 reached, told to wait), or a problem with the setup (key, address, station),
@@ -248,6 +249,13 @@ after which the rest of a run is not tried.
 - QRZ.com: one form POST per QSO, `KEY`, `ACTION=INSERT`, `ADIF`.
 - Wavelog: one JSON POST per QSO; a `wl2_` token goes to API v2 with a Bearer
   header, any other key to the older `api/qso`.
+- World Radio League: one JSON POST per QSO to `/v1/contacts`, the key as a
+  Bearer header. Its own field names, not ADIF, and it refuses a field it
+  does not know. `409 DUPLICATE_CONTACT` counts as uploaded; the error's
+  `code` decides what an answer means, its `message` is what the operator is
+  shown. A logbook given by name is looked up once a run with
+  `GET /v1/logbooks`. On `429` with a `Retry-After` of up to 90 s the uploader
+  waits and sends the QSO again (60 writes a minute are allowed).
 
 `LogUploader` is the queue, with a thread of its own, started with the first
 upload. Its answers reach the window as `LogUploadEvent`; the window notes in
@@ -257,7 +265,7 @@ a TQSL run in hand; those QSOs stay to be uploaded.
 
 ### Passwords and keys (src/gui/secret_store.cpp)
 
-The callbook password, the QRZ.com logbook key and the Wavelog token. Kept in the system keyring, not in the configuration file, which gets copied
+The callbook password, the QRZ.com logbook key, the Wavelog token and the World Radio League key. Kept in the system keyring, not in the configuration file, which gets copied
 between machines: the Secret Service through libsecret on Linux, the Keychain
 on macOS, keyed by service and username. The configuration records only that
 it is there. A password still in a file from an older version is moved over

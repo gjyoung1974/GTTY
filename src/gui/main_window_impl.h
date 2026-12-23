@@ -6,7 +6,7 @@
 //   main_window_sidebar.cpp      Skimmer list, band map and cluster, spot feed, PSK Reporter
 //   main_window_rpc.cpp          the fldigi XML-RPC server and what its methods act on
 //   main_window_gridtracker.cpp  WSJT-X UDP (GridTracker), fllog and Xlog forwarding
-//   main_window_upload.cpp       uploads to LoTW (TQSL), QRZ.com and Wavelog
+//   main_window_upload.cpp       uploads to LoTW (TQSL), QRZ.com, Wavelog and World Radio League
 #pragma once
 #include <algorithm>
 #include <cctype>

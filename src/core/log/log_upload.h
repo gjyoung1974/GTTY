@@ -1,7 +1,7 @@
 // Logged QSOs sent on to the online logbooks: ARRL's Logbook of The World (signed and
 // uploaded by the operator's own TQSL, run as a command), the QRZ.com logbook (its
-// key=value API) and Wavelog (its JSON API, v2 with a wl2_ token or the older one with a
-// key). The requests and the reading of the answers are plain functions, tested as text;
+// key=value API), Wavelog (its JSON API, v2 with a wl2_ token or the older one with a
+// key) and World Radio League (its JSON API, one contact a request). The requests and the reading of the answers are plain functions, tested as text;
 // LogUploader runs them one after the other on a thread of its own.
 #pragma once
 #include <atomic>
@@ -19,10 +19,11 @@
 
 namespace gtty {
 
-enum class UploadService { Lotw, Qrz, Wavelog };
-inline constexpr UploadService kUploadServices[] = {UploadService::Lotw, UploadService::Qrz, UploadService::Wavelog};
-const char* uploadServiceId(UploadService s);     // "lotw", "qrz", "wavelog": the name in the logbook file
-const char* uploadServiceName(UploadService s);   // "LoTW", "QRZ.com", "Wavelog"
+enum class UploadService { Lotw, Qrz, Wavelog, Wrl };
+inline constexpr UploadService kUploadServices[] = {UploadService::Lotw, UploadService::Qrz, UploadService::Wavelog,
+                                                    UploadService::Wrl};
+const char* uploadServiceId(UploadService s);     // "lotw", "qrz", "wavelog", "wrl": the name in the logbook file
+const char* uploadServiceName(UploadService s);   // "LoTW", "QRZ.com", "Wavelog", "World Radio League"
 
 struct UploadResult {
   bool accepted = false;     // the logbook has the QSO: taken now, or it had it already
@@ -46,6 +47,10 @@ struct UploadConfig {
   std::string wavelogUrl;                 // the site: https://log.example.org or https://example.org/wavelog
   std::string wavelogKey;                 // a wl2_ token (API v2) or a read/write API key (the older API)
   int wavelogStationId = 1;               // the station location's number
+  // World Radio League
+  std::string wrlKey;                     // wrl_live_...: one key for the whole account
+  std::string wrlUrl = "https://api.worldradioleague.com";
+  std::string wrlLogbook;                 // a logbook's name or its id; blank: the account's default logbook
 };
 
 // ---- QRZ.com
@@ -67,6 +72,22 @@ std::string wavelogEndpoint(const std::string& url, bool v2);
 HttpRequest wavelogRequest(const UploadConfig& cfg, const std::string& adifRecords);
 UploadResult parseWavelogResponse(bool v2, long httpStatus, const std::string& body);
 
+// ---- World Radio League (https://worldradioleague.com/developer, API 1.1.0)
+struct WrlLogbook { std::string id, name; };
+// True for a logbook's id (a UUID) as against its name.
+bool wrlIsLogbookId(const std::string& s);
+// POST /v1/contacts for one QSO. `logbookId` blank: the account's default logbook.
+HttpRequest wrlContactRequest(const UploadConfig& cfg, const Qso& q, const std::string& logbookId);
+// 201 logged; 409 DUPLICATE_CONTACT: it has the QSO; otherwise {"error":{"code":...,"message":...}}.
+UploadResult parseWrlResponse(long httpStatus, const std::string& body);
+// GET /v1/logbooks, a page of them; `cursor` is the page before's nextCursor.
+HttpRequest wrlLogbooksRequest(const UploadConfig& cfg, const std::string& cursor);
+// The logbooks of one page and the cursor of the next ("" at the end). False: not such an answer.
+bool parseWrlLogbooks(const std::string& body, std::vector<WrlLogbook>& out, std::string& nextCursor);
+// The id of the logbook called `name` (case is not minded) among `all`. False with `err`
+// when there is none, or more than one.
+bool wrlFindLogbook(const std::vector<WrlLogbook>& all, const std::string& name, std::string& id, std::string& err);
+
 // ---- LoTW
 // The command that signs and uploads `adifPath`, without questions: tqsl -d -u -a compliant -x [-l location] file
 std::vector<std::string> tqslCommand(const UploadConfig& cfg, const std::string& adifPath);
@@ -82,12 +103,19 @@ std::string adifFile(const std::vector<Qso>& qsos, const std::string& myCall, co
 bool runProgram(const std::vector<std::string>& argv, int timeoutSec, int& exitStatus, std::string& output, std::string& err,
                 const std::atomic<bool>* cancel = nullptr);
 // One HTTP POST. False with `err` when the server was not reached; an HTTP error status is an answer.
-bool httpPost(const HttpRequest& req, const std::string& userAgent, long& status, std::string& response, std::string& err);
+// `retryAfterSec`, when asked for, is the answer's Retry-After in seconds (0: none).
+bool httpPost(const HttpRequest& req, const std::string& userAgent, long& status, std::string& response, std::string& err,
+              long* retryAfterSec = nullptr);
+// The same as a GET; the request's body is not sent.
+bool httpGet(const HttpRequest& req, const std::string& userAgent, long& status, std::string& response, std::string& err,
+             long* retryAfterSec = nullptr);
 bool httpAvailable();   // built with libcurl
 
-// One upload, blocking: all of `qsos` in one run for LoTW; QRZ.com and Wavelog one QSO at a
-// time, `each` called after every one. Returns after the last, after the first that says
+// One upload, blocking: all of `qsos` in one run for LoTW; QRZ.com, Wavelog and World Radio
+// League one QSO at a time, `each` called after every one. World Radio League told to wait
+// for up to kWrlMaxWaitSec is waited for, and the QSO sent again. Returns after the last, after the first that says
 // retryLater or setupProblem, or once `cancel` is true (nothing is reported for what was cut short).
+inline constexpr long kWrlMaxWaitSec = 90;
 void uploadQsos(UploadService service, const UploadConfig& cfg, const std::vector<Qso>& qsos,
                 const std::function<void(const std::vector<int64_t>& ids, const UploadResult& r)>& each,
                 const std::atomic<bool>* cancel = nullptr);

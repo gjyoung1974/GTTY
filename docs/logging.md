@@ -51,11 +51,12 @@ Lookups need a build with libcurl; the Debian packages and the AppImage have it.
 
 ## ADIF export
 
-**Export ADIF…** in the menu writes the whole logbook to a file (`gtty-log.adi` by default) for import into another logger or an online log. QSOs can also be sent straight to LoTW, QRZ.com and Wavelog (below), and GridTracker can forward each QSO as it is logged; see [Integrations](integrations.md).
+**Export ADIF…** in the menu writes the whole logbook to a file (`gtty-log.adi` by default) for import into another logger or an online log. QSOs can also be sent straight to LoTW, QRZ.com, Wavelog and World Radio League (below), and GridTracker can forward each QSO as it is logged; see [Integrations](integrations.md).
 
-## Online logbooks: LoTW, QRZ.com, Wavelog
+## Online logbooks: LoTW, QRZ.com, Wavelog, World Radio League
+{: #online-logbooks-lotw-qrzcom-wavelog }
 
-gtty can send logged QSOs on to ARRL's Logbook of The World, to your QRZ.com logbook and to a Wavelog site. Each is set up on its own under *Preferences → Online logs* and is off until you switch it on there:
+gtty can send logged QSOs on to ARRL's Logbook of The World, to your QRZ.com logbook, to a Wavelog site and to World Radio League. Each is set up on its own under *Preferences → Online logs* and is off until you switch it on there:
 
 | Upload | What happens |
 |---|---|
@@ -95,11 +96,22 @@ Thanks to Michel for suggesting this one. Enter:
 
 To have QSOs appear in Wavelog without a key there is also the WSJT-X UDP route through WaveLogGate; see [Integrations](integrations.md).
 
+### World Radio League
+
+Thanks to KG5EIU for suggesting this one. gtty uses World Radio League's [developer API](https://worldradioleague.com/developer/), which is free to use. Enter:
+
+- an **API key**: sign in to World Radio League, open *Integrations → Developer API* and choose *Generate API key*. The key starts with `wrl_live_` and is shown only once, so copy it straight into gtty. One key is for your whole account.
+- the **logbook**, if you have more than one there: its name as World Radio League shows it (capitals do not matter), or its ID. Left blank, the QSOs go to your default logbook: the only one you have, or the one chosen beside the key under *Integrations → Developer API*. With several logbooks and neither a name here nor a default there, World Radio League refuses the QSO and gtty says so. A QSO cannot be moved to another logbook afterwards, so check the name before the first upload.
+
+Each QSO is sent on its own, with your callsign and grid from *Preferences → Station*. A received contest exchange has no field of its own there: it goes into the notes, after the comment. World Radio League counts a QSO as one it already has when the callsign, your callsign, the band and the mode agree and the times are within 15 minutes; gtty then counts it as uploaded.
+
+World Radio League takes 60 QSOs a minute and 5,000 a day from one account. **Upload QSOs…** with more than 60 to send pauses when it is told to wait, for a minute at most, and goes on by itself; 200 QSOs take a few minutes. Past the daily number the rest stays for the next day's upload.
+
 ### Where the keys are kept
 
-The QRZ.com key and the Wavelog token are kept like the callbook password: in the system keyring where there is one, otherwise in the configuration file (see the note under [Callbook lookup](#callbook-lookup)). LoTW needs no key in gtty; the certificate stays with TQSL.
+The QRZ.com key, the Wavelog token and the World Radio League key are kept like the callbook password: in the system keyring where there is one, otherwise in the configuration file (see the note under [Callbook lookup](#callbook-lookup)). LoTW needs no key in gtty; the certificate stays with TQSL.
 
-QRZ.com and Wavelog uploads need a build with libcurl; the Debian packages and the AppImage have it.
+QRZ.com, Wavelog and World Radio League uploads need a build with libcurl; the Debian packages and the AppImage have it.
 
 ## Timestamps and the session file
 

@@ -1,4 +1,5 @@
-// Passwords and keys (the callbook password, the QRZ.com logbook key, the Wavelog token) in
+// Passwords and keys (the callbook password, the QRZ.com logbook key, the Wavelog token, the
+// World Radio League key) in
 // the system's keyring: the Secret Service (GNOME Keyring,
 // KWallet) through libsecret on Linux, the Keychain on macOS. A build without either
 // reports available() false and the password stays in the configuration file.
@@ -11,7 +12,7 @@
 namespace gtty::secrets {
 
 struct Key {
-  std::string service;   // "qrz", "hamqth", "qrz-logbook", "wavelog"
+  std::string service;   // "qrz", "hamqth", "qrz-logbook", "wavelog", "wrl"
   std::string user;      // the account: username, callsign, or the site's address
 };
 
