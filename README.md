@@ -2,6 +2,7 @@
 
 gtty is a GTK4/libadwaita RTTY terminal with a modern contest-style feature set.
 It builds and runs natively on Linux and on macOS (Apple silicon and Intel).
+A Windows build exists and is experimental: see [Windows](#windows-experimental) below.
 
 **User manual: <https://github.com/gjyoung1974/GTTY/wiki>** (source in [`docs/`](docs/index.md), also reachable from Help in the application menu or **Ctrl+F1**).
 
@@ -71,6 +72,19 @@ On macOS, with Homebrew: `brew install cmake ninja pkg-config gtk4 libadwaita ha
 portaudio fftw libsamplerate libsndfile codec2`, then the same four commands.
 [Installation](docs/installation.md#building-from-source) says which dependencies are
 optional and how to build the `.app`.
+
+### Windows (experimental)
+
+gtty also builds for 64-bit Windows 10 and 11 (MinGW-w64, in an MSYS2 UCRT64 shell or
+cross-compiled from Linux). This port is experimental:
+
+- Nobody has transmitted with it yet. The serial code (FSK keying, PTT) has been run only
+  as far as Wine goes, and has no tests.
+- No release carries a Windows package. The `windows` CI job builds a `.zip` and an
+  unsigned installer on every push and keeps them as artifacts of the run.
+- Expect rough edges, and please report what you find.
+
+[Development](docs/development.md#windows-experimental) has the build steps.
 
 ## First steps
 
