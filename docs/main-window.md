@@ -137,6 +137,8 @@ In PSK, Olivia and Contestia the row shows only what applies: **Baud**, **Shift/
 
 Shows rig errors, the Super Check Partial matches for the partial call in the Call field, and similar short messages. Longer messages appear as toasts at the bottom of the window.
 
+The version of gtty that is running is at the right end of the line: `v0.6.0` for a release, `v0.6.0-3-g1a2b3c4` for a build made three commits after that release, and the commit alone for a build that saw no release tag. The text can be selected and copied into a problem report.
+
 ## Sidebar
 
 The sidebar has two pages, **Cluster** and **Skimmer**, switched at its top. The **This band** box limits the cluster band map to the current band. The arrow button collapses the sidebar; the sidebar button in the header bar reopens it. See [DX cluster band map](cluster.md) and [Decoders](decoders.md#skimmer).

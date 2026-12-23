@@ -14,7 +14,7 @@ gtty is the program I wanted: a single mode on a current Linux desktop. It imple
 
 True FSK keying can be done via an ordinary USB serial adapter, supports Hamlib rig control, & GridTracker and XML-RPC logger integration.  A terminal that does not fit into the rest of the station likely won't get used.
 
-![gtty in dark mode decoding a 20 m RTTY band: waterfall with the shaded tone window, XY scope, best-guess vote pane over the four decoder engines with highlighted callsigns, the Skimmer list of stations found across the passband, band buttons, macros and the log entry row](docs/screenshot.png)
+![gtty in dark mode decoding a 20 m RTTY band: waterfall with the shaded tone window, XY scope, three decoder engine panes over the best-guess vote pane with highlighted callsigns, the Skimmer list of stations found across the passband, band buttons, macros, the log entry row and the version in the status line](docs/screenshot.png)
 
 ## What it does
 
@@ -79,8 +79,8 @@ optional and how to build the `.app`.
 gtty also builds for 64-bit Windows 10 and 11 (MinGW-w64, in an MSYS2 UCRT64 shell or
 cross-compiled from Linux). This port is experimental:
 
-- The Windows version is highly experimental. It has not been field testsed at all.  
-  The serial code (FSK keying, PTT) has been run only been tried under Wine on Linux.
+- The Windows version is highly experimental. It has not been field tested at all.  
+  The serial code (FSK keying, PTT) has only been tried under Wine on Linux.
 - No release carries a Windows package. The `windows` CI job builds a `.zip` and an
   unsigned installer on every push and keeps them as artifacts of the run.
 - Expect rough edges, and please report what you find.
@@ -113,8 +113,8 @@ src/cli      gtty-cli
 src/gui      the GTK4/libadwaita application
 tests        unit tests (ctest), and integration tests that drive gtty with other
              programs' own client code
-tools        the decoder benchmark
-packaging    man pages, Debian files, AppImage and macOS app scripts
+tools        the decoder benchmark and the script that builds the wiki pages
+packaging    man pages, Debian files, AppImage, macOS app and Windows scripts
 data         desktop entry, AppStream metainfo, icon
 docs         the user manual, the architecture notes and the list of open work
 ```

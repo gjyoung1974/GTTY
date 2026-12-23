@@ -95,4 +95,4 @@ With FSK or CAT keying the ID is sent by keying PTT, which carries the mark tone
 
 ## Getting help
 
-Report problems at the [issue tracker](https://github.com/gjyoung1974/GTTY/issues). Include the gtty version from the About dialog, the distribution, the rig and keying method, and, for decoding problems, a recording made with `gtty-cli record`.
+Report problems at the [issue tracker](https://github.com/gjyoung1974/GTTY/issues). Include the gtty version from the lower right corner of the window or the About dialog, the distribution, the rig and keying method, and, for decoding problems, a recording made with `gtty-cli record`.
