@@ -1,5 +1,5 @@
 // MainWindow: logged QSOs sent on to the online logbooks: LoTW through the operator's
-// TQSL, the QRZ.com logbook and Wavelog (core/log/log_upload.h). Each QSO as it is logged,
+// TQSL, the QRZ.com logbook, Wavelog and World Radio League (core/log/log_upload.h). Each QSO as it is logged,
 // or what is still to go on request; what has gone is noted in the logbook file.
 #include "main_window_impl.h"
 
@@ -28,6 +28,9 @@ UploadConfig MainWindow::uploadConfig() const {
   c.wavelogUrl = settings_.wavelogUrl;
   c.wavelogKey = settings_.wavelogKey;
   c.wavelogStationId = settings_.wavelogStationId;
+  c.wrlKey = settings_.wrlKey;
+  c.wrlLogbook = settings_.wrlLogbook;
+  if (!settings_.wrlUrl.empty()) c.wrlUrl = settings_.wrlUrl;
   return c;
 }
 
@@ -36,6 +39,7 @@ int MainWindow::uploadMode(UploadService s) const {
     case UploadService::Lotw: return settings_.lotwUpload;
     case UploadService::Qrz: return settings_.qrzLogUpload;
     case UploadService::Wavelog: return settings_.wavelogUpload;
+    case UploadService::Wrl: return settings_.wrlUpload;
   }
   return 0;
 }
@@ -44,6 +48,7 @@ std::string MainWindow::uploadNotReady(UploadService s) const {
   if (settings_.myCall.empty()) return "set your callsign under Preferences → Station";
   if (s == UploadService::Lotw) return "";
   if (!httpAvailable()) return "this build has no libcurl";
+  if (s == UploadService::Wrl) return settings_.wrlKey.empty() ? "no API key (Preferences → Online logs)" : "";
   if (s == UploadService::Qrz) return settings_.qrzLogKey.empty() ? "no API key (Preferences → Online logs)" : "";
   if (settings_.wavelogUrl.empty()) return "no address (Preferences → Online logs)";
   return settings_.wavelogKey.empty() ? "no API key (Preferences → Online logs)" : "";
@@ -72,6 +77,14 @@ void MainWindow::openUploads() {
   wl.key = [this] { return secrets::Key{"wavelog", settings_.wavelogUrl}; };
   wl.what = "Wavelog key";
   syncSecret(wavelogSecret_, wl);
+
+  // One key for the whole World Radio League account: kept by callsign, as QRZ.com's.
+  SecretSpec wrl = qrz;
+  wrl.value = &Settings::wrlKey;
+  wrl.inKeyring = &Settings::wrlKeyInKeyring;
+  wrl.key = [this] { return secrets::Key{"wrl", upper(settings_.myCall)}; };
+  wrl.what = "World Radio League key";
+  syncSecret(wrlSecret_, wrl);
 }
 
 void MainWindow::uploadLogged(const Qso& q) {
