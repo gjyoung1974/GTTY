@@ -2,11 +2,6 @@
 // The server here reads the request the way QLog's FldigiTCPServer does: one
 // read, everything after the blank line is the XML, and the ADIF record is the
 // text of the first <value> element, which must not hold a child element.
-#include <arpa/inet.h>
-#include <netinet/in.h>
-#include <poll.h>
-#include <unistd.h>
-
 #include <atomic>
 #include <chrono>
 #include <cstring>
@@ -36,8 +31,7 @@ struct FakeLogbook {
 
   bool start() {
     fd = net::socketFd(AF_INET, SOCK_STREAM, 0);
-    int one = 1;
-    setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &one, sizeof one);
+    net::reuseAddr(fd);
     for (uint16_t p = 18421; p < 18441; ++p) {
       sockaddr_in sa{};
       sa.sin_family = AF_INET;
@@ -52,7 +46,7 @@ struct FakeLogbook {
   void stop() {
     run = false;
     if (thread.joinable()) thread.join();
-    if (fd >= 0) ::close(fd);
+    if (fd >= 0) net::closeFd(fd);
   }
   static std::string unescape(std::string s) {
     for (auto [from, to] : {std::pair<const char*, const char*>{"&lt;", "<"}, {"&gt;", ">"}, {"&quot;", "\""}, {"&amp;", "&"}}) {
@@ -63,13 +57,13 @@ struct FakeLogbook {
   }
   void loop() {
     while (run) {
-      pollfd p{fd, POLLIN, 0};
-      if (::poll(&p, 1, 50) <= 0) continue;
+      pollfd p = net::pollEntry(fd, POLLIN);
+      if (net::pollFds(&p, 1, 50) <= 0) continue;
       int c = ::accept(fd, nullptr, nullptr);
       if (c < 0) continue;
-      pollfd cp{c, POLLIN, 0};
+      pollfd cp = net::pollEntry(c, POLLIN);
       std::string data;
-      if (::poll(&cp, 1, 2000) > 0) {
+      if (net::pollFds(&cp, 1, 2000) > 0) {
         // Let the whole request arrive, then read once, as readAll() on the first readyRead does.
         std::this_thread::sleep_for(std::chrono::milliseconds(30));
         char buf[8192];
@@ -93,7 +87,7 @@ struct FakeLogbook {
       }
       std::string out = ok ? answer : std::string("HTTP/1.1 400 Internal Error\r\n");
       ::send(c, out.data(), out.size(), net::sendFlags());
-      ::close(c);
+      net::closeFd(c);
     }
   }
 };

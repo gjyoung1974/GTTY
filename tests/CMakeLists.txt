@@ -1,4 +1,10 @@
-foreach(t test_baudot test_modem test_ml test_macros test_callsign test_wsjtx test_xmlrpc test_sockets test_cluster test_callbook test_cw test_voter test_codec2 test_skimmer test_spots test_pskreporter test_fllog test_xlog test_ptt test_line_breaks test_noise_floor test_rx_highlight test_trailing_noise test_sideband test_rig_decode_port test_rig_width test_rx_during_tx test_serial_ports test_audio_devices test_psk31 test_psk_modes test_olivia test_fldigi_rpc test_log test_transmitter test_dsp_io test_fsk_keyer test_log_upload test_hf_channel)
+set(GTTY_CORE_TESTS test_baudot test_modem test_ml test_macros test_callsign test_wsjtx test_xmlrpc test_sockets test_cluster test_callbook test_cw test_voter test_codec2 test_skimmer test_spots test_pskreporter test_fllog test_xlog test_line_breaks test_noise_floor test_rx_highlight test_trailing_noise test_sideband test_rig_width test_rx_during_tx test_audio_devices test_psk31 test_psk_modes test_olivia test_fldigi_rpc test_log test_transmitter test_dsp_io test_log_upload test_hf_channel)
+# The serial ports are tried on pseudo-terminals and on a made-up /dev, which Windows
+# does not have: its serial code (src/core/rig/*_win.cpp) has no tests yet.
+if(NOT WIN32)
+  list(APPEND GTTY_CORE_TESTS test_ptt test_rig_decode_port test_serial_ports test_fsk_keyer)
+endif()
+foreach(t ${GTTY_CORE_TESTS})
   add_executable(${t} ${t}.cpp)
   target_link_libraries(${t} PRIVATE gttycore)
   add_test(NAME ${t} COMMAND ${t})
@@ -24,10 +30,15 @@ endif()
 # keyring of whoever runs the tests, so it is opt-in: GTTY_TEST_KEYRING=1, see the file.
 pkg_check_modules(GIO IMPORTED_TARGET gio-2.0)
 if(GIO_FOUND)
-  add_executable(test_secret_store test_secret_store.cpp ${CMAKE_SOURCE_DIR}/src/gui/secret_store.cpp)
+  if(GTTY_KEYRING AND WIN32)
+    add_executable(test_secret_store test_secret_store.cpp ${CMAKE_SOURCE_DIR}/src/gui/secret_store_win.cpp)
+  else()
+    add_executable(test_secret_store test_secret_store.cpp ${CMAKE_SOURCE_DIR}/src/gui/secret_store.cpp)
+  endif()
   target_include_directories(test_secret_store PRIVATE ${CMAKE_SOURCE_DIR}/src/gui)
   target_link_libraries(test_secret_store PRIVATE PkgConfig::GIO)
-  if(GTTY_KEYRING AND APPLE)
+  if(GTTY_KEYRING AND WIN32)
+  elseif(GTTY_KEYRING AND APPLE)
     target_compile_definitions(test_secret_store PRIVATE GTTY_HAVE_KEYCHAIN=1)
     target_link_libraries(test_secret_store PRIVATE "-framework Security" "-framework CoreFoundation")
   elseif(GTTY_KEYRING)
@@ -56,7 +67,7 @@ endif()
 #   GTTY_INTEGRATION=1 ctest --test-dir build -R not1mm
 # and reports "skipped" otherwise, or when Not1MM or a display is missing.
 find_package(Python3 COMPONENTS Interpreter)
-if(Python3_FOUND AND TARGET gtty)
+if(Python3_FOUND AND TARGET gtty AND NOT WIN32)   # they drive the Linux desktop's programs
   add_test(NAME not1mm_integration
            COMMAND Python3::Interpreter ${CMAKE_CURRENT_SOURCE_DIR}/integration/test_not1mm.py)
   set_tests_properties(not1mm_integration PROPERTIES
@@ -107,3 +118,12 @@ add_test(NAME version_detection
 # Decoder error rates on simulated HF channels: a measurement, not a ctest. See docs/development.md.
 add_executable(bench_channel bench_channel.cpp)
 target_link_libraries(bench_channel PRIVATE gttycore)
+
+# Cross-compiled for Windows, the tests run under Wine (the toolchain file names it as
+# the emulator), which finds the libraries' DLLs through WINEPATH.
+if(WIN32 AND CMAKE_CROSSCOMPILING AND WIN_SYSROOT)
+  get_property(gtty_tests DIRECTORY PROPERTY TESTS)
+  foreach(t ${gtty_tests})
+    set_property(TEST ${t} APPEND PROPERTY ENVIRONMENT "WINEPATH=${WIN_SYSROOT}/ucrt64/bin" "WINEDEBUG=-all")
+  endforeach()
+endif()

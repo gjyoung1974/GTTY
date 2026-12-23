@@ -3,10 +3,6 @@
 #include "core/net/fllog_client.h"
 #include "core/net/socket_compat.h"
 
-#include <poll.h>
-#include <sys/socket.h>
-#include <unistd.h>
-
 #include <cerrno>
 #include <cstdio>
 #include <cstring>
@@ -112,15 +108,15 @@ bool xlogSend(const std::string& host, uint16_t port, const std::string& record,
   while (off < record.size()) {
     ssize_t n = ::send(fd, record.data() + off, record.size() - off, net::sendFlags());
     if (n > 0) { off += static_cast<size_t>(n); continue; }
-    if (n < 0 && (errno == EAGAIN || errno == EWOULDBLOCK)) {
-      pollfd p{fd, POLLOUT, 0};
-      if (::poll(&p, 1, kTimeoutMs) > 0) continue;
+    if (n < 0 && (net::lastError() == EAGAIN || net::lastError() == EWOULDBLOCK)) {
+      pollfd p = net::pollEntry(fd, POLLOUT);
+      if (net::pollFds(&p, 1, kTimeoutMs) > 0) continue;
     }
-    err = n < 0 ? std::strerror(errno) : "connection closed";
+    err = n < 0 ? std::strerror(net::lastError()) : "connection closed";
     ok = false;
     break;
   }
-  ::close(fd);
+  net::closeFd(fd);
   return ok;
 }
 

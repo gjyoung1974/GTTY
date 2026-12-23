@@ -13,11 +13,10 @@ using namespace gtty;
 
 int main() {
   // Point XDG dirs at a scratch directory before GLib caches them.
-  char tmpl[] = "/tmp/gtty-profiles-XXXXXX";
-  const char* tmp = g_mkdtemp(tmpl);
+  const char* tmp = g_dir_make_tmp("gtty-profiles-XXXXXX", nullptr);   // under the system's temporary directory
   CHECK(tmp != nullptr);
-  setenv("XDG_CONFIG_HOME", tmp, 1);
-  setenv("XDG_DATA_HOME", tmp, 1);
+  g_setenv("XDG_CONFIG_HOME", tmp, TRUE);
+  g_setenv("XDG_DATA_HOME", tmp, TRUE);
 
   // Fresh install: only Default, which exists without a file.
   auto names = Profiles::list();

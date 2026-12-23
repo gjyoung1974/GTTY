@@ -2,13 +2,6 @@
 
 #include "core/net/socket_compat.h"
 
-#include <arpa/inet.h>
-#include <fcntl.h>
-#include <netdb.h>
-#include <poll.h>
-#include <sys/socket.h>
-#include <unistd.h>
-
 #include <cctype>
 #include <chrono>
 #include <cstring>
@@ -180,6 +173,7 @@ int ClusterClient::connectOnce(std::string& err) {
   hints.ai_family = AF_UNSPEC;
   hints.ai_socktype = SOCK_STREAM;
   addrinfo* res = nullptr;
+  net::init();
   int rc = getaddrinfo(cfg_.host.c_str(), std::to_string(cfg_.port).c_str(), &hints, &res);
   if (rc != 0) { err = gai_strerror(rc); return -1; }
   int fd = -1;
@@ -187,15 +181,13 @@ int ClusterClient::connectOnce(std::string& err) {
     fd = net::socketFd(a->ai_family, a->ai_socktype, a->ai_protocol, /*nonblock=*/true);
     if (fd < 0) continue;
     if (::connect(fd, a->ai_addr, a->ai_addrlen) == 0) break;
-    if (errno == EINPROGRESS) {
-      pollfd p{fd, POLLOUT, 0};
+    if (net::connectPending(net::lastError())) {
+      pollfd p = net::pollEntry(fd, POLLOUT);
       bool ok = false;
       for (int w = 0; w < 100 && run_; ++w) {  // up to 10 s
-        int r = ::poll(&p, 1, 100);
+        int r = net::pollFds(&p, 1, 100);
         if (r > 0) {
-          int soerr = 0;
-          socklen_t len = sizeof soerr;
-          getsockopt(fd, SOL_SOCKET, SO_ERROR, &soerr, &len);
+          int soerr = net::socketError(fd);
           ok = soerr == 0;
           if (!ok) err = std::strerror(soerr);
           break;
@@ -203,9 +195,9 @@ int ClusterClient::connectOnce(std::string& err) {
       }
       if (ok) break;
     } else {
-      err = std::strerror(errno);
+      err = std::strerror(net::lastError());
     }
-    ::close(fd);
+    net::closeFd(fd);
     fd = -1;
   }
   freeaddrinfo(res);
@@ -250,8 +242,8 @@ void ClusterClient::loop() {
     auto lastKeepalive = lastRx;
     while (run_) {
       if (loggedIn) flushOutgoing(fd);
-      pollfd p{fd, POLLIN, 0};
-      int r = ::poll(&p, 1, 200);
+      pollfd p = net::pollEntry(fd, POLLIN);
+      int r = net::pollFds(&p, 1, 200);
       auto now = std::chrono::steady_clock::now();
       if (r < 0) break;
       if (r == 0) {
@@ -289,7 +281,7 @@ void ClusterClient::loop() {
       }
       char tmp[4096];
       ssize_t n = ::recv(fd, tmp, sizeof tmp, 0);
-      if (n <= 0) { err = n == 0 ? "connection closed" : std::strerror(errno); break; }
+      if (n <= 0) { err = n == 0 ? "connection closed" : std::strerror(net::lastError()); break; }
       lastRx = now;
       for (ssize_t k = 0; k < n; ++k) {
         unsigned char c = static_cast<unsigned char>(tmp[k]);
@@ -308,7 +300,7 @@ void ClusterClient::loop() {
         }
       }
     }
-    ::close(fd);
+    net::closeFd(fd);
     status(false, run_ ? "cluster: " + (err.empty() ? std::string("disconnected") : err) + ", reconnecting" : "cluster: off");
     for (int i = 0; i < 50 && run_; ++i) std::this_thread::sleep_for(std::chrono::milliseconds(100));
   }

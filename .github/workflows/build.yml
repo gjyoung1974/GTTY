@@ -417,6 +417,98 @@ jobs:
           name: gtty-macos-${{ matrix.arch }}
           path: gtty-*.dmg
 
+  # Experimental, and not part of a release: nothing waits for this job, and its failing
+  # does not fail the run. It is the only place the Windows build runs on Windows (it is
+  # developed by cross-compiling from Linux and running under Wine: see
+  # docs/development.md), so what it uploads is also what there is to hand to a tester.
+  windows:
+    name: Build, test and package (Windows x86_64, experimental)
+    runs-on: windows-latest
+    continue-on-error: true
+    defaults:
+      run:
+        shell: msys2 {0}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0   # all tags: the version is taken from git describe
+      - uses: msys2/setup-msys2@v2
+        with:
+          msystem: UCRT64
+          update: true
+          install: >-
+            git make zip unzip tar
+            mingw-w64-ucrt-x86_64-gcc mingw-w64-ucrt-x86_64-pkgconf
+            mingw-w64-ucrt-x86_64-cmake mingw-w64-ucrt-x86_64-ninja
+            mingw-w64-ucrt-x86_64-gtk4 mingw-w64-ucrt-x86_64-libadwaita
+            mingw-w64-ucrt-x86_64-portaudio mingw-w64-ucrt-x86_64-fftw
+            mingw-w64-ucrt-x86_64-libsamplerate mingw-w64-ucrt-x86_64-libsndfile
+            mingw-w64-ucrt-x86_64-sqlite mingw-w64-ucrt-x86_64-curl
+            mingw-w64-ucrt-x86_64-codec2 mingw-w64-ucrt-x86_64-libusb
+            mingw-w64-ucrt-x86_64-adwaita-icon-theme mingw-w64-ucrt-x86_64-librsvg
+            mingw-w64-ucrt-x86_64-nsis
+      - name: Hamlib (MSYS2 has no package of it)
+        run: packaging/build-win-hamlib.sh
+      - name: Configure
+        run: cmake -S . -B build-win -G Ninja -DCMAKE_BUILD_TYPE=Release
+      - name: Build
+        run: cmake --build build-win
+      - name: Test
+        run: ctest --test-dir build-win --output-on-failure --timeout 900
+      - name: Package
+        run: |
+          packaging/build-winzip.sh
+          packaging/build-wininstaller.sh
+      - name: Start the packaged programs, away from MSYS2's libraries
+        # That they start at all says their DLLs are all in the folder.
+        run: |
+          mkdir unpacked && unzip -q build-win/gtty-*-windows-x64.zip -d unpacked
+          cd unpacked/gtty
+          export PATH=/c/Windows/System32:/c/Windows
+          ./gtty.exe --version | /usr/bin/tee /tmp/version.txt
+          /usr/bin/grep -q '^gtty ' /tmp/version.txt
+          ./gtty-cli.exe encode "CQ CQ DE N0CALL K" cq.wav
+          ./gtty-cli.exe decode cq.wav | /usr/bin/tee /tmp/decoded.txt
+          /usr/bin/grep -q "CQ CQ DE N0CALL K" /tmp/decoded.txt
+          ./gtty-cli.exe rigs "ft-710" | /usr/bin/head -2
+      - name: A picture of the window
+        # For looking at, since nobody here has a Windows desktop: it fails nothing.
+        continue-on-error: true
+        shell: pwsh
+        run: |
+          $env:PATH = "$env:SystemRoot\System32;$env:SystemRoot"
+          $dir = "$env:GITHUB_WORKSPACE\unpacked\gtty"
+          $p = Start-Process -FilePath "$dir\gtty.exe" -PassThru
+          Start-Sleep -Seconds 20
+          Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+          $b = [System.Windows.Forms.SystemInformation]::VirtualScreen
+          $bmp = New-Object System.Drawing.Bitmap $b.Width, $b.Height
+          [System.Drawing.Graphics]::FromImage($bmp).CopyFromScreen($b.Left, $b.Top, 0, 0, $bmp.Size)
+          $bmp.Save("$env:GITHUB_WORKSPACE\gtty-windows.png")
+          if ($p.HasExited) { throw "gtty.exe ended by itself, with status $($p.ExitCode)" }
+          Stop-Process -Id $p.Id
+      - name: Install, start what was installed, uninstall
+        # /S: without its windows. The runner's user is an administrator.
+        shell: pwsh
+        run: |
+          $setup = (Get-ChildItem build-win\gtty-*-windows-x64-setup.exe).FullName
+          Start-Process -Wait -FilePath $setup -ArgumentList '/S'
+          $dir = "$env:ProgramFiles\gtty"
+          $env:PATH = "$env:SystemRoot\System32;$env:SystemRoot"
+          $version = & "$dir\gtty.exe" --version | Out-String
+          if ($version -notmatch '^gtty ') { throw "the installed gtty.exe did not start" }
+          if (-not (Test-Path "$env:ProgramData\Microsoft\Windows\Start Menu\Programs\gtty.lnk")) { throw "no Start menu entry" }
+          Start-Process -Wait -FilePath "$dir\uninstall.exe" -ArgumentList '/S', "_?=$dir"
+          if (Test-Path "$dir\gtty.exe") { throw "the uninstaller left gtty.exe" }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: gtty-windows-x64-experimental
+          path: |
+            build-win/gtty-*-windows-x64.zip
+            build-win/gtty-*-windows-x64-setup.exe
+            gtty-windows.png
+
   release:
     name: Publish release assets
     if: startsWith(github.ref, 'refs/tags/v')

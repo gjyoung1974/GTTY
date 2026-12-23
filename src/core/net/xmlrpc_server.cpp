@@ -2,14 +2,6 @@
 
 #include "core/net/socket_compat.h"
 
-#include <arpa/inet.h>
-#include <netinet/in.h>
-#include <poll.h>
-#include <sys/socket.h>
-#include <unistd.h>
-
-#include <fcntl.h>
-
 #include <cerrno>
 #include <chrono>
 #include <cstring>
@@ -312,21 +304,20 @@ Server::~Server() { stop(); }
 bool Server::start(const std::string& bindAddr, uint16_t port, std::string& err) {
   stop();
   fd_ = net::socketFd(AF_INET, SOCK_STREAM, 0);
-  if (fd_ < 0) { err = strerror(errno); return false; }
-  int one = 1;
-  setsockopt(fd_, SOL_SOCKET, SO_REUSEADDR, &one, sizeof one);
+  if (fd_ < 0) { err = strerror(net::lastError()); return false; }
+  net::reuseAddr(fd_);
   sockaddr_in sa{};
   sa.sin_family = AF_INET;
   sa.sin_port = htons(port);
   if (inet_pton(AF_INET, bindAddr.empty() ? "127.0.0.1" : bindAddr.c_str(), &sa.sin_addr) != 1) {
     err = "bad bind address " + bindAddr;
-    ::close(fd_); fd_ = -1; return false;
+    net::closeFd(fd_); fd_ = -1; return false;
   }
   if (::bind(fd_, reinterpret_cast<sockaddr*>(&sa), sizeof sa) < 0) {
-    err = std::string("bind ") + bindAddr + ":" + std::to_string(port) + ": " + strerror(errno);
-    ::close(fd_); fd_ = -1; return false;
+    err = std::string("bind ") + bindAddr + ":" + std::to_string(port) + ": " + strerror(net::lastError());
+    net::closeFd(fd_); fd_ = -1; return false;
   }
-  if (::listen(fd_, 8) < 0) { err = strerror(errno); ::close(fd_); fd_ = -1; return false; }
+  if (::listen(fd_, 8) < 0) { err = strerror(net::lastError()); net::closeFd(fd_); fd_ = -1; return false; }
   run_ = true;
   thread_ = std::thread([this] { loop(); });
   return true;
@@ -335,7 +326,7 @@ bool Server::start(const std::string& bindAddr, uint16_t port, std::string& err)
 void Server::stop() {
   run_ = false;
   if (thread_.joinable()) thread_.join();   // the loop looks at run_ at least every 200 ms
-  if (fd_ >= 0) { ::close(fd_); fd_ = -1; }
+  if (fd_ >= 0) { net::closeFd(fd_); fd_ = -1; }
 }
 
 namespace {
@@ -356,7 +347,7 @@ void flushConn(Conn& c) {
   while (!c.out.empty()) {
     ssize_t n = ::send(c.fd, c.out.data(), c.out.size(), net::sendFlags());
     if (n > 0) { c.out.erase(0, static_cast<size_t>(n)); continue; }
-    if (n < 0 && (errno == EAGAIN || errno == EWOULDBLOCK)) return;
+    if (n < 0 && (net::lastError() == EAGAIN || net::lastError() == EWOULDBLOCK)) return;
     c.dead = true;
     return;
   }
@@ -373,21 +364,19 @@ void Server::loop() {
   std::vector<Conn> conns;
   while (run_) {
     std::vector<pollfd> pfds;
-    pfds.push_back({fd_, POLLIN, 0});
-    for (const auto& c : conns) pfds.push_back({c.fd, static_cast<short>(POLLIN | (c.out.empty() ? 0 : POLLOUT)), 0});
-    int r = ::poll(pfds.data(), pfds.size(), 200);
-    if (r < 0 && errno != EINTR) break;
+    pfds.push_back(net::pollEntry(fd_, POLLIN));
+    for (const auto& c : conns) pfds.push_back(net::pollEntry(c.fd, static_cast<short>(POLLIN | (c.out.empty() ? 0 : POLLOUT))));
+    int r = net::pollFds(pfds.data(), pfds.size(), 200);
+    if (r < 0 && net::lastError() != EINTR) break;
     auto now = std::chrono::steady_clock::now();
 
     if (r > 0 && (pfds[0].revents & POLLIN)) {
       int client = ::accept(fd_, nullptr, nullptr);
       if (client >= 0) {
         if (conns.size() >= kMaxConns) {
-          ::close(client);
+          net::closeFd(client);
         } else {
-          net::noSigPipe(client);
-          ::fcntl(client, F_SETFD, FD_CLOEXEC);
-          ::fcntl(client, F_SETFL, ::fcntl(client, F_GETFL) | O_NONBLOCK);
+          net::prepareAccepted(client);
           Conn c;
           c.fd = client;
           c.lastActive = now;
@@ -398,7 +387,7 @@ void Server::loop() {
 
     for (size_t i = 0; i < conns.size() && i + 1 < pfds.size(); ++i) {
       Conn& c = conns[i];
-      short ev = r > 0 && pfds[i + 1].fd == c.fd ? pfds[i + 1].revents : 0;
+      short ev = r > 0 && net::pollFdOf(pfds[i + 1]) == c.fd ? pfds[i + 1].revents : 0;
       if (ev & POLLIN) {
         char tmp[4096];
         ssize_t n = ::recv(c.fd, tmp, sizeof tmp, 0);
@@ -406,7 +395,7 @@ void Server::loop() {
           c.in.append(tmp, static_cast<size_t>(n));
           c.lastActive = now;
           if (c.in.size() > kMaxRequest) c.dead = true;
-        } else if (n == 0 || (errno != EAGAIN && errno != EWOULDBLOCK)) {
+        } else if (n == 0 || (net::lastError() != EAGAIN && net::lastError() != EWOULDBLOCK)) {
           c.dead = true;
         }
       } else if (ev & (POLLERR | POLLHUP | POLLNVAL)) {
@@ -417,11 +406,11 @@ void Server::loop() {
       if (!c.dead && now - c.lastActive > kIdle) c.dead = true;
     }
     for (auto it = conns.begin(); it != conns.end();) {
-      if (it->dead) { ::close(it->fd); it = conns.erase(it); }
+      if (it->dead) { net::closeFd(it->fd); it = conns.erase(it); }
       else ++it;
     }
   }
-  for (auto& c : conns) ::close(c.fd);
+  for (auto& c : conns) net::closeFd(c.fd);
 }
 
 // Takes one complete HTTP request off the front of `in`, if there is one, and
