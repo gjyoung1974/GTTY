@@ -161,14 +161,15 @@ jobs:
   deb:
     name: Package (${{ matrix.distro.tag }} ${{ matrix.arch.name }})
     runs-on: ${{ matrix.arch.runner }}
+    continue-on-error: ${{ matrix.distro.tag == 'debian14' }}
     strategy:
       fail-fast: false
       matrix:
         distro:
           - { image: "debian:trixie", tag: debian13 }
+          - { image: "debian:forky", tag: debian14 }
           - { image: "ubuntu:24.04", tag: ubuntu24.04 }
-          - { image: "ubuntu:25.04", tag: ubuntu25.04 }
-          - { image: "ubuntu:25.10", tag: ubuntu25.10 }
+          - { image: "ubuntu:26.04", tag: ubuntu26.04 }
         arch:
           - { name: amd64, runner: ubuntu-24.04 }
           - { name: arm64, runner: ubuntu-24.04-arm }
