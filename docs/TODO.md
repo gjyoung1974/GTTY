@@ -124,6 +124,14 @@ ADIF. Missing:
       is not known; Wavelog could take a whole batch in one request; the
       station location could be picked from `GET /api/v2/station`; no
       download of confirmations; eQSL and Club Log are not there.
+- [ ] World Radio League (#100, suggested by KG5EIU) is written from its
+      OpenAPI description (API 1.1.0, read 2026-12-22) and tested against
+      stand-ins; only the shape of its `401` answers was seen from the real
+      service. Still to do: a first real upload (section 7). A long run from
+      the menu goes one QSO a request and waits out the 60-a-minute limit;
+      its ADIF import (`POST /v1/imports`) would take a whole log at once
+      but answers for the file, not for each QSO. The logbook is typed by
+      name; it could be picked from `GET /v1/logbooks` in Preferences.
 - [ ] Retry for QSOs that could not be forwarded. If the logbook program is
       unreachable the QSO stays in gtty only and the operator has to export it
       by hand.
@@ -155,7 +163,8 @@ ADIF. Missing:
       entry, so changing it in one leaves the other to ask for it again.
       Compiled, not tried by hand against a keyring.
 - [ ] The QRZ.com logbook key (kept per callsign) and the Wavelog key (per
-      site address) are still left behind when the call or the address changes.
+      site address) are still left behind when the call or the address changes;
+      so is the World Radio League key (per callsign).
       Left so on purpose for the first: a second call's key is worth keeping.
 - [x] **Unit tests added** for `log/adif`, `log/logbook` and `log/grid`
       (`test_log`), `transmitter` (`test_transmitter`: AFSK text and echo,
@@ -231,8 +240,9 @@ Written on 2026-12-05. What is ticked has run on GitHub's runners (#85).
 ## 7. Needs on-air or hardware confirmation
 
 - [ ] Uploads to LoTW (a real TQSL with a certificate, with and without a
-      passphrase), to a QRZ.com logbook and to a Wavelog site (a `wl2_`
-      token and an older key).
+      passphrase), to a QRZ.com logbook, to a Wavelog site (a `wl2_`
+      token and an older key) and to World Radio League (the default
+      logbook, and one given by name).
 - [ ] Line breaks in a QTC series from the IC-7610's own decoder (#15, #32).
 - [ ] The space before end-of-transmission noise (#14) on real signals: a
       fade of two or more characters can add one.

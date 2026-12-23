@@ -169,6 +169,11 @@ struct Settings {
   std::string wavelogKey;           // a wl2_ token (API v2) or a read/write key of the older API
   bool wavelogKeyInKeyring = false;
   int wavelogStationId = 1;         // the station location's number in Wavelog
+  int wrlUpload = 0;                // World Radio League
+  std::string wrlKey;               // wrl_live_...: one key for the account
+  bool wrlKeyInKeyring = false;
+  std::string wrlLogbook;           // a logbook's name or id; blank: the account's default logbook
+  std::string wrlUrl;               // blank: https://api.worldradioleague.com. In the file only (tests point it at a stand-in)
   // Telnet spot feed of the skimmer (loggers connect to it as to a DX cluster)
   bool spotServerEnabled = false;
   std::string spotServerBind = "127.0.0.1";

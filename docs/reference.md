@@ -50,7 +50,7 @@ nav_order: 16
 | Clear all text | Clear the receive and transmit panes |
 | Clear notches | Remove every notch |
 | Export ADIF… | Write the logbook to an ADIF file |
-| Upload QSOs… | Send what LoTW, QRZ.com and Wavelog have not had yet, after asking |
+| Upload QSOs… | Send what LoTW, QRZ.com, Wavelog and World Radio League have not had yet, after asking |
 | Help | Open this manual in a browser (**Ctrl+F1**) |
 | About gtty | Version and license |
 
@@ -66,7 +66,7 @@ nav_order: 16
 | **Station** | Callsign, name, QTH, grid; logbook and SCP paths; waterfall range and direction; font size; timestamps; session file; appearance |
 | **Cluster** | Host, port, login, commands; only spots of the mode in use, this band, maximum age |
 | **Callbook** | Service, username, password, auto-fill |
-| **Online logs** | For LoTW, QRZ.com and Wavelog each: upload off, as logged or on request; TQSL program and Station Location; QRZ.com logbook API key; Wavelog address, station location ID and token |
+| **Online logs** | For LoTW, QRZ.com, Wavelog and World Radio League each: upload off, as logged or on request; TQSL program and Station Location; QRZ.com logbook API key; Wavelog address, station location ID and token; World Radio League API key and logbook |
 | **Bands** | Dial frequency per band button, for RTTY, for PSK, and for Olivia and Contestia |
 | **Integration** | WSJT-X UDP (GridTracker, QLog, KLog, Wavelog) host, port and what to exchange; XML-RPC bind address and port; logbook server (fllog, QLog) host and port; Xlog host and port; skimmer spot feed bind address and port; PSK Reporter |
 
@@ -98,7 +98,7 @@ nav_order: 16
 | XML-RPC | 127.0.0.1:7362, off |
 | Logbook server | 127.0.0.1:8421, off |
 | Xlog | 127.0.0.1:7311, off |
-| Online logs (LoTW, QRZ.com, Wavelog) | off; TQSL program `tqsl` |
+| Online logs (LoTW, QRZ.com, Wavelog, World Radio League) | off; TQSL program `tqsl` |
 | Skimmer spot feed | 127.0.0.1:7300, off; only stations calling CQ |
 | PSK Reporter | off |
 

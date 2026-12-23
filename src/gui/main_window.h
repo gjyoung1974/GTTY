@@ -2,6 +2,7 @@
 #include <adwaita.h>
 
 #include <functional>
+#include <iterator>
 #include <map>
 #include <memory>
 #include <string>
@@ -198,7 +199,7 @@ class MainWindow {
   };
   void syncSecret(SecretSlot& slot, const SecretSpec& spec);
 
-  // online logbooks: LoTW through TQSL, QRZ.com, Wavelog (main_window_upload.cpp)
+  // online logbooks: LoTW through TQSL, QRZ.com, Wavelog, World Radio League (main_window_upload.cpp)
   UploadConfig uploadConfig() const;
   int uploadMode(UploadService s) const;                // Settings: 0 off, 1 as logged, 2 on request
   std::string uploadNotReady(UploadService s) const;    // what is missing to upload there; empty: nothing
@@ -301,7 +302,7 @@ class MainWindow {
   ClusterClient cluster_;
   Callbook callbook_;
   GCancellable* secretCancel_ = g_cancellable_new();   // cancelled when the window goes: no keyring answer after that
-  SecretSlot callbookSecret_, qrzLogSecret_, wavelogSecret_;
+  SecretSlot callbookSecret_, qrzLogSecret_, wavelogSecret_, wrlSecret_;
   bool secretWarned_ = false;  // said once that no keyring answers
   std::vector<Spot> spots_;                  // band map, sorted by frequency
   bool bandMapDirty_ = false;
@@ -426,7 +427,7 @@ class MainWindow {
   RecordForwarder fllog_;
   LogUploader uploader_;
   struct UploadTally { int sent = 0, had = 0, failed = 0; std::string problem; };
-  UploadTally uploadTally_[3];                // per service, since the queue last ran empty
+  UploadTally uploadTally_[std::size(kUploadServices)];                // per service, since the queue last ran empty
   bool uploadBusy_ = false;                   // a run asked for from the menu is still going
   unsigned uploadWarned_ = 0;                 // services said once to be not set up (bit per service)
   RecordForwarder xlog_{xlogSend};

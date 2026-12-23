@@ -49,6 +49,7 @@ struct Prefs {
   GtkWidget *xlogEnabled, *xlogHost, *xlogPort;
   GtkWidget *lotwUpload, *tqslPath, *lotwLocation, *qrzLogUpload, *qrzLogKey;
   GtkWidget *wavelogUpload, *wavelogUrl, *wavelogStation, *wavelogKey;
+  GtkWidget *wrlUpload, *wrlKey, *wrlLogbook;
   GtkWidget *spotEnabled, *spotCqOnly, *spotBind, *spotPort;
   GtkWidget* pskrEnabled;
   GtkWidget *myCall, *myName, *myQth, *myGrid;
@@ -320,6 +321,9 @@ gboolean onCloseRequest(GtkWindow*, gpointer p) {
   s.wavelogUrl = text(pr->wavelogUrl);
   s.wavelogStationId = static_cast<int>(value(pr->wavelogStation));
   s.wavelogKey = text(pr->wavelogKey);
+  s.wrlUpload = selected(pr->wrlUpload);
+  s.wrlKey = text(pr->wrlKey);
+  s.wrlLogbook = text(pr->wrlLogbook);
   s.callbookProvider = selected(pr->cbProvider);
   s.callbookUser = text(pr->cbUser);
   s.callbookPass = text(pr->cbPass);
@@ -774,9 +778,15 @@ void showPrefsDialog(GtkWidget* parent, Settings& s, std::function<void()> onApp
         ? std::string("The keys are kept in ") + secrets::backendName() + ", not in the configuration file. Should none answer, they are "
               "stored in plain text in this configuration's file under ~/.config/gtty/profiles."
         : "The keys are stored in plain text in this configuration's file under ~/.config/gtty/profiles.";
-    if (!httpAvailable()) tail = "This build has no libcurl: QRZ.com and Wavelog uploads are disabled. " + tail;
+    if (!httpAvailable()) tail = "This build has no libcurl: QRZ.com, Wavelog and World Radio League uploads are disabled. " + tail;
     note(g3, "A token that starts wl2_ goes to Wavelog's API v2 (Wavelog 3.1 and later), any other key to the older API. "
-             "The station location's ID is the number shown in Wavelog under Station Setup. " + tail);
+             "The station location's ID is the number shown in Wavelog under Station Setup.");
+    GtkWidget* g4 = group(pg, "World Radio League");
+    pr->wrlUpload = combo(g4, "Upload", when, s.wrlUpload);
+    pr->wrlKey = secretEntry(g4, "API key (wrl_live_…; World Radio League: Integrations → Developer API)", s.wrlKey);
+    pr->wrlLogbook = entry(g4, "Logbook: its name or ID (blank: your default logbook)", s.wrlLogbook);
+    note(g4, "One key is for the whole account; World Radio League shows it once, when it is generated. With more than one "
+             "logbook there, name the one the QSOs go to, or choose a default beside the key. " + tail);
   }
   // --- Bands
   {

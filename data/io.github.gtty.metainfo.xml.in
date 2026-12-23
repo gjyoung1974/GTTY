@@ -11,7 +11,7 @@
     <p>Tuning is by waterfall and XY scope. Transmitting is by AFSK audio or true FSK keying through
     an ordinary serial adapter, with the transceiver controlled through Hamlib. PSK31, PSK63, Olivia
     and Contestia are there besides RTTY.</p>
-    <p>A logbook with ADIF export and uploads to LoTW, QRZ.com and Wavelog, macros, a DX cluster band map, GridTracker2 integration and an
+    <p>A logbook with ADIF export and uploads to LoTW, QRZ.com, Wavelog and World Radio League, macros, a DX cluster band map, GridTracker2 integration and an
     fldigi-compatible XML-RPC interface for contest loggers such as TLF, Not1MM and CQRLOG fit it
     into the rest of the station.</p>
   </description>

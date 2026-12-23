@@ -6,6 +6,7 @@
 #include <sys/wait.h>
 #include <unistd.h>
 
+#include <cctype>
 #include <cerrno>
 #include <chrono>
 #include <cstdio>
@@ -25,6 +26,7 @@ const char* uploadServiceId(UploadService s) {
     case UploadService::Lotw: return "lotw";
     case UploadService::Qrz: return "qrz";
     case UploadService::Wavelog: return "wavelog";
+    case UploadService::Wrl: return "wrl";
   }
   return "";
 }
@@ -34,6 +36,7 @@ const char* uploadServiceName(UploadService s) {
     case UploadService::Lotw: return "LoTW";
     case UploadService::Qrz: return "QRZ.com";
     case UploadService::Wavelog: return "Wavelog";
+    case UploadService::Wrl: return "World Radio League";
   }
   return "";
 }
@@ -166,6 +169,31 @@ std::string jsonStrings(const std::string& j, const std::string& key) {
     out += s;
   }
   return out;
+}
+
+// Past the value that starts at `at`: a string, a number, a whole object or array.
+void jsonSkip(const std::string& j, size_t& at) {
+  if (at >= j.size()) return;
+  if (j[at] == '"') { jsonStringAt(j, at); return; }
+  if (j[at] != '{' && j[at] != '[') {
+    while (at < j.size() && j[at] != ',' && j[at] != '}' && j[at] != ']') ++at;
+    return;
+  }
+  for (int depth = 0; at < j.size();) {
+    const char c = j[at];
+    if (c == '"') { jsonStringAt(j, at); continue; }
+    ++at;
+    if (c == '{' || c == '[') ++depth;
+    else if ((c == '}' || c == ']') && --depth == 0) return;
+  }
+}
+
+// At most `max` bytes of `s`, not ending inside a UTF-8 character.
+std::string clipped(const std::string& s, size_t max) {
+  if (s.size() <= max) return s;
+  size_t n = max;
+  while (n > 0 && (static_cast<unsigned char>(s[n]) & 0xc0) == 0x80) --n;
+  return s.substr(0, n);
 }
 
 // Markup out of an error text (Wavelog's import messages carry <br>).
@@ -315,6 +343,182 @@ UploadResult parseWavelogResponse(bool v2, long status, const std::string& body)
   return r;
 }
 
+// ---------------------------------------------------------------- World Radio League
+
+namespace {
+
+// The API's address as typed or as it comes: no trailing slash, no /v1.
+std::string wrlBase(const std::string& url) {
+  std::string base = trimmed(url);
+  while (!base.empty() && base.back() == '/') base.pop_back();
+  if (base.size() > 3 && base.compare(base.size() - 3, 3, "/v1") == 0) base.erase(base.size() - 3);
+  if (!base.empty() && base.find("://") == std::string::npos) base = "https://" + base;
+  return base;
+}
+
+std::vector<std::string> wrlHeaders(const UploadConfig& cfg) {
+  return {"Accept: application/json", "Authorization: Bearer " + trimmed(cfg.wrlKey)};
+}
+
+// A locator as World Radio League takes it: 2, 4, 6 or 8 characters. Any other is refused
+// there with the whole QSO, so it is left out here.
+bool wrlGrid(const std::string& g) {
+  if (g.size() != 2 && g.size() != 4 && g.size() != 6 && g.size() != 8) return false;
+  for (size_t i = 0; i < g.size(); ++i) {
+    const char c = static_cast<char>(std::toupper(static_cast<unsigned char>(g[i])));
+    const bool ok = i < 2 ? c >= 'A' && c <= 'R' : (i / 2) % 2 == 1 ? c >= '0' && c <= '9' : c >= 'A' && c <= 'X';
+    if (!ok) return false;
+  }
+  return true;
+}
+
+}  // namespace
+
+bool wrlIsLogbookId(const std::string& s) {
+  if (s.size() != 36) return false;
+  for (size_t i = 0; i < s.size(); ++i) {
+    const bool dash = i == 8 || i == 13 || i == 18 || i == 23;
+    if (dash ? s[i] != '-' : !std::isxdigit(static_cast<unsigned char>(s[i]))) return false;
+  }
+  return true;
+}
+
+HttpRequest wrlContactRequest(const UploadConfig& cfg, const Qso& q, const std::string& logbookId) {
+  HttpRequest req;
+  req.url = wrlBase(cfg.wrlUrl) + "/v1/contacts";
+  req.headers = wrlHeaders(cfg);
+  req.headers.push_back("Content-Type: application/json");
+  // Only names the API knows: it refuses a contact with a field it does not.
+  std::string j = "{\"programId\":\"gtty\"";
+  auto str = [&j](const char* name, const std::string& v) {
+    if (!v.empty()) j += std::string(",\"") + name + "\":\"" + jsonEscape(v) + "\"";
+  };
+  str("logbookId", logbookId);
+  str("call", q.call);
+  // timeUtc is "YYYY-MM-DD HH:MM:SS".
+  str("timestamp", q.timeUtc.size() >= 19 ? q.timeUtc.substr(0, 10) + "T" + q.timeUtc.substr(11, 8) + "Z" : q.timeUtc);
+  if (q.freqHz > 0) {
+    char freq[32];
+    std::snprintf(freq, sizeof freq, "%.6f", q.freqHz / 1e6);
+    j += std::string(",\"freq\":") + freq;
+  }
+  str("band", q.band);
+  // One mode field there: the submode where ADIF has one (PSK31, not PSK).
+  std::string mode, submode;
+  adifMode(q.mode, mode, submode);
+  str("mode", submode.empty() ? mode : submode);
+  str("rstSent", clipped(q.rstSent, 10));
+  str("rstRcvd", clipped(q.rstRcvd, 10));
+  str("stationCallsign", cfg.myCall);
+  if (wrlGrid(cfg.myGrid)) str("myGridsquare", cfg.myGrid);
+  str("name", clipped(q.name, 255));
+  if (wrlGrid(q.grid)) str("gridsquare", q.grid);
+  str("qth", clipped(q.qth, 100));
+  // No field there for a contest exchange: it goes with the comment.
+  std::string notes = q.comment;
+  if (!q.exchRcvd.empty()) {
+    if (!notes.empty()) notes += "; ";
+    notes += "exchange";
+    if (!q.exchSent.empty()) notes += " sent " + q.exchSent + ",";
+    notes += " received " + q.exchRcvd;
+  }
+  str("notes", clipped(notes, 2000));
+  req.body = j + "}";
+  return req;
+}
+
+UploadResult parseWrlResponse(long status, const std::string& body) {
+  // Every answer is {"data":...,"meta":...,"error":null or {"code":"INVALID_KEY","message":"...","field":"...","hint":"..."}}.
+  // The codes are what to go by; the messages are for the operator.
+  UploadResult r;
+  if (status >= 200 && status < 300) { r.accepted = true; r.message = "added"; return r; }
+  const size_t e = jsonValue(body, "error");
+  const std::string error = e == std::string::npos ? "" : body.substr(e);
+  const std::string code = jsonString(error, "code"), field = jsonString(error, "field"), hint = jsonString(error, "hint");
+  std::string msg = trimmed(jsonString(error, "message"));
+  if (!msg.empty() && msg.back() == '.') msg.pop_back();
+  auto said = [&msg](const std::string& what) { return msg.empty() ? what : what + " (" + msg + ")"; };
+  if (status == 409 && code == "DUPLICATE_CONTACT") {
+    r.accepted = r.duplicate = true;
+    r.message = "already in the logbook";
+    return r;
+  }
+  if (status == 429 || status >= 500) {
+    r.retryLater = true;
+    r.message = msg.empty() ? "HTTP " + std::to_string(status) : msg;
+    if (status == 429 && !hint.empty()) r.message += " (" + trimmed(hint) + ")";   // "Retry after <when>"
+    return r;
+  }
+  // The key (401), what the account may do (403), the logbook (404 none such, 409 locked,
+  // 422 LOGBOOK_REQUIRED: several and no default): the next QSO would be answered the same.
+  r.setupProblem = status == 401 || status == 403 || status == 404 || status == 409 || code == "LOGBOOK_REQUIRED";
+  if (status == 401) r.message = said("the API key was not accepted");
+  else if (code == "LOGBOOK_REQUIRED") r.message = said("name the logbook under Preferences → Online logs");
+  else if (msg.empty()) r.message = "HTTP " + std::to_string(status) + (code.empty() ? "" : " " + code);
+  else r.message = field.empty() || msg.find(field) != std::string::npos ? msg : msg + " (" + field + ")";
+  return r;
+}
+
+HttpRequest wrlLogbooksRequest(const UploadConfig& cfg, const std::string& cursor) {
+  HttpRequest req;
+  req.url = wrlBase(cfg.wrlUrl) + "/v1/logbooks?limit=100" + (cursor.empty() ? "" : "&cursor=" + percentEncode(cursor));
+  req.headers = wrlHeaders(cfg);
+  return req;
+}
+
+bool parseWrlLogbooks(const std::string& body, std::vector<WrlLogbook>& out, std::string& nextCursor) {
+  // {"data":[{"id":"<uuid>","name":"Home","description":null,...},...],"meta":{"count":2,"limit":100,"nextCursor":null},"error":null}
+  nextCursor.clear();
+  size_t at = jsonValue(body, "data");
+  if (at == std::string::npos || body[at] != '[') return false;
+  auto space = [&] { while (at < body.size() && std::isspace(static_cast<unsigned char>(body[at]))) ++at; };
+  for (++at;;) {
+    space();
+    if (at >= body.size()) return false;
+    if (body[at] == ']') { ++at; break; }
+    if (body[at] == ',') { ++at; continue; }
+    if (body[at] != '{') {
+      const size_t before = at;
+      jsonSkip(body, at);
+      if (at == before) return false;
+      continue;
+    }
+    WrlLogbook lb;
+    for (++at;;) {
+      space();
+      if (at >= body.size()) return false;
+      if (body[at] == '}') { ++at; break; }
+      if (body[at] == ',') { ++at; continue; }
+      if (body[at] != '"') return false;
+      const std::string key = jsonStringAt(body, at);
+      space();
+      if (at >= body.size() || body[at] != ':') return false;
+      ++at;
+      space();
+      if (at < body.size() && body[at] == '"' && (key == "id" || key == "name")) (key == "id" ? lb.id : lb.name) = jsonStringAt(body, at);
+      else jsonSkip(body, at);
+    }
+    if (!lb.id.empty()) out.push_back(lb);
+  }
+  nextCursor = jsonString(body.substr(at), "nextCursor");
+  return true;
+}
+
+bool wrlFindLogbook(const std::vector<WrlLogbook>& all, const std::string& name, std::string& id, std::string& err) {
+  const std::string want = lower(trimmed(name));
+  int found = 0;
+  std::string names;
+  for (const WrlLogbook& lb : all) {
+    if (lower(trimmed(lb.name)) == want) { id = lb.id; ++found; }
+    names += (names.empty() ? "" : ", ") + trimmed(lb.name);
+  }
+  if (found == 1) return true;
+  id.clear();
+  if (found > 1) err = "more than one logbook is called \"" + trimmed(name) + "\": give its ID instead";
+  else err = "no logbook called \"" + trimmed(name) + "\"" + (names.empty() ? " (the account has none)" : " (there are: " + clipped(names, 200) + ")");
+  return false;
+}
+
 // ---------------------------------------------------------------- LoTW
 
 std::vector<std::string> tqslCommand(const UploadConfig& cfg, const std::string& adifPath) {
@@ -435,7 +639,11 @@ bool httpAvailable() {
 #endif
 }
 
-bool httpPost(const HttpRequest& req, const std::string& userAgent, long& status, std::string& response, std::string& err) {
+namespace {
+
+bool httpDo(bool post, const HttpRequest& req, const std::string& userAgent, long& status, std::string& response, std::string& err,
+            long* retryAfterSec) {
+  if (retryAfterSec) *retryAfterSec = 0;
 #ifdef GTTY_HAVE_CURL
   CURL* c = curl_easy_init();
   if (!c) { err = "curl init failed"; return false; }
@@ -443,14 +651,18 @@ bool httpPost(const HttpRequest& req, const std::string& userAgent, long& status
   curl_slist* headers = nullptr;
   for (const auto& h : req.headers) headers = curl_slist_append(headers, h.c_str());
   curl_easy_setopt(c, CURLOPT_URL, req.url.c_str());
-  curl_easy_setopt(c, CURLOPT_POST, 1L);
-  curl_easy_setopt(c, CURLOPT_POSTFIELDS, req.body.data());
-  curl_easy_setopt(c, CURLOPT_POSTFIELDSIZE_LARGE, static_cast<curl_off_t>(req.body.size()));
+  if (post) {
+    curl_easy_setopt(c, CURLOPT_POST, 1L);
+    curl_easy_setopt(c, CURLOPT_POSTFIELDS, req.body.data());
+    curl_easy_setopt(c, CURLOPT_POSTFIELDSIZE_LARGE, static_cast<curl_off_t>(req.body.size()));
+  } else {
+    curl_easy_setopt(c, CURLOPT_HTTPGET, 1L);
+  }
   if (headers) curl_easy_setopt(c, CURLOPT_HTTPHEADER, headers);
   curl_easy_setopt(c, CURLOPT_CONNECTTIMEOUT, 10L);
   curl_easy_setopt(c, CURLOPT_TIMEOUT, 30L);
   curl_easy_setopt(c, CURLOPT_NOSIGNAL, 1L);
-  // No redirects: a POST that is redirected arrives as a GET, and the key would go with it.
+  // No redirects: a POST that is redirected arrives as a GET, and the key would go with it wherever it leads.
   curl_easy_setopt(c, CURLOPT_USERAGENT, userAgent.c_str());
   curl_easy_setopt(c, CURLOPT_WRITEFUNCTION, +[](char* p, size_t sz, size_t n, void* ud) -> size_t {
     auto* s = static_cast<std::string*>(ud);
@@ -461,15 +673,31 @@ bool httpPost(const HttpRequest& req, const std::string& userAgent, long& status
   CURLcode rc = curl_easy_perform(c);
   status = 0;
   curl_easy_getinfo(c, CURLINFO_RESPONSE_CODE, &status);
+#if LIBCURL_VERSION_NUM >= 0x074200   // 7.66
+  curl_off_t wait = 0;
+  if (retryAfterSec && curl_easy_getinfo(c, CURLINFO_RETRY_AFTER, &wait) == CURLE_OK) *retryAfterSec = static_cast<long>(wait);
+#endif
   curl_slist_free_all(headers);
   curl_easy_cleanup(c);
   if (rc != CURLE_OK) { err = curl_easy_strerror(rc); return false; }
   return true;
 #else
-  (void)req; (void)userAgent; (void)status; (void)response;
+  (void)post; (void)req; (void)userAgent; (void)status; (void)response;
   err = "built without libcurl";
   return false;
 #endif
+}
+
+}  // namespace
+
+bool httpPost(const HttpRequest& req, const std::string& userAgent, long& status, std::string& response, std::string& err,
+              long* retryAfterSec) {
+  return httpDo(true, req, userAgent, status, response, err, retryAfterSec);
+}
+
+bool httpGet(const HttpRequest& req, const std::string& userAgent, long& status, std::string& response, std::string& err,
+             long* retryAfterSec) {
+  return httpDo(false, req, userAgent, status, response, err, retryAfterSec);
 }
 
 namespace {
@@ -501,6 +729,69 @@ UploadResult uploadLotw(const UploadConfig& cfg, const std::vector<Qso>& qsos, c
   return r;
 }
 
+// World Radio League: the id of the logbook named in the settings, asked for by its name.
+// True with `id` blank: the account's default logbook. False: `problem` says what is wrong.
+bool wrlLogbookId(const UploadConfig& cfg, std::string& id, UploadResult& problem) {
+  const std::string want = trimmed(cfg.wrlLogbook);
+  id.clear();
+  if (want.empty()) return true;
+  if (wrlIsLogbookId(want)) { id = lower(want); return true; }
+  std::vector<WrlLogbook> all;
+  std::string cursor;
+  for (int page = 0; page < 20; ++page) {
+    long status = 0;
+    std::string body, err;
+    if (!httpGet(wrlLogbooksRequest(cfg, cursor), cfg.userAgent, status, body, err)) { problem = unreachable(err); return false; }
+    if (status != 200) { problem = parseWrlResponse(status, body); return false; }
+    if (!parseWrlLogbooks(body, all, cursor)) { problem.message = "the list of logbooks was not understood"; return false; }
+    if (cursor.empty()) break;
+  }
+  std::string err;
+  if (wrlFindLogbook(all, want, id, err)) return true;
+  problem.setupProblem = true;
+  problem.message = err;
+  return false;
+}
+
+// False when `cancel` became true before the time was up.
+bool waitFor(long seconds, const std::atomic<bool>* cancel) {
+  const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(seconds);
+  while (std::chrono::steady_clock::now() < until) {
+    if (cancel && cancel->load()) return false;
+    std::this_thread::sleep_for(std::chrono::milliseconds(100));
+  }
+  return true;
+}
+
+void uploadWrl(const UploadConfig& cfg, const std::vector<Qso>& qsos,
+               const std::function<void(const std::vector<int64_t>&, const UploadResult&)>& each, const std::atomic<bool>* cancel) {
+  UploadResult r;
+  std::string logbookId;
+  if (trimmed(cfg.wrlKey).empty()) { r.setupProblem = true; r.message = "no API key (Preferences → Online logs)"; }
+  else if (wrlLogbookId(cfg, logbookId, r)) r = UploadResult{};
+  if (cancel && cancel->load()) return;
+  if (!r.message.empty()) { each({qsos.front().id}, r); return; }
+  // 60 contacts a minute are taken, and the answer to one too many says how long to wait:
+  // waited for, twice at most for one QSO, so that a long run from the menu goes through.
+  int waits = 0;
+  for (size_t i = 0; i < qsos.size();) {
+    if (cancel && cancel->load()) return;
+    long status = 0, retryAfter = 0;
+    std::string body, err;
+    if (!httpPost(wrlContactRequest(cfg, qsos[i], logbookId), cfg.userAgent, status, body, err, &retryAfter)) r = unreachable(err);
+    else if (status == 429 && retryAfter > 0 && retryAfter <= kWrlMaxWaitSec && waits < 2) {
+      ++waits;
+      if (!waitFor(retryAfter, cancel)) return;
+      continue;
+    }
+    else r = parseWrlResponse(status, body);
+    waits = 0;
+    each({qsos[i].id}, r);
+    if (r.retryLater || r.setupProblem) break;
+    ++i;
+  }
+}
+
 }  // namespace
 
 void uploadQsos(UploadService service, const UploadConfig& cfg, const std::vector<Qso>& qsos,
@@ -515,6 +806,7 @@ void uploadQsos(UploadService service, const UploadConfig& cfg, const std::vecto
     if (!stopped()) each(ids, r);
     return;
   }
+  if (service == UploadService::Wrl) { uploadWrl(cfg, qsos, each, cancel); return; }
   for (const Qso& q : qsos) {
     if (stopped()) return;
     const std::string record = adifRecord(q, cfg.myCall, cfg.myGrid, AdifStyle::Wsjtx);
