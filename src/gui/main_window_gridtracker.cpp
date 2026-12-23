@@ -129,6 +129,82 @@ void MainWindow::xlogReportQso(const Qso& q) {
   xlog_.add(q.call, xlogRemoteRecord(q, std::string("gtty v ") + gtty::version()));
 }
 
+// ------------------------------------------------- N1MM Logger+ UDP broadcasts
+
+N1mmStation MainWindow::n1mmStation() const {
+  N1mmStation st;
+  st.myCall = settings_.myCall;
+  st.stationName = g_get_host_name();
+  st.contest = settings_.contestId;
+  st.sentExchange = settings_.contestId.empty() ? std::string() : settings_.contestExchange;
+  gchar* base = g_path_get_basename(settings_.logDbPath.c_str());
+  st.database = base;
+  g_free(base);
+  return st;
+}
+
+void MainWindow::openN1mm() {
+  const std::string at = settings_.n1mmEnabled ? settings_.n1mmHost + ":" + std::to_string(settings_.n1mmPort) : "";
+  if (at != n1mmOpenAt_) {
+    n1mm_.close();
+    n1mmOpenAt_.clear();
+    n1mmLastRadio_.clear();
+    n1mmLastApp_.clear();
+    if (at.empty()) return;
+    std::string err;
+    if (!n1mm_.open(settings_.n1mmHost, static_cast<uint16_t>(settings_.n1mmPort), err)) {
+      toast("N1MM broadcasts: " + err);
+      return;
+    }
+    n1mmOpenAt_ = at;
+  }
+  if (!n1mm_.isOpen()) return;
+  // Who is sending, and in which contest: at the start and whenever either changes.
+  const std::string app = n1mm::appInfo(n1mmStation());
+  if (app != n1mmLastApp_) {
+    n1mm_.send(app);
+    n1mmLastApp_ = app;
+  }
+  n1mmTick();
+}
+
+void MainWindow::n1mmTick() {
+  if (!n1mm_.isOpen() || !settings_.n1mmSendRadio) return;
+  N1mmRadio r;
+  r.rxHz = dialFreqHz();
+  r.mode = modeName();
+  r.transmitting = tx_.transmitting();
+  r.connected = rigState_.connected;
+  r.running = autoCq_;
+  const std::string doc = n1mm::radioInfo(r, n1mmStation());
+  const int64_t now = g_get_monotonic_time();
+  if (doc == n1mmLastRadio_ && now - n1mmLastRadioAt_ < 10 * G_USEC_PER_SEC) return;
+  n1mmLastRadio_ = doc;
+  n1mmLastRadioAt_ = now;
+  n1mm_.send(doc);
+}
+
+void MainWindow::n1mmReportQso(const Qso& q, int serial) {
+  if (!n1mm_.isOpen() || !settings_.n1mmSendContacts) return;
+  // What the country file knows of the station, and what the QSO scored.
+  N1mmScore sc;
+  CountryInfo where = cty_.lookup(q.call);
+  for (size_t i = 0; i < scoreIds_.size() && i < score_.perQso.size(); ++i) {
+    if (scoreIds_[i] != q.id) continue;
+    const QsoScore& r = score_.perQso[i];
+    if (r.country.found) where = r.country;      // by the list the contest goes by
+    sc.points = r.points;
+    for (int m = 0; m < 3; ++m) sc.mult[m] = r.mult[m];
+  }
+  if (where.found) {
+    sc.countryPrefix = where.prefix;
+    sc.continent = where.continent;
+    sc.zone = where.cqZone;
+  }
+  if (!n1mm_.send(n1mm::contactInfo(q, n1mmStation(), serial, sc)))
+    toast("N1MM broadcasts: " + q.call + " not sent");
+}
+
 void MainWindow::gtHandle(const wsjtx::Incoming& in) {
   using T = wsjtx::Incoming::Type;
   switch (in.type) {

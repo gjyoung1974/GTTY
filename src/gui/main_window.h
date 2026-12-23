@@ -19,6 +19,8 @@
 #include "core/net/cluster_client.h"
 #include "core/net/fllog_client.h"
 #include "core/net/xlog_client.h"
+#include "core/net/n1mm_udp.h"
+#include "core/log/scoring.h"
 #include "core/net/psk_reporter.h"
 #include "core/net/spot_server.h"
 #include "core/net/wsjtx_udp.h"
@@ -151,6 +153,14 @@ class MainWindow {
   void prepareOtherShift(GtkTextView* view, double x, double y);   // on right-click: offer the other shift's reading
   void applyOtherShift();                                          // menu item: rewrite the word in the pane
   void exportAdif();
+  void exportCabrillo();
+  static void onCabrilloSaved(GObject* src, GAsyncResult* res, gpointer p);
+  // The exchange a QSO with this serial number is sent: the contest's, or the serial number.
+  std::string sentExchange(int serial) const;
+  void updateQsoCount();
+  void loadCountryFile();
+  // Where a callsign is and, in a scored contest, what working it now would add: for the info label.
+  std::string countryNote(const std::string& call) const;
   void toast(const std::string& msg);
   void showAudioProblem(const std::string& msg);   // empty hides the banner
   void checkInputHealth();   // warns in the banner while the open input brings no audio
@@ -254,6 +264,11 @@ class MainWindow {
   void gtReportQso(const Qso& q);
   void fllogReportQso(const Qso& q);
   void xlogReportQso(const Qso& q);
+  // N1MM Logger+ UDP broadcasts
+  void openN1mm();
+  void n1mmTick();
+  void n1mmReportQso(const Qso& q, int serial);
+  N1mmStation n1mmStation() const;
   void openSpotServer();
   void spotSkimmed(const std::string& text, double markHz);
   void openPskReporter();
@@ -289,6 +304,10 @@ class MainWindow {
   Transmitter tx_;
   Logbook log_;
   ScpDatabase scp_;
+  CountryFile cty_;
+  std::string ctyLoadedPath_;                 // the file cty_ holds
+  ContestScore score_;                        // of the contest set, as of the last QSO logged
+  std::vector<int64_t> scoreIds_;             // the QSO ids score_.perQso goes with
   MacroContext ctx_;
   RigState rigState_;
   double primaryAfc_ = 0;
@@ -431,6 +450,10 @@ class MainWindow {
   bool uploadBusy_ = false;                   // a run asked for from the menu is still going
   unsigned uploadWarned_ = 0;                 // services said once to be not set up (bit per service)
   RecordForwarder xlog_{xlogSend};
+  N1mmUdpSender n1mm_;
+  std::string n1mmOpenAt_;                    // "host:port" n1mm_ sends to
+  std::string n1mmLastRadio_, n1mmLastApp_;   // the last RadioInfo and AppInfo sent
+  int64_t n1mmLastRadioAt_ = 0;
   SpotServer spotServer_;
   PskReporter pskr_;
   std::string pskrRxText_;                    // recent text of the primary decoder, for PSK Reporter

@@ -236,6 +236,7 @@ void Profiles::migrateLegacy() {
 void Settings::setDefaultPaths() {
   if (logDbPath.empty()) logDbPath = dataDir() + "/logbook.sqlite";
   if (scpPath.empty()) scpPath = dataDir() + "/MASTER.SCP";
+  if (ctyPath.empty()) ctyPath = dataDir() + "/cty.dat";
   if (rxLogDir.empty()) rxLogDir = dataDir() + "/sessions";
 }
 
@@ -389,6 +390,7 @@ bool Settings::loadFrom(const std::string& path) {
   }
   scpPath = str(kf, "log", "scp_path", scpPath);
   logDbPath = str(kf, "log", "db_path", logDbPath);
+  ctyPath = str(kf, "log", "cty_path", ctyPath);
   gtEnabled = boolean(kf, "gridtracker", "enabled", gtEnabled);
   gtHost = str(kf, "gridtracker", "host", gtHost);
   gtPort = integer(kf, "gridtracker", "port", gtPort);
@@ -401,6 +403,28 @@ bool Settings::loadFrom(const std::string& path) {
   xlogEnabled = boolean(kf, "xlog", "enabled", xlogEnabled);
   xlogHost = str(kf, "xlog", "host", xlogHost);
   xlogPort = integer(kf, "xlog", "port", xlogPort);
+  contestId = str(kf, "contest", "id", contestId);
+  contestSince = str(kf, "contest", "since", contestSince);
+  contestExchange = str(kf, "contest", "exchange", contestExchange);
+  cabLocation = str(kf, "cabrillo", "location", cabLocation);
+  cabOperator = str(kf, "cabrillo", "operator", cabOperator);
+  cabBand = str(kf, "cabrillo", "band", cabBand);
+  cabPower = str(kf, "cabrillo", "power", cabPower);
+  cabTransmitter = str(kf, "cabrillo", "transmitter", cabTransmitter);
+  cabOverlay = str(kf, "cabrillo", "overlay", cabOverlay);
+  cabStation = str(kf, "cabrillo", "station", cabStation);
+  cabClub = str(kf, "cabrillo", "club", cabClub);
+  cabOperators = str(kf, "cabrillo", "operators", cabOperators);
+  cabName = str(kf, "cabrillo", "name", cabName);
+  cabEmail = str(kf, "cabrillo", "email", cabEmail);
+  cabAddress = str(kf, "cabrillo", "address", cabAddress);
+  cabSoapbox = str(kf, "cabrillo", "soapbox", cabSoapbox);
+  n1mmHost = str(kf, "n1mm", "host", n1mmHost);
+  cabAssisted = boolean(kf, "cabrillo", "assisted", cabAssisted);
+  n1mmEnabled = boolean(kf, "n1mm", "enabled", n1mmEnabled);
+  n1mmSendContacts = boolean(kf, "n1mm", "send_contacts", n1mmSendContacts);
+  n1mmSendRadio = boolean(kf, "n1mm", "send_radio", n1mmSendRadio);
+  n1mmPort = integer(kf, "n1mm", "port", n1mmPort);
   lotwUpload = std::clamp(integer(kf, "lotw", "upload", lotwUpload), 0, 2);
   tqslPath = str(kf, "lotw", "tqsl", tqslPath);
   lotwLocation = str(kf, "lotw", "station_location", lotwLocation);
@@ -568,6 +592,7 @@ bool Settings::saveTo(const std::string& path) const {
   }
   g_key_file_set_string(kf, "log", "scp_path", scpPath.c_str());
   g_key_file_set_string(kf, "log", "db_path", logDbPath.c_str());
+  g_key_file_set_string(kf, "log", "cty_path", ctyPath.c_str());
   g_key_file_set_boolean(kf, "gridtracker", "enabled", gtEnabled);
   g_key_file_set_string(kf, "gridtracker", "host", gtHost.c_str());
   g_key_file_set_integer(kf, "gridtracker", "port", gtPort);
@@ -580,6 +605,28 @@ bool Settings::saveTo(const std::string& path) const {
   g_key_file_set_boolean(kf, "xlog", "enabled", xlogEnabled);
   g_key_file_set_string(kf, "xlog", "host", xlogHost.c_str());
   g_key_file_set_integer(kf, "xlog", "port", xlogPort);
+  g_key_file_set_string(kf, "contest", "id", contestId.c_str());
+  g_key_file_set_string(kf, "contest", "since", contestSince.c_str());
+  g_key_file_set_string(kf, "contest", "exchange", contestExchange.c_str());
+  g_key_file_set_string(kf, "cabrillo", "location", cabLocation.c_str());
+  g_key_file_set_string(kf, "cabrillo", "operator", cabOperator.c_str());
+  g_key_file_set_string(kf, "cabrillo", "band", cabBand.c_str());
+  g_key_file_set_string(kf, "cabrillo", "power", cabPower.c_str());
+  g_key_file_set_string(kf, "cabrillo", "transmitter", cabTransmitter.c_str());
+  g_key_file_set_string(kf, "cabrillo", "overlay", cabOverlay.c_str());
+  g_key_file_set_string(kf, "cabrillo", "station", cabStation.c_str());
+  g_key_file_set_string(kf, "cabrillo", "club", cabClub.c_str());
+  g_key_file_set_string(kf, "cabrillo", "operators", cabOperators.c_str());
+  g_key_file_set_string(kf, "cabrillo", "name", cabName.c_str());
+  g_key_file_set_string(kf, "cabrillo", "email", cabEmail.c_str());
+  g_key_file_set_string(kf, "cabrillo", "address", cabAddress.c_str());
+  g_key_file_set_string(kf, "cabrillo", "soapbox", cabSoapbox.c_str());
+  g_key_file_set_string(kf, "n1mm", "host", n1mmHost.c_str());
+  g_key_file_set_boolean(kf, "cabrillo", "assisted", cabAssisted);
+  g_key_file_set_boolean(kf, "n1mm", "enabled", n1mmEnabled);
+  g_key_file_set_boolean(kf, "n1mm", "send_contacts", n1mmSendContacts);
+  g_key_file_set_boolean(kf, "n1mm", "send_radio", n1mmSendRadio);
+  g_key_file_set_integer(kf, "n1mm", "port", n1mmPort);
   g_key_file_set_integer(kf, "lotw", "upload", lotwUpload);
   g_key_file_set_string(kf, "lotw", "tqsl", tqslPath.c_str());
   g_key_file_set_string(kf, "lotw", "station_location", lotwLocation.c_str());

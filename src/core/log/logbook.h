@@ -23,6 +23,7 @@ struct Qso {
   std::string qth;
   std::string grid;
   std::string comment;
+  std::string contest;   // the Cabrillo name of the contest it was logged in ("CQ-WPX-RTTY"); blank: none
 };
 
 class Logbook {
@@ -39,7 +40,17 @@ class Logbook {
   bool add(Qso& q, std::string& err);  // fills q.id
   std::vector<Qso> recent(int limit) const;
   std::vector<Qso> find(const std::string& call) const;
+  // Worked before on this band and in this mode. In a contest (setContest) only that
+  // contest's QSOs count, and the mode does not: a station is worked once a band.
   bool isDupe(const std::string& call, const std::string& band, const std::string& mode) const;
+  // The contest being worked, and the UTC date or time ("2026-09-26", "2026-09-26 00:00:00")
+  // from which its QSOs count: last year's running of the same contest has the same name.
+  // Both blank: no contest.
+  void setContest(const std::string& contest, const std::string& since);
+  const std::string& contest() const { return contest_; }
+  // The QSOs of a contest from `since` on (blank: all of them), oldest first.
+  std::vector<Qso> forContest(const std::string& contest, const std::string& since) const;
+  int countContest(const std::string& contest, const std::string& since) const;
   int count() const;
   bool exportAdif(const std::string& path, std::string& err) const;
 
@@ -53,6 +64,7 @@ class Logbook {
 
  private:
   sqlite3* db_ = nullptr;
+  std::string contest_, contestSince_;
 };
 
 }  // namespace gtty

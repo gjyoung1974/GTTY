@@ -24,7 +24,7 @@ There are two sets of twelve. RTTY has one, in capitals, each transmission endin
 | `<MYRST>` | The report you received (RST R) |
 | `<CNTR>` | Your serial number, three digits with leading zeros |
 | `<INCR>` `<DECR>` | Step the serial number up or down |
-| `<XCHG>` | The sent exchange (empty unless set by a logger over XML-RPC) |
+| `<XCHG>` | The sent exchange: in a [contest](logging.md#contests-and-the-cabrillo-log), the exchange set under *Preferences → Contest*; otherwise empty unless set by a logger over XML-RPC |
 | `<LOG>` | Log the QSO, as Ctrl+L does |
 | `<CLRRX>` | Clear the receive panes |
 | `<CLRTX>` | Abort and clear the transmit pane |

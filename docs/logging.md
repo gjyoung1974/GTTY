@@ -5,7 +5,7 @@ nav_order: 9
 
 # Logging
 
-gtty keeps an SQLite logbook, checks for dupes, exports ADIF, highlights known callsigns with Super Check Partial, looks callsigns up in a callbook and can write a daily session file of everything received and sent.
+gtty keeps an SQLite logbook, checks for dupes, exports ADIF and Cabrillo, highlights known callsigns with Super Check Partial, looks callsigns up in a callbook and can write a daily session file of everything received and sent.
 
 ## The log row
 
@@ -21,13 +21,13 @@ Fields are filled by:
 
 ## Logging a QSO
 
-**Ctrl+L**, the **Log QSO** button or the `<LOG>` macro tag records the QSO with the current UTC time, the dial frequency and band, mode RTTY, both reports, the received exchange, the sent serial number as the sent exchange, the name and, when known from the logbook, the callbook or GridTracker, the QTH and grid. The serial number then advances, the fields clear, and a toast confirms the call. The QSO is also reported to GridTracker when that is enabled.
+**Ctrl+L**, the **Log QSO** button or the `<LOG>` macro tag records the QSO with the current UTC time, the dial frequency and band, mode RTTY, both reports, the received exchange, the sent serial number as the sent exchange (in a [contest](#contests-and-the-cabrillo-log), that contest's exchange), the name and, when known from the logbook, the callbook or GridTracker, the QTH and grid. The serial number then advances, the fields clear, and a toast confirms the call. The QSO is also reported to GridTracker when that is enabled.
 
 The logbook lives at `~/.local/share/gtty/logbook.sqlite` by default; the path is set under *Preferences → Station → Logbook database*. The count of QSOs appears next to the Log QSO button.
 
 ## Dupe check and worked-before
 
-As soon as a callsign is in the Call field, **DUPE** appears in red if that call is already in the log on the current band in RTTY. The same check colors rows in the band map and the Skimmer list: dupes are dimmed, calls never worked are in the accent color.
+As soon as a callsign is in the Call field, **DUPE** appears in red if that call is already in the log on the current band in the mode in use; in a [contest](#contests-and-the-cabrillo-log), if it was worked in that contest on the current band. The same check colors rows in the band map and the Skimmer list: dupes are dimmed, calls never worked are in the accent color.
 
 Once a complete callsign has been typed (600 ms after the last keystroke), the info label shows *New* or how often and when you last worked the station, for example *Wkd 3×, last 2026-03-14 20m Bob*. With **Fill Name, QTH and grid from the lookup** on (*Preferences → Callbook*), the name from the last QSO is filled in and QTH and grid are remembered for the log entry.
 
@@ -52,6 +52,70 @@ Lookups need a build with libcurl; the Debian packages and the AppImage have it.
 ## ADIF export
 
 **Export ADIF…** in the menu writes the whole logbook to a file (`gtty-log.adi` by default) for import into another logger or an online log. QSOs can also be sent straight to LoTW, QRZ.com, Wavelog and World Radio League (below), and GridTracker can forward each QSO as it is logged; see [Integrations](integrations.md).
+
+## Contests and the Cabrillo log
+
+A contest sponsor takes your log as a Cabrillo file. gtty writes one when it knows which contest you are in.
+
+Before the contest, under *Preferences → Contest*:
+
+1. **Contest**: pick one from the list, or type the Cabrillo name the sponsor's rules give (`CQ-WPX-RTTY`). Blank means no contest.
+2. **Exchange you send**: what you send after the report. `#` stands for the serial number.
+
+   | Contest | Exchange | Example |
+   |---|---|---|
+   | CQ WW RTTY | CQ zone, then your state or province (W and VE) or `DX` | `05 CA`, `14 DX` |
+   | CQ WPX RTTY | Serial number | `#` |
+   | ARRL RTTY Roundup | State or province (W and VE), or the serial number (DX) | `CA`, `#` |
+
+3. **QSOs count from**: the UTC date the contest starts. gtty sets it to today when you change the contest. It separates this year's QSOs from last year's, which carry the same contest name.
+4. Under **Cabrillo log**, your location and categories. Which categories exist depends on the contest: read its rules.
+
+While a contest is set:
+
+- each QSO you log carries the contest's name, and its sent exchange is the one from step 2 (`042` for `#` at serial 42, `05 CA` as it is);
+- the `<XCHG>` [macro tag](macros.md) sends that exchange, so `<TX><CALL> <RST> <XCHG> <XCHG> <CALL><RX>` is the exchange message in any contest;
+- **DUPE** means worked in this contest on this band, since the date in step 3. A station you worked last month outside the contest is not a dupe;
+- the QSO count says how many of the QSOs are in the contest, or with a [country file](#the-country-file-and-the-score) the claimed score;
+- type the exchange you receive into **Exch rcvd** as the sponsor wants it in the log, parts separated by a space: `14 DX`, `107`.
+
+After the contest, **Export Cabrillo…** in the menu writes the contest's QSOs, oldest first, to a file named after your callsign. The file is Cabrillo 3.0: the header from *Preferences → Contest*, your callsign and grid from *Preferences → Station*, then one `QSO:` line for each QSO:
+
+```
+QSO: 14073 RY 2026-09-26 0006 N0CALL        599 05 CA  VA3PC         599 04 ON
+```
+
+RTTY is `RY`; PSK, Olivia and Contestia are `DG`. The frequency is in kHz, the bottom of the band when no rig was connected. A multi-operator log gets the transmitter column, always `0`.
+
+Read the file before you send it: it is plain text, and the sponsor's robot answers with what it does not like. Set **Contest** back to blank when the contest is over.
+
+The ADIF export carries the contest's name in `CONTEST_ID`.
+
+### The country file and the score
+
+Scoring needs to know where a station is. That comes from the country file, `cty.dat`, which Jim Reisert, AD1C, keeps up to date at [country-files.com](https://www.country-files.com/). Download `cty.dat` there (the site does not allow programs to fetch it) and save it as `~/.local/share/gtty/cty.dat`, or set another path under *Preferences → Station → Country file*. Fetch a new one before a contest: callsigns change entity every week.
+
+With the file loaded:
+
+- the info label says where the station in the Call field is: *New · Fed. Rep. of Germany, EU, zone 14*;
+- the tooltip of a row in the Skimmer list says the same;
+- in CQ WW RTTY, CQ WPX RTTY and the ARRL RTTY Roundup, the info label adds what the station is worth now, on this band: *3 pts · NEW country, zone*;
+- the QSO count becomes the claimed score, *57 QSOs, 131 pts × 40 = 5240*, and its tooltip lists the multipliers by kind and the dupes;
+- the Cabrillo log carries the score as `CLAIMED-SCORE`, and the [N1MM packets](integrations.md#n1mm-logger-udp-broadcasts) carry the country, the continent, the points and the new multipliers of each QSO.
+
+| Contest | Points for a QSO | Multipliers | Score |
+|---|---|---|---|
+| CQ WW RTTY | 1 in your own country, 2 on your continent, 3 on another | On each band: countries (DXCC and WAE lists), CQ zones, and the 48 states, DC and 14 Canadian call areas | Points × multipliers |
+| CQ WPX RTTY | The same 1, 2 and 3 on 20, 15 and 10 m; 2, 4 and 6 on 40 and 80 m | Prefixes, once each | Points × prefixes |
+| ARRL RTTY Roundup | 1 | Once each: the 48 states and DC, the Canadian provinces and territories with Labrador, and DXCC entities other than the USA and Canada. Hawaii and Alaska are entities | Points × multipliers |
+
+In all three a station counts once on each of 80, 40, 20, 15 and 10 m; a dupe and a QSO on another band score nothing. A station at sea (`/MM`) is in no country: in CQ WW it counts for its zone alone.
+
+The zone in CQ WW is the one you typed into **Exch rcvd**; when you typed none, the country file's. A state or province counts when it is one of the sponsors' abbreviations (`NWT`, `PEI` and `NF` are taken for `NT`, `PE` and `NL`).
+
+The score is what your log claims. The sponsor checks every QSO against the other station's log, and the final score is lower.
+
+Limits: gtty knows three contests by name, and any other works by its Cabrillo name with the same `QSO:` line. That line fits contests whose exchange is a report and one or two more parts; a contest with another layout needs the file edited by hand. A QSO cannot be edited or deleted in gtty yet, so a mistake is corrected in the exported file.
 
 ## Online logbooks: LoTW, QRZ.com, Wavelog, World Radio League
 {: #online-logbooks-lotw-qrzcom-wavelog }

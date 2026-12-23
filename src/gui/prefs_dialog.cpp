@@ -9,6 +9,8 @@
 
 #include "core/audio/audio_engine.h"
 #include "core/log/callbook.h"
+#include "core/log/contest.h"
+#include "core/log/logbook.h"
 #include "core/log/log_upload.h"
 #include "core/modem/codec2_demod.h"
 #include "core/modem/decoder_bank.h"
@@ -53,8 +55,13 @@ struct Prefs {
   GtkWidget *spotEnabled, *spotCqOnly, *spotBind, *spotPort;
   GtkWidget* pskrEnabled;
   GtkWidget *myCall, *myName, *myQth, *myGrid;
+  GtkWidget *ctyPath;
   GtkWidget *scpPath, *logPath, *wfLo, *wfHi, *wfDir, *fontSize, *theme, *modemOnly;
   GtkWidget *gtEnabled, *gtHost, *gtPort, *gtDecodes, *gtLogged, *gtReply;
+  GtkWidget *n1mmEnabled, *n1mmHost, *n1mmPort, *n1mmContacts, *n1mmRadio;
+  GtkWidget *contestId, *contestExchange, *contestSince;
+  GtkWidget *cabLocation, *cabOperator, *cabAssisted, *cabBand, *cabPower, *cabTransmitter, *cabOverlay, *cabStation;
+  GtkWidget *cabClub, *cabOperators, *cabName, *cabEmail, *cabAddress, *cabSoapbox;
   std::vector<GtkWidget*> bandRows, pskBandRows, oliviaBandRows;
 };
 
@@ -278,6 +285,28 @@ double value(GtkWidget* w) { return adw_spin_row_get_value(ADW_SPIN_ROW(w)); }
 bool active(GtkWidget* w) { return adw_switch_row_get_active(ADW_SWITCH_ROW(w)); }
 int selected(GtkWidget* w) { return static_cast<int>(adw_combo_row_get_selected(ADW_COMBO_ROW(w))); }
 
+// The choices of the Cabrillo header that have a fixed list. The first is the default.
+const std::vector<std::string> kCabOperators = {"SINGLE-OP", "MULTI-OP", "CHECKLOG"};
+const std::vector<std::string> kCabBands = {"ALL", "160M", "80M", "40M", "20M", "15M", "10M"};
+const std::vector<std::string> kCabPowers = {"LOW", "HIGH", "QRP"};
+const std::vector<std::string> kCabTransmitters = {"ONE", "TWO", "UNLIMITED"};
+int indexIn(const std::vector<std::string>& items, const std::string& value) {
+  for (size_t i = 0; i < items.size(); ++i) if (items[i] == value) return static_cast<int>(i);
+  return 0;
+}
+const std::string& chosen(const std::vector<std::string>& items, GtkWidget* row) {
+  return items[static_cast<size_t>(std::clamp(selected(row), 0, static_cast<int>(items.size()) - 1))];
+}
+std::string trimmed(const std::string& v) {
+  size_t a = v.find_first_not_of(" \t");
+  if (a == std::string::npos) return "";
+  return v.substr(a, v.find_last_not_of(" \t") - a + 1);
+}
+std::string upperCase(std::string v) {
+  for (char& c : v) c = static_cast<char>(g_ascii_toupper(c));
+  return v;
+}
+
 gboolean onCloseRequest(GtkWindow*, gpointer p) {
   std::unique_ptr<Prefs> pr(static_cast<Prefs*>(p));
   Settings& s = *pr->s;
@@ -405,6 +434,7 @@ gboolean onCloseRequest(GtkWindow*, gpointer p) {
   s.myQth = text(pr->myQth);
   s.myGrid = text(pr->myGrid);
   s.scpPath = text(pr->scpPath);
+  s.ctyPath = text(pr->ctyPath);
   s.logDbPath = text(pr->logPath);
   s.waterfallLoHz = value(pr->wfLo);
   s.waterfallHiHz = value(pr->wfHi);
@@ -418,6 +448,36 @@ gboolean onCloseRequest(GtkWindow*, gpointer p) {
   s.gtSendDecodes = active(pr->gtDecodes);
   s.gtSendLogged = active(pr->gtLogged);
   s.gtAcceptReply = active(pr->gtReply);
+  s.n1mmEnabled = active(pr->n1mmEnabled);
+  s.n1mmHost = text(pr->n1mmHost);
+  s.n1mmPort = static_cast<int>(value(pr->n1mmPort));
+  s.n1mmSendContacts = active(pr->n1mmContacts);
+  s.n1mmSendRadio = active(pr->n1mmRadio);
+  {
+    // Another contest starts counting today, unless a date was typed with it: last year's
+    // running of a contest has the same name.
+    const std::string contest = upperCase(trimmed(text(pr->contestId)));
+    std::string since = trimmed(text(pr->contestSince));
+    if (contest != s.contestId && since == s.contestSince)
+      since = contest.empty() ? "" : Logbook::nowUtc().substr(0, 10);
+    s.contestId = contest;
+    s.contestSince = since;
+  }
+  s.contestExchange = trimmed(text(pr->contestExchange));
+  s.cabLocation = trimmed(text(pr->cabLocation));
+  s.cabOperator = chosen(kCabOperators, pr->cabOperator);
+  s.cabAssisted = active(pr->cabAssisted);
+  s.cabBand = chosen(kCabBands, pr->cabBand);
+  s.cabPower = chosen(kCabPowers, pr->cabPower);
+  s.cabTransmitter = chosen(kCabTransmitters, pr->cabTransmitter);
+  s.cabOverlay = trimmed(text(pr->cabOverlay));
+  s.cabStation = trimmed(text(pr->cabStation));
+  s.cabClub = trimmed(text(pr->cabClub));
+  s.cabOperators = trimmed(text(pr->cabOperators));
+  s.cabName = trimmed(text(pr->cabName));
+  s.cabEmail = trimmed(text(pr->cabEmail));
+  s.cabAddress = trimmed(text(pr->cabAddress));
+  s.cabSoapbox = trimmed(text(pr->cabSoapbox));
   for (size_t i = 0; i < pr->bandRows.size() && i < s.bands.size(); ++i)
     s.bands[i].hz = value(pr->bandRows[i]) * 1000.0;
   for (size_t i = 0; i < pr->pskBandRows.size() && i < s.bands.size(); ++i)
@@ -693,6 +753,7 @@ void showPrefsDialog(GtkWidget* parent, Settings& s, std::function<void()> onApp
     GtkWidget* g2 = group(pg, "Logging and display");
     pr->logPath = entry(g2, "Logbook database", s.logDbPath);
     pr->scpPath = entry(g2, "Super Check Partial file (MASTER.SCP)", s.scpPath);
+    pr->ctyPath = entry(g2, "Country file (cty.dat from country-files.com)", s.ctyPath);
     pr->wfLo = spin(g2, "Waterfall low edge (Hz)", 0, 4000, 50, s.waterfallLoHz);
     pr->wfHi = spin(g2, "Waterfall high edge (Hz)", 500, 6000, 50, s.waterfallHiHz);
     pr->wfDir = combo(g2, "Waterfall direction",
@@ -788,6 +849,47 @@ void showPrefsDialog(GtkWidget* parent, Settings& s, std::function<void()> onApp
     note(g4, "One key is for the whole account; World Radio League shows it once, when it is generated. With more than one "
              "logbook there, name the one the QSOs go to, or choose a default beside the key. " + tail);
   }
+  // --- Contest
+  {
+    GtkWidget* pg = page(dlg, "Contest", "starred-symbolic");
+    GtkWidget* g = group(pg, "Contest");
+    pr->contestId = entry(g, "Contest: its Cabrillo name (blank: no contest)", s.contestId);
+    {
+      GtkWidget* box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
+      gtk_box_append(GTK_BOX(box), pickButton(pr->contestId, "", "No contest"));
+      for (const ContestDef& c : contests())
+        gtk_box_append(GTK_BOX(box), pickButton(pr->contestId, c.id, std::string(c.name) + "  (" + c.id + ")"));
+      GtkWidget* pop = gtk_popover_new();
+      gtk_popover_set_child(GTK_POPOVER(pop), box);
+      addPickButton(pr->contestId, pop, "Contests gtty knows by name");
+    }
+    pr->contestExchange = entry(g, "Exchange you send (# is the serial number; blank: the serial number)", s.contestExchange);
+    pr->contestSince = entry(g, "QSOs count from (UTC date, YYYY-MM-DD; blank: all of that name)", s.contestSince);
+    std::string hints = "While a contest is set, each QSO you log carries its name, DUPE means worked in this contest on "
+                        "this band, and Export Cabrillo in the window's menu writes its log. Any Cabrillo name works. "
+                        "The date is set to today when you change the contest. The exchange:";
+    for (const ContestDef& c : contests()) hints += std::string("\n") + c.name + ": " + c.hint;
+    hints += "\nIn a macro, <XCHG> sends this exchange.";
+    note(g, hints);
+    GtkWidget* g2 = group(pg, "Cabrillo log");
+    pr->cabLocation = entry(g2, "Location (ARRL or RAC section, state or province; DX)", s.cabLocation);
+    pr->cabOperator = combo(g2, "Operator category", kCabOperators, indexIn(kCabOperators, s.cabOperator));
+    pr->cabAssisted = toggle(g2, "Assisted", s.cabAssisted, "You used a DX cluster, a skimmer or other spotting help");
+    pr->cabBand = combo(g2, "Band category", kCabBands, indexIn(kCabBands, s.cabBand));
+    pr->cabPower = combo(g2, "Power category", kCabPowers, indexIn(kCabPowers, s.cabPower));
+    pr->cabTransmitter = combo(g2, "Transmitters", kCabTransmitters, indexIn(kCabTransmitters, s.cabTransmitter));
+    pr->cabOverlay = entry(g2, "Overlay (CLASSIC, ROOKIE, TB-WIRES; blank: none)", s.cabOverlay);
+    pr->cabStation = entry(g2, "Station category (FIXED, PORTABLE; blank: left out)", s.cabStation);
+    pr->cabClub = entry(g2, "Club", s.cabClub);
+    pr->cabOperators = entry(g2, "Operators (callsigns, separated by spaces; blank: left out)", s.cabOperators);
+    pr->cabName = entry(g2, "Name", s.cabName);
+    pr->cabEmail = entry(g2, "E-mail", s.cabEmail);
+    pr->cabAddress = entry(g2, "Address (lines separated by ;)", s.cabAddress);
+    pr->cabSoapbox = entry(g2, "Soapbox (a comment for the sponsor)", s.cabSoapbox);
+    note(g2, "The header of the log that Export Cabrillo writes. Which categories exist depends on the contest: "
+             "read its rules. The callsign and grid locator are those under Station. With a country file (Preferences → Station) gtty puts its claimed score of "
+             "CQ WW RTTY, CQ WPX RTTY and the ARRL RTTY Roundup in the log; the sponsor's checking decides the score.");
+  }
   // --- Bands
   {
     GtkWidget* pg = page(dlg, "Bands", "view-list-symbolic");
@@ -812,6 +914,13 @@ void showPrefsDialog(GtkWidget* parent, Settings& s, std::function<void()> onApp
     pr->gtDecodes = toggle(g2, "Report decoded callsigns", s.gtSendDecodes, "Each callsign heard appears on the GridTracker map");
     pr->gtLogged = toggle(g2, "Report logged QSOs", s.gtSendLogged, "GridTracker can forward them to your online logs");
     pr->gtReply = toggle(g2, "Accept replies from GridTracker", s.gtAcceptReply, "Clicking a station in GridTracker fills the Call field");
+    GtkWidget* gn = group(pg, "N1MM Logger+ UDP broadcasts (score boards, logbooks and displays that listen for N1MM)");
+    pr->n1mmEnabled = toggle(gn, "Enable", s.n1mmEnabled, "gtty sends the packets N1MM Logger+ sends");
+    pr->n1mmHost = entry(gn, "Host (127.0.0.1, or a subnet's broadcast address such as 192.168.1.255)", s.n1mmHost);
+    pr->n1mmPort = spin(gn, "UDP port (N1MM default 12060)", 1, 65535, 1, s.n1mmPort);
+    pr->n1mmContacts = toggle(gn, "Send logged QSOs", s.n1mmSendContacts, "A contactinfo packet for each QSO you log");
+    pr->n1mmRadio = toggle(gn, "Send radio status", s.n1mmSendRadio,
+                           "A RadioInfo packet when the frequency, the mode or transmit changes, and every 10 seconds");
     GtkWidget* g3 = group(pg, "fldigi-compatible XML-RPC (CQRLOG, TLF, other loggers)");
     pr->rpcEnabled = toggle(g3, "Enable XML-RPC server", s.rpcEnabled, "Loggers that drive fldigi can drive gtty: text, TX/RX, frequency, log fields");
     pr->rpcBind = entry(g3, "Bind address", s.rpcBind);

@@ -223,9 +223,35 @@ int main() {
     s.wrlKey = "wrl_live_secret";
     s.wrlKeyInKeyring = true;
     s.wrlLogbook = "POTA 2026";
+    s.contestId = "CQ-WPX-RTTY";
+    s.contestSince = "2026-02-14";
+    s.contestExchange = "#";
+    s.cabLocation = "MI";
+    s.cabOperator = "MULTI-OP";
+    s.cabAssisted = true;
+    s.cabPower = "HIGH";
+    s.cabAddress = "1 Main St;Anytown";
+    s.n1mmEnabled = true;
+    s.n1mmHost = "192.168.1.255";
+    s.n1mmPort = 12061;
+    s.n1mmSendRadio = false;
     CHECK(s.saveTo(path));
     Settings r;
     CHECK(r.loadFrom(path));
+    CHECK_EQ(r.contestId, std::string("CQ-WPX-RTTY"));
+    CHECK_EQ(r.contestSince, std::string("2026-02-14"));
+    CHECK_EQ(r.contestExchange, std::string("#"));
+    CHECK_EQ(r.cabLocation, std::string("MI"));
+    CHECK_EQ(r.cabOperator, std::string("MULTI-OP"));
+    CHECK(r.cabAssisted);
+    CHECK_EQ(r.cabPower, std::string("HIGH"));
+    CHECK_EQ(r.cabBand, std::string("ALL"));           // untouched: the default
+    CHECK_EQ(r.cabAddress, std::string("1 Main St;Anytown"));
+    CHECK(r.n1mmEnabled);
+    CHECK_EQ(r.n1mmHost, std::string("192.168.1.255"));
+    CHECK_EQ(r.n1mmPort, 12061);
+    CHECK(r.n1mmSendContacts && !r.n1mmSendRadio);
+    CHECK(!Settings().n1mmEnabled && Settings().contestId.empty());   // off until asked for
     CHECK_EQ(r.lotwUpload, 1);
     CHECK_EQ(r.tqslPath, std::string("/opt/tqsl/bin/tqsl"));
     CHECK_EQ(r.lotwLocation, std::string("Home QTH"));

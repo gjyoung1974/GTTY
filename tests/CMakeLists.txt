@@ -1,4 +1,4 @@
-set(GTTY_CORE_TESTS test_baudot test_modem test_ml test_macros test_callsign test_wsjtx test_xmlrpc test_sockets test_cluster test_callbook test_cw test_voter test_codec2 test_skimmer test_spots test_pskreporter test_fllog test_xlog test_line_breaks test_noise_floor test_rx_highlight test_trailing_noise test_sideband test_rig_width test_rx_during_tx test_audio_devices test_psk31 test_psk_modes test_olivia test_fldigi_rpc test_log test_transmitter test_dsp_io test_log_upload test_hf_channel)
+set(GTTY_CORE_TESTS test_baudot test_modem test_ml test_macros test_callsign test_wsjtx test_xmlrpc test_sockets test_cluster test_callbook test_cw test_voter test_codec2 test_skimmer test_spots test_pskreporter test_fllog test_xlog test_line_breaks test_noise_floor test_rx_highlight test_trailing_noise test_sideband test_rig_width test_rx_during_tx test_audio_devices test_psk31 test_psk_modes test_olivia test_fldigi_rpc test_log test_transmitter test_dsp_io test_log_upload test_hf_channel test_cabrillo test_n1mm test_scoring)
 # The serial ports are tried on pseudo-terminals and on a made-up /dev, which Windows
 # does not have: its serial code (src/core/rig/*_win.cpp) has no tests yet.
 if(NOT WIN32)
@@ -89,6 +89,12 @@ if(Python3_FOUND AND TARGET gtty AND NOT WIN32)   # they drive the Linux desktop
   add_test(NAME log_forwarding
            COMMAND Python3::Interpreter ${CMAKE_CURRENT_SOURCE_DIR}/integration/test_log_forwarding.py)
   set_tests_properties(log_forwarding PROPERTIES
+    SKIP_RETURN_CODE 77 TIMEOUT 400 LABELS integration
+    ENVIRONMENT "GTTY_CTEST=1;GTTY_BIN=$<TARGET_FILE:gtty>")
+  # A QSO logged in a contest: the N1MM Logger+ UDP packets, and the contest in the logbook.
+  add_test(NAME contest
+           COMMAND Python3::Interpreter ${CMAKE_CURRENT_SOURCE_DIR}/integration/test_contest.py)
+  set_tests_properties(contest PROPERTIES
     SKIP_RETURN_CODE 77 TIMEOUT 400 LABELS integration
     ENVIRONMENT "GTTY_CTEST=1;GTTY_BIN=$<TARGET_FILE:gtty>")
   # QSOs logged in gtty as LoTW (a stand-in for tqsl), QRZ.com and Wavelog (an HTTP server) get them.
