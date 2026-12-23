@@ -101,7 +101,7 @@ class RigControl {
   RigState state() const;
   bool setFreq(double hz);
   // mode: Hamlib mode name (RTTY, RTTYR, USB, LSB, PKTUSB ...). width -1 = no change.
-  bool setMode(const std::string& mode, int widthHz = -1);
+  virtual bool setMode(const std::string& mode, int widthHz = -1);
   // `issued`, if given, is called on this thread just before the keying command goes out
   // (not at all when there is nothing to key). The call itself returns when the backend
   // has answered, which can be long after the rig keyed: flrig confirms the change with
