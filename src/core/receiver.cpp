@@ -304,7 +304,7 @@ void Receiver::flushEvents() {
       olivia_.toneLevels(tones.levels);
       events_->push(std::move(tones));
     }
-    events_->push(DemodStatusEvent{kStatusSlot, isOlivia(mode_) ? olivia_.status() : psk_.status()});
+    events_->push(DemodStatusEvent{kStatusSlot, isOlivia(mode_) ? olivia_.status() : psk_.status(), afcEpoch_.load()});
     if (engine_) events_->push(LevelEvent{engine_->inputPeak(), engine_->inputOverruns()});
     return;
   }
@@ -315,7 +315,7 @@ void Receiver::flushEvents() {
     std::vector<ScopePoint> pts;
     bank_.slot(i).demod->takeScope(pts);
     if (!pts.empty()) events_->push(ScopeEvent{static_cast<int>(i), std::move(pts)});
-    events_->push(DemodStatusEvent{static_cast<int>(i), bank_.slot(i).demod->status()});
+    events_->push(DemodStatusEvent{static_cast<int>(i), bank_.slot(i).demod->status(), afcEpoch_.load()});
   }
   if (engine_) events_->push(LevelEvent{engine_->inputPeak(), engine_->inputOverruns()});
 }

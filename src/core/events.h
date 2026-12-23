@@ -18,7 +18,9 @@ struct RxTextEvent { int slot; std::string text; };
 struct TxEchoEvent { std::string text; };
 struct SpectrumEvent { std::vector<float> db; double binHz; };
 struct ScopeEvent { int slot; std::vector<ScopePoint> points; };
-struct DemodStatusEvent { int slot; DemodStatus status; };
+// afcEpoch: Receiver::afcEpoch() when the status was taken. One from before the last AFC
+// reset still says where AFC was then.
+struct DemodStatusEvent { int slot; DemodStatus status; unsigned afcEpoch = 0; };
 struct LevelEvent { float rxPeak; size_t overruns; };
 struct RigStateEvent { RigState state; };
 struct PttEvent { bool on; };
