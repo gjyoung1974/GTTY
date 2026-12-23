@@ -78,8 +78,8 @@ optional and how to build the `.app`.
 gtty also builds for 64-bit Windows 10 and 11 (MinGW-w64, in an MSYS2 UCRT64 shell or
 cross-compiled from Linux). This port is experimental:
 
-- Nobody has transmitted with it yet. The serial code (FSK keying, PTT) has been run only
-  as far as Wine goes, and has no tests.
+- The Windows version is highly experimental. It has not been field testsed at all.  
+  The serial code (FSK keying, PTT) has been run only been tried under Wine on Linux.
 - No release carries a Windows package. The `windows` CI job builds a `.zip` and an
   unsigned installer on every push and keeps them as artifacts of the run.
 - Expect rough edges, and please report what you find.
