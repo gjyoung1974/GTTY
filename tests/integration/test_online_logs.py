@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
-"""Integration tests: QSOs logged in gtty as LoTW, QRZ.com and Wavelog receive them.
+"""Integration tests: QSOs logged in gtty as LoTW, QRZ.com, Wavelog and World Radio League receive them.
 
 tests/test_log_upload.cpp covers the uploader in src/core. This covers what the
 window adds to it: the settings as they are read from a configuration file, a
 QSO passed on when it is logged, and the answer noted in the logbook file.
 
-A private gtty is started with all three logbooks set to "each QSO as it is
+A private gtty is started with all four logbooks set to "each QSO as it is
 logged" and pointed at stand-ins the test brings itself:
 
     LoTW       a shell script in place of tqsl: it keeps its arguments and the
@@ -13,6 +13,8 @@ logged" and pointed at stand-ins the test brings itself:
     QRZ.com    [qrz_logbook] url= points the upload at an HTTP server here
     Wavelog    the same server, as the site's address (the older API, with a key
                in the body)
+    World Radio League
+               the same server again: [wrl] url= points the upload at it
 
 Three QSOs are then filled in over XML-RPC and logged with a macro: one that
 every logbook accepts, one that every logbook refuses and one that every logbook
@@ -46,7 +48,8 @@ from test_not1mm import Station, find_gtty, skip_all, wait_for  # noqa: E402
 
 QRZ_KEY = "ABCD-1234-EFGH-5678"
 WAVELOG_KEY = "legacykey123"
-SERVICES = ["lotw", "qrz", "wavelog"]     # as the logbook file names them
+WRL_KEY = "wrl_live_0123456789abcdef"
+SERVICES = ["lotw", "qrz", "wavelog", "wrl"]     # as the logbook file names them
 
 # What each stand-in answers, by what the test is asking of it.
 QRZ_ANSWERS = {
@@ -58,6 +61,15 @@ WAVELOG_ANSWERS = {
     "accept": (200, '{"status":"created","type":"adif","string":"","adif_count":1,"adif_errors":0,"messages":[""]}'),
     "refuse": (500, "<html>Internal Server Error</html>"),
     "duplicate": (200, '{"status":"abort","type":"adif","messages":["","Duplicate for DL3GHI"]}'),
+}
+WRL_ANSWERS = {
+    "accept": (201, '{"data":{"id":"3f2b8c1e-5d4a-4f6b-9a7c-2e1d0b9a8c7f","enrichment":"pending"},'
+                    '"meta":{"logbookResolution":"sole"},"error":null}'),
+    "refuse": (422, '{"data":null,"meta":null,"error":{"code":"VALIDATION_ERROR",'
+                    '"message":"Not a band World Radio League recognises.","field":"band"}}'),
+    "duplicate": (409, '{"data":null,"meta":null,"error":{"code":"DUPLICATE_CONTACT",'
+                       '"message":"This QSO is already in the operator\'s log.",'
+                       '"existingContactId":"3f2b8c1e-5d4a-4f6b-9a7c-2e1d0b9a8c7f"}}'),
 }
 TQSL_STATUS = {"accept": 0, "refuse": 2, "duplicate": 8}   # 2: rejected by LoTW, 8: nothing new to sign
 
@@ -96,11 +108,16 @@ upload=1
 url=http://127.0.0.1:{port}/wl
 key={wavelog_key}
 station_id=7
+
+[wrl]
+upload=1
+key={wrl_key}
+url=http://127.0.0.1:{port}/wrl
 """
 
 
 class Logbooks(http.server.ThreadingHTTPServer):
-    """QRZ.com's logbook API under /qrz and a Wavelog site under /wl."""
+    """QRZ.com's logbook API under /qrz, World Radio League's API under /wrl and a Wavelog site under /wl."""
 
     def __init__(self):
         super().__init__(("127.0.0.1", 0), LogbookHandler)
@@ -119,9 +136,12 @@ class LogbookHandler(http.server.BaseHTTPRequestHandler):
 
     def do_POST(self):
         body = self.rfile.read(int(self.headers.get("Content-Length", 0))).decode("utf-8", "replace")
-        self.server.requests.append({"path": self.path, "agent": self.headers.get("User-Agent", ""), "body": body})
+        self.server.requests.append({"path": self.path, "agent": self.headers.get("User-Agent", ""),
+                                     "auth": self.headers.get("Authorization", ""), "body": body})
         if self.path.startswith("/qrz"):
             status, text = 200, QRZ_ANSWERS[self.server.answer]
+        elif self.path.startswith("/wrl"):
+            status, text = WRL_ANSWERS[self.server.answer]
         else:
             status, text = WAVELOG_ANSWERS[self.server.answer]
         data = text.encode()
@@ -203,14 +223,14 @@ def log_qso(call, answer):
     wait_for(lambda: station.rpc().log.get_call() == call.upper(), 5)
     rpc.main.run_macro(0)
 
-    wait_for(lambda: len(server.requests) >= requests_before + 2
+    wait_for(lambda: len(server.requests) >= requests_before + 3
              and len(list(tqsl_dir.glob("call-*.args"))) > calls_before, 20)
     # The answers reach the window on its tick: an accepted QSO is then in the logbook
     # file, a refused one is in what gtty prints.
     if answer == "refuse":
-        wait_for(lambda: gtty_output()[output_before:].count(" upload: ") >= 3, 10)
+        wait_for(lambda: gtty_output()[output_before:].count(" upload: ") >= 4, 10)
     else:
-        wait_for(lambda: len([u for u in read_logbook()[1] if u[0] == qsos_before + 1]) >= 3, 10)
+        wait_for(lambda: len([u for u in read_logbook()[1] if u[0] == qsos_before + 1]) >= 4, 10)
 
     q = Logged()
     q.requests = server.requests[requests_before:]
@@ -243,7 +263,7 @@ def setUpModule():
     server = Logbooks()
     try:
         station = Station(gtty_bin, None, PROFILE_EXTRA.format(
-            tqsl=tqsl, port=server.port, qrz_key=QRZ_KEY, wavelog_key=WAVELOG_KEY))
+            tqsl=tqsl, port=server.port, qrz_key=QRZ_KEY, wavelog_key=WAVELOG_KEY, wrl_key=WRL_KEY))
         logged["accept"] = log_qso("dl1abc", "accept")
         logged["refuse"] = log_qso("dl2def", "refuse")
         logged["duplicate"] = log_qso("dl3ghi", "duplicate")
@@ -266,7 +286,7 @@ class Accepted(unittest.TestCase):
     def setUp(self):
         self.q = logged["accept"]
 
-    def test_qso_is_noted_as_uploaded_to_all_three(self):
+    def test_qso_is_noted_as_uploaded_to_all_four(self):
         self.assertEqual(self.q.qsos, [(1, "DL1ABC")])
         self.assertEqual(self.q.uploaded(1), SERVICES)
 
@@ -295,6 +315,19 @@ class Accepted(unittest.TestCase):
         self.assertEqual(body.get("type"), "adif")
         self.assertIn("<CALL:6>DL1ABC", body.get("string", "").upper())
 
+    def test_wrl_request(self):
+        reqs = self.q.of("/wrl")
+        self.assertEqual([r["path"] for r in reqs], ["/wrl/v1/contacts"], "one QSO, one request, no logbook asked for")
+        self.assertEqual(reqs[0]["auth"], "Bearer " + WRL_KEY)
+        body = json.loads(reqs[0]["body"])
+        self.assertNotIn(WRL_KEY, reqs[0]["body"])
+        self.assertEqual(body.pop("timestamp")[-1:], "Z")
+        self.assertAlmostEqual(body.pop("freq"), 14.0835, places=3)
+        # No exchange was received, so there is nothing for the notes: the serial alone is not sent.
+        self.assertEqual(body, {"programId": "gtty", "call": "DL1ABC", "band": "20m", "mode": "RTTY",
+                                "rstSent": "599", "rstRcvd": "579", "stationCallsign": "N0CALL",
+                                "myGridsquare": "EN82", "gridsquare": "JO62"})
+
     def test_tqsl_is_run_on_an_adif_file_of_the_qso(self):
         self.assertIsNotNone(self.q.tqsl_args, "tqsl was not run")
         # No dialogs, upload, leave out what cannot be signed, exit when done; the Station Location.
@@ -315,6 +348,7 @@ class Refused(unittest.TestCase):
     def test_each_logbook_was_asked_once(self):
         self.assertEqual(len(self.q.of("/qrz")), 1)
         self.assertEqual(len(self.q.of("/wl")), 1)
+        self.assertEqual(len(self.q.of("/wrl")), 1)
         self.assertIsNotNone(self.q.tqsl_args, "tqsl was not run")
 
     def test_nothing_is_noted_as_uploaded(self):
@@ -324,6 +358,7 @@ class Refused(unittest.TestCase):
     def test_gtty_says_why(self):
         self.assertIn("QRZ.com upload: Unable to add QSO to database: bad band", self.q.output)
         self.assertIn("Wavelog upload: HTTP 500", self.q.output)
+        self.assertIn("World Radio League upload: Not a band World Radio League recognises", self.q.output)
         self.assertIn("LoTW upload: rejected by LoTW", self.q.output)
 
 
@@ -339,6 +374,7 @@ class Duplicate(unittest.TestCase):
         # The refused QSO waits for Upload QSOs in the menu; it does not go out with the next one.
         self.assertEqual(len(self.q.of("/qrz")), 1)
         self.assertEqual(len(self.q.of("/wl")), 1)
+        self.assertEqual(len(self.q.of("/wrl")), 1)
         self.assertNotIn("DL2DEF", self.q.of("/qrz")[0]["body"].upper())
         self.assertNotIn("DL2DEF", self.q.tqsl_adif.upper())
         self.assertEqual(self.q.uploaded(2), [])

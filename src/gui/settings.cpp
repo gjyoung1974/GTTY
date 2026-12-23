@@ -413,6 +413,11 @@ bool Settings::loadFrom(const std::string& path) {
   wavelogKey = str(kf, "wavelog", "key", wavelogKey);
   wavelogKeyInKeyring = boolean(kf, "wavelog", "key_in_keyring", wavelogKeyInKeyring);
   wavelogStationId = std::max(1, integer(kf, "wavelog", "station_id", wavelogStationId));
+  wrlUpload = std::clamp(integer(kf, "wrl", "upload", wrlUpload), 0, 2);
+  wrlKey = str(kf, "wrl", "key", wrlKey);
+  wrlKeyInKeyring = boolean(kf, "wrl", "key_in_keyring", wrlKeyInKeyring);
+  wrlLogbook = str(kf, "wrl", "logbook", wrlLogbook);
+  wrlUrl = str(kf, "wrl", "url", wrlUrl);
   spotServerEnabled = boolean(kf, "spots", "enabled", spotServerEnabled);
   spotServerBind = str(kf, "spots", "bind", spotServerBind);
   spotServerPort = integer(kf, "spots", "port", spotServerPort);
@@ -588,6 +593,11 @@ bool Settings::saveTo(const std::string& path) const {
   g_key_file_set_string(kf, "wavelog", "key", wavelogKeyInKeyring ? "" : wavelogKey.c_str());
   g_key_file_set_boolean(kf, "wavelog", "key_in_keyring", wavelogKeyInKeyring);
   g_key_file_set_integer(kf, "wavelog", "station_id", wavelogStationId);
+  g_key_file_set_integer(kf, "wrl", "upload", wrlUpload);
+  g_key_file_set_string(kf, "wrl", "key", wrlKeyInKeyring ? "" : wrlKey.c_str());
+  g_key_file_set_boolean(kf, "wrl", "key_in_keyring", wrlKeyInKeyring);
+  g_key_file_set_string(kf, "wrl", "logbook", wrlLogbook.c_str());
+  if (!wrlUrl.empty()) g_key_file_set_string(kf, "wrl", "url", wrlUrl.c_str());
   g_key_file_set_boolean(kf, "spots", "enabled", spotServerEnabled);
   g_key_file_set_string(kf, "spots", "bind", spotServerBind.c_str());
   g_key_file_set_integer(kf, "spots", "port", spotServerPort);

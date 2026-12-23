@@ -1,6 +1,6 @@
 // Uploads to the online logbooks: the requests as text, the answers read, the logbook's
 // record of what has been uploaded, and the whole path against stand-ins: a small HTTP
-// server here for QRZ.com and Wavelog, a shell script for TQSL. Nothing leaves the machine.
+// server here for QRZ.com, Wavelog and World Radio League, a shell script for TQSL. Nothing leaves the machine.
 #include <arpa/inet.h>
 #include <netinet/in.h>
 #include <sys/socket.h>
@@ -34,6 +34,7 @@ struct HttpStandIn {
   std::mutex mu;
   std::vector<std::string> requests;   // head and body
   std::function<std::pair<int, std::string>(const std::string& request)> answer;
+  std::string extraHeaders;            // "Name: value\r\n"..., set by `answer` for the answer it gives
 
   bool start() {
     fd = socket(AF_INET, SOCK_STREAM, 0);
@@ -64,9 +65,10 @@ struct HttpStandIn {
           if (req.size() >= want) break;
         }
         std::pair<int, std::string> a2{200, ""};
+        extraHeaders.clear();
         if (answer) a2 = answer(req);
         { std::lock_guard<std::mutex> lk(mu); requests.push_back(req); }
-        std::string out = "HTTP/1.1 " + std::to_string(a2.first) + " X\r\nContent-Type: text/plain\r\nConnection: close\r\nContent-Length: " +
+        std::string out = "HTTP/1.1 " + std::to_string(a2.first) + " X\r\nContent-Type: text/plain\r\nConnection: close\r\n" + extraHeaders + "Content-Length: " +
                           std::to_string(a2.second.size()) + "\r\n\r\n" + a2.second;
         ssize_t ignored = write(c, out.data(), out.size());
         (void)ignored;
@@ -130,6 +132,134 @@ int main() {
     CHECK_EQ(r.message, std::string("no answer"));
     r = parseQrzResponse("<html><body>503 Service Unavailable</body></html>");
     CHECK(!r.accepted && has(r.message, "not understood"));
+  }
+
+  CHECK_EQ(std::string(uploadServiceId(UploadService::Wrl)), std::string("wrl"));
+  CHECK_EQ(std::string(uploadServiceName(UploadService::Wrl)), std::string("World Radio League"));
+
+  // ----------------------------------------------- World Radio League: the request and the answers
+  {
+    UploadConfig cfg;
+    cfg.myCall = "N0CALL";
+    cfg.myGrid = "EN82";
+    cfg.wrlKey = " wrl_live_abc123\n";                 // pasted with what came along
+    Qso q = qso(1, "W1AW");
+    q.rstRcvd = "579";
+    q.name = "Hiram \"Old Man\"";
+    q.grid = "FN31pr";
+    q.qth = "Newington";
+    HttpRequest req = wrlContactRequest(cfg, q, "");
+    CHECK_EQ(req.url, std::string("https://api.worldradioleague.com/v1/contacts"));
+    CHECK(req.headers == std::vector<std::string>({"Accept: application/json", "Authorization: Bearer wrl_live_abc123",
+                                                   "Content-Type: application/json"}));
+    CHECK_EQ(req.body, std::string(R"({"programId":"gtty","call":"W1AW","timestamp":"2026-03-14T15:09:26Z","freq":14.085250,)"
+                                   R"("band":"20m","mode":"RTTY","rstSent":"599","rstRcvd":"579","stationCallsign":"N0CALL",)"
+                                   R"("myGridsquare":"EN82","name":"Hiram \"Old Man\"","gridsquare":"FN31pr","qth":"Newington"})"));
+    CHECK(!has(req.body, "wrl_live"));                 // the key goes in the header only
+
+    // The logbook by its id; the address as someone might type it.
+    cfg.wrlUrl = "http://127.0.0.1:8080/v1/";
+    req = wrlContactRequest(cfg, q, "3f2b8c1e-5d4a-4f6b-9a7c-2e1d0b9a8c7f");
+    CHECK_EQ(req.url, std::string("http://127.0.0.1:8080/v1/contacts"));
+    CHECK(has(req.body, R"({"programId":"gtty","logbookId":"3f2b8c1e-5d4a-4f6b-9a7c-2e1d0b9a8c7f","call":"W1AW")"));
+
+    // One mode field: the submode where there is one. The exchange has no field: it goes in the notes.
+    // Locators it would refuse the QSO for are left out, and what is too long is cut.
+    cfg.myGrid = "nowhere";
+    q.mode = "PSK31";
+    q.grid = "ZZ99";
+    q.comment = "first one";
+    q.exchSent = "001";
+    q.exchRcvd = "023 CT";
+    q.qth = std::string(99, 'x') + "\xc3\xa9" + "y";    // the 100th byte is the first of a two-byte character
+    req = wrlContactRequest(cfg, q, "");
+    CHECK(has(req.body, R"("mode":"PSK31")"));
+    CHECK(!has(req.body, "ridsquare"));
+    CHECK(has(req.body, R"("notes":"first one; exchange sent 001, received 023 CT")"));
+    CHECK(has(req.body, "\"qth\":\"" + std::string(99, 'x') + "\"}") || has(req.body, "\"qth\":\"" + std::string(99, 'x') + "\","));
+    q.exchRcvd.clear();                                // only the serial gtty counted: not worth a note
+    CHECK(has(wrlContactRequest(cfg, q, "").body, R"("notes":"first one")"));
+
+    CHECK(wrlIsLogbookId("3f2b8c1e-5d4a-4f6b-9a7c-2e1d0b9a8c7f"));
+    CHECK(!wrlIsLogbookId("Home"));
+    CHECK(!wrlIsLogbookId("3f2b8c1e-5d4a-4f6b-9a7c-2e1d0b9a8c7"));
+    CHECK(!wrlIsLogbookId("3f2b8c1e 5d4a 4f6b 9a7c 2e1d0b9a8c7f"));
+
+    // The answers, as the API's description gives them.
+    UploadResult r = parseWrlResponse(201, R"({"data":{"id":"3f2b8c1e-5d4a-4f6b-9a7c-2e1d0b9a8c7f","call":"W1AW","enrichment":"pending"},)"
+                                           R"("meta":{"logbookResolution":"sole"},"error":null})");
+    CHECK(r.accepted && !r.duplicate && !r.retryLater && !r.setupProblem);
+    r = parseWrlResponse(409, R"({"data":null,"meta":null,"error":{"code":"DUPLICATE_CONTACT","message":"This QSO is already in the )"
+                              R"(operator's log.","existingContactId":"3f2b8c1e-5d4a-4f6b-9a7c-2e1d0b9a8c7f","hint":"A contact with..."}})");
+    CHECK(r.accepted && r.duplicate);
+    r = parseWrlResponse(409, R"({"data":null,"meta":null,"error":{"code":"CONFLICT","message":"The logbook is locked."}})");
+    CHECK(!r.accepted && r.setupProblem);
+    CHECK_EQ(r.message, std::string("The logbook is locked"));
+    r = parseWrlResponse(401, R"({"data":null,"meta":null,"error":{"code":"INVALID_KEY","message":"The API key is not valid.",)"
+                              R"("hint":"Check for truncation or extra whitespace when copying the key.","requestId":"379f8bce"}})");
+    CHECK(!r.accepted && r.setupProblem && !r.retryLater);
+    CHECK_EQ(r.message, std::string("the API key was not accepted (The API key is not valid)"));
+    r = parseWrlResponse(403, R"({"data":null,"meta":null,"error":{"code":"MEMBERSHIP_REQUIRED","message":"This account's tier is not permitted to use the API."}})");
+    CHECK(!r.accepted && r.setupProblem);
+    CHECK(has(r.message, "tier is not permitted"));
+    r = parseWrlResponse(404, R"({"data":null,"meta":null,"error":{"code":"NOT_FOUND","message":"No such logbook.","field":"logbookId"}})");
+    CHECK(!r.accepted && r.setupProblem);
+    CHECK_EQ(r.message, std::string("No such logbook (logbookId)"));
+    r = parseWrlResponse(422, R"({"data":null,"meta":null,"error":{"code":"LOGBOOK_REQUIRED","message":"This account has several logbooks )"
+                              R"(and no default, so the destination is ambiguous.","field":"logbookId","hint":"Send `logbookId` explicitly"}})");
+    CHECK(!r.accepted && r.setupProblem);
+    CHECK(has(r.message, "Preferences") && has(r.message, "several logbooks"));
+    // Something wrong with this one QSO: the next may well be taken.
+    r = parseWrlResponse(422, R"({"data":null,"meta":null,"error":{"code":"VALIDATION_ERROR","message":"Expected an ISO-8601 UTC timestamp.","field":"timestamp"}})");
+    CHECK(!r.accepted && !r.setupProblem && !r.retryLater);
+    CHECK_EQ(r.message, std::string("Expected an ISO-8601 UTC timestamp"));
+    r = parseWrlResponse(400, R"({"data":null,"meta":null,"error":{"code":"VALIDATION_ERROR","message":"Unrecognised field \"grid_square\".","field":"grid_square"}})");
+    CHECK(!r.accepted && !r.setupProblem);
+    CHECK_EQ(r.message, std::string("Unrecognised field \"grid_square\""));
+    r = parseWrlResponse(429, R"({"data":null,"meta":null,"error":{"code":"RATE_LIMITED","message":"Daily API quota exhausted.","hint":"Retry after 2026-08-06T00:00:00.000Z."}})");
+    CHECK(!r.accepted && r.retryLater && !r.setupProblem);
+    CHECK(has(r.message, "Daily API quota exhausted") && has(r.message, "2026-08-06"));
+    r = parseWrlResponse(500, R"({"data":null,"meta":null,"error":{"code":"INTERNAL_ERROR","message":"An unexpected error occurred."}})");
+    CHECK(!r.accepted && r.retryLater);
+    r = parseWrlResponse(502, "<html>Bad Gateway</html>");
+    CHECK(!r.accepted && r.retryLater);
+    CHECK_EQ(r.message, std::string("HTTP 502"));
+    r = parseWrlResponse(400, "");
+    CHECK(!r.accepted && !r.retryLater);
+    CHECK_EQ(r.message, std::string("HTTP 400"));
+
+    // The logbooks, to find one by its name.
+    cfg.wrlUrl = "https://api.worldradioleague.com";
+    CHECK_EQ(wrlLogbooksRequest(cfg, "").url, std::string("https://api.worldradioleague.com/v1/logbooks?limit=100"));
+    CHECK_EQ(wrlLogbooksRequest(cfg, "a+b/c=").url, std::string("https://api.worldradioleague.com/v1/logbooks?limit=100&cursor=a%2Bb%2Fc%3D"));
+    CHECK(wrlLogbooksRequest(cfg, "").headers == std::vector<std::string>({"Accept: application/json", "Authorization: Bearer wrl_live_abc123"}));
+    std::vector<WrlLogbook> all;
+    std::string next = "x";
+    CHECK(parseWrlLogbooks(R"({"data":[{"id":"11111111-1111-4111-8111-111111111111","name":"Home","description":"the \"id\": of {things}, [and] more",)"
+                           R"("defaultCallSign":null,"isLocked":false,"createdAt":"2026-01-02T03:04:05Z"},)"
+                           "\n {\"name\" : \"POTA 2026\", \"tags\":[{\"id\":\"no\"}], \"id\" : \"22222222-2222-4222-8222-222222222222\"}],"
+                           R"("meta":{"count":2,"limit":100,"nextCursor":"abc=="},"error":null})", all, next));
+    CHECK_EQ(all.size(), size_t{2});
+    if (all.size() == 2) {
+      CHECK(all[0].id == "11111111-1111-4111-8111-111111111111" && all[0].name == "Home");
+      CHECK(all[1].id == "22222222-2222-4222-8222-222222222222" && all[1].name == "POTA 2026");
+    }
+    CHECK_EQ(next, std::string("abc=="));
+    CHECK(parseWrlLogbooks(R"({"data":[],"meta":{"count":0,"limit":100,"nextCursor":null},"error":null})", all, next));
+    CHECK(all.size() == 2 && next.empty());
+    CHECK(!parseWrlLogbooks(R"({"data":null,"meta":null,"error":{"code":"INVALID_KEY","message":"no"}})", all, next));
+    CHECK(!parseWrlLogbooks(R"({"data":[{"id":"1111)", all, next));
+    CHECK(!parseWrlLogbooks("", all, next));
+    std::string id, err;
+    CHECK(wrlFindLogbook(all, " pota 2026 ", id, err));
+    CHECK_EQ(id, std::string("22222222-2222-4222-8222-222222222222"));
+    CHECK(!wrlFindLogbook(all, "Contest", id, err));
+    CHECK(id.empty() && has(err, "Contest") && has(err, "Home, POTA 2026"));
+    all.push_back({"33333333-3333-4333-8333-333333333333", "home"});
+    CHECK(!wrlFindLogbook(all, "Home", id, err));
+    CHECK(has(err, "more than one"));
+    CHECK(!wrlFindLogbook({}, "Home", id, err));
+    CHECK(has(err, "none"));
   }
 
   // ----------------------------------------------- Wavelog: addresses, requests, answers
@@ -450,11 +580,173 @@ int main() {
     uploadQsos(UploadService::Wavelog, cfg, {qso(1, "W1AW"), qso(2, "K1ABC")}, each);
     CHECK(got.size() == 1 && !got[0].second.accepted && got[0].second.retryLater);
 
+    // World Radio League: one request a QSO to the default logbook; a duplicate counts as
+    // there, a QSO it finds fault with is left and the next one tried.
+    const std::string wrlOk = R"({"data":{"id":"3f2b8c1e-5d4a-4f6b-9a7c-2e1d0b9a8c7f","enrichment":"pending"},"meta":{},"error":null})";
+    const std::string wrlDup = R"({"data":null,"meta":null,"error":{"code":"DUPLICATE_CONTACT","message":"This QSO is already in the operator's log.",)"
+                               R"("existingContactId":"3f2b8c1e-5d4a-4f6b-9a7c-2e1d0b9a8c7f"}})";
+    const std::string wrlBadKey = R"({"data":null,"meta":null,"error":{"code":"INVALID_KEY","message":"The API key is not valid."}})";
+    auto requests = [&server] { std::lock_guard<std::mutex> lk(server.mu); return server.requests; };
+    auto forget = [&server] { std::lock_guard<std::mutex> lk(server.mu); server.requests.clear(); };
+    got.clear();
+    forget();
+    cfg.wrlUrl = server.url();
+    cfg.wrlKey = "wrl_live_key";
+    server.answer = [&](const std::string& req) -> std::pair<int, std::string> {
+      if (!has(req, "Authorization: Bearer wrl_live_key")) return {401, wrlBadKey};
+      if (has(req, "K1ABC")) return {409, wrlDup};
+      if (has(req, "DL1BAD")) return {422, R"({"data":null,"meta":null,"error":{"code":"VALIDATION_ERROR","message":"Not a callsign.","field":"call"}})"};
+      return {201, wrlOk};
+    };
+    uploadQsos(UploadService::Wrl, cfg, {qso(1, "W1AW"), qso(2, "K1ABC"), qso(3, "DL1BAD"), qso(4, "JA1ABC")}, each);
+    CHECK_EQ(got.size(), size_t{4});
+    if (got.size() == 4) {
+      CHECK(got[0].first == 1 && got[0].second.accepted && !got[0].second.duplicate);
+      CHECK(got[1].first == 2 && got[1].second.accepted && got[1].second.duplicate);
+      CHECK(got[2].first == 3 && !got[2].second.accepted && !got[2].second.setupProblem);
+      CHECK_EQ(got[2].second.message, std::string("Not a callsign"));   // what the service said
+      CHECK(got[3].first == 4 && got[3].second.accepted);
+    }
+    {
+      const auto reqs = requests();
+      CHECK_EQ(reqs.size(), size_t{4});                // no logbook named: none asked for
+      if (!reqs.empty()) {
+        const std::string& r = reqs[0];
+        CHECK(r.rfind("POST /v1/contacts HTTP/1.1", 0) == 0);
+        CHECK(has(r, "User-Agent: gtty/test (N0CALL)"));
+        CHECK(has(r, "Content-Type: application/json"));
+        CHECK(has(r, R"({"programId":"gtty","call":"W1AW","timestamp":"2026-03-14T15:09:26Z","freq":14.085250,"band":"20m","mode":"RTTY")"));
+        CHECK(has(r, R"("stationCallsign":"N0CALL")"));
+      }
+    }
+    // A key it does not take ends the run; so does a server in trouble, to be tried again later.
+    got.clear();
+    forget();
+    cfg.wrlKey = "wrl_live_other";
+    uploadQsos(UploadService::Wrl, cfg, {qso(1, "W1AW"), qso(2, "K1ABC")}, each);
+    CHECK(got.size() == 1 && got[0].first == 1 && got[0].second.setupProblem && has(got[0].second.message, "API key"));
+    CHECK_EQ(requests().size(), size_t{1});
+    got.clear();
+    cfg.wrlKey = "wrl_live_key";
+    server.answer = [](const std::string&) -> std::pair<int, std::string> { return {503, "busy"}; };
+    uploadQsos(UploadService::Wrl, cfg, {qso(1, "W1AW"), qso(2, "K1ABC")}, each);
+    CHECK(got.size() == 1 && !got[0].second.accepted && got[0].second.retryLater);
+    // No key: nothing is sent.
+    got.clear();
+    forget();
+    cfg.wrlKey.clear();
+    uploadQsos(UploadService::Wrl, cfg, {qso(1, "W1AW")}, each);
+    CHECK(got.size() == 1 && got[0].second.setupProblem);
+    CHECK(requests().empty());
+    cfg.wrlKey = "wrl_live_key";
+
+    // A logbook by its name: looked up once for the run, over as many pages as there are,
+    // and its id goes with every QSO.
+    got.clear();
+    forget();
+    cfg.wrlLogbook = "pota 2026";
+    server.answer = [&](const std::string& req) -> std::pair<int, std::string> {
+      if (has(req, "GET /v1/logbooks?limit=100 HTTP"))
+        return {200, R"({"data":[{"id":"11111111-1111-4111-8111-111111111111","name":"Home"}],"meta":{"count":1,"limit":100,"nextCursor":"p/2"},"error":null})"};
+      if (has(req, "GET /v1/logbooks?limit=100&cursor=p%2F2 HTTP"))
+        return {200, R"({"data":[{"id":"22222222-2222-4222-8222-222222222222","name":"POTA 2026"}],"meta":{"count":1,"limit":100,"nextCursor":null},"error":null})"};
+      if (has(req, "POST /v1/contacts") && has(req, R"("logbookId":"22222222-2222-4222-8222-222222222222")")) return {201, wrlOk};
+      return {404, R"({"data":null,"meta":null,"error":{"code":"NOT_FOUND","message":"No such logbook.","field":"logbookId"}})"};
+    };
+    uploadQsos(UploadService::Wrl, cfg, {qso(1, "W1AW"), qso(2, "K1ABC")}, each);
+    CHECK(got.size() == 2 && got[0].second.accepted && got[1].second.accepted);
+    {
+      const auto reqs = requests();
+      CHECK_EQ(reqs.size(), size_t{4});
+      if (reqs.size() == 4) {
+        CHECK(reqs[0].rfind("GET /v1/logbooks", 0) == 0 && has(reqs[0], "Authorization: Bearer wrl_live_key"));
+        CHECK(reqs[1].rfind("GET /v1/logbooks", 0) == 0);
+        CHECK(reqs[2].rfind("POST /v1/contacts", 0) == 0 && reqs[3].rfind("POST /v1/contacts", 0) == 0);
+      }
+    }
+    // A name no logbook has: nothing is sent, and the names there are, are said.
+    got.clear();
+    forget();
+    cfg.wrlLogbook = "Contest";
+    uploadQsos(UploadService::Wrl, cfg, {qso(1, "W1AW"), qso(2, "K1ABC")}, each);
+    CHECK(got.size() == 1 && got[0].first == 1 && got[0].second.setupProblem);
+    if (!got.empty()) CHECK(has(got[0].second.message, "Contest") && has(got[0].second.message, "Home, POTA 2026"));
+    for (const auto& r : requests()) CHECK(r.rfind("GET ", 0) == 0);
+    // An id is used as it is: no list is asked for.
+    got.clear();
+    forget();
+    cfg.wrlLogbook = "22222222-2222-4222-8222-222222222222";
+    uploadQsos(UploadService::Wrl, cfg, {qso(1, "W1AW")}, each);
+    CHECK(got.size() == 1 && got[0].second.accepted);
+    CHECK(requests().size() == 1 && requests()[0].rfind("POST /v1/contacts", 0) == 0);
+    cfg.wrlLogbook.clear();
+
+    // Told to wait a moment (60 contacts a minute are taken): waited for, and the same QSO
+    // sent again. Told to wait until tomorrow: left for the next upload.
+    got.clear();
+    forget();
+    std::atomic<int> asked{0};
+    server.answer = [&](const std::string&) -> std::pair<int, std::string> {
+      if (++asked != 2) return {201, wrlOk};
+      server.extraHeaders = "Retry-After: 1\r\n";
+      return {429, R"({"data":null,"meta":null,"error":{"code":"RATE_LIMITED","message":"Too many requests."}})"};
+    };
+    const auto before = std::chrono::steady_clock::now();
+    uploadQsos(UploadService::Wrl, cfg, {qso(1, "W1AW"), qso(2, "K1ABC"), qso(3, "JA1ABC")}, each);
+    CHECK(std::chrono::steady_clock::now() - before >= std::chrono::milliseconds(900));
+    CHECK(got.size() == 3 && got[0].second.accepted && got[1].first == 2 && got[1].second.accepted && got[2].second.accepted);
+    {
+      const auto reqs = requests();
+      CHECK_EQ(reqs.size(), size_t{4});
+      if (reqs.size() == 4) CHECK(has(reqs[1], "K1ABC") && has(reqs[2], "K1ABC") && has(reqs[3], "JA1ABC"));
+    }
+    got.clear();
+    forget();
+    server.answer = [&](const std::string&) -> std::pair<int, std::string> {
+      server.extraHeaders = "Retry-After: 40000\r\n";
+      return {429, R"({"data":null,"meta":null,"error":{"code":"RATE_LIMITED","message":"Daily API quota exhausted.","hint":"Retry after 2026-08-06T00:00:00.000Z."}})"};
+    };
+    uploadQsos(UploadService::Wrl, cfg, {qso(1, "W1AW"), qso(2, "K1ABC")}, each);
+    CHECK(got.size() == 1 && !got[0].second.accepted && got[0].second.retryLater && has(got[0].second.message, "Daily API quota"));
+    CHECK_EQ(requests().size(), size_t{1});
+    // It keeps saying wait: twice is enough for one QSO.
+    got.clear();
+    forget();
+    server.answer = [&](const std::string&) -> std::pair<int, std::string> {
+      server.extraHeaders = "Retry-After: 1\r\n";
+      return {429, R"({"data":null,"meta":null,"error":{"code":"RATE_LIMITED","message":"Too many requests."}})"};
+    };
+    uploadQsos(UploadService::Wrl, cfg, {qso(1, "W1AW"), qso(2, "K1ABC")}, each);
+    CHECK(got.size() == 1 && got[0].second.retryLater);
+    CHECK_EQ(requests().size(), size_t{3});
+    // And the wait ends when the upload is stopped.
+    {
+      got.clear();
+      server.answer = [&](const std::string&) -> std::pair<int, std::string> {
+        server.extraHeaders = "Retry-After: 60\r\n";
+        return {429, "{}"};
+      };
+      std::atomic<bool> cancel{false};
+      std::thread stopper([&cancel] { std::this_thread::sleep_for(std::chrono::milliseconds(300)); cancel = true; });
+      const auto t0 = std::chrono::steady_clock::now();
+      uploadQsos(UploadService::Wrl, cfg, {qso(1, "W1AW")}, each, &cancel);
+      stopper.join();
+      CHECK(std::chrono::steady_clock::now() - t0 < std::chrono::seconds(5));
+      CHECK(got.empty());                              // nothing is said about what was cut short
+    }
+    // Nobody there: try again later.
+    got.clear();
+    cfg.wrlUrl = "http://127.0.0.1:1";
+    uploadQsos(UploadService::Wrl, cfg, {qso(1, "W1AW"), qso(2, "K1ABC")}, each);
+    CHECK(got.size() == 1 && !got[0].second.accepted && got[0].second.retryLater);
+    cfg.wrlUrl = server.url();
+
     // ------------------------------------------- the queue
     cfg.qrzKey = "KEY-1";
     cfg.wavelogUrl = server.url();
     cfg.wavelogKey = "wl2_token";
     server.answer = [](const std::string& req) -> std::pair<int, std::string> {
+      if (has(req, "/v1/contacts")) return {201, R"({"data":{"id":"x"},"meta":{},"error":null})"};
       if (has(req, "/api/v2/qso")) return {201, R"({"data":{"parsed":1,"imported":1,"skipped":0,"messages":[]}})"};
       return {200, "RESULT=OK&LOGID=1&COUNT=1"};
     };
@@ -470,24 +762,25 @@ int main() {
     up.configure(cfg);
     up.add(UploadService::Qrz, {qso(1, "W1AW"), qso(2, "K1ABC")});
     up.add(UploadService::Wavelog, {qso(1, "W1AW")});
+    up.add(UploadService::Wrl, {qso(1, "W1AW")});
     up.add(UploadService::Qrz, {});                    // nothing: not a job
     for (int i = 0; i < 500; ++i) {
-      { std::lock_guard<std::mutex> lk(mu); if (done.size() == 3 && idle > 0) break; }
+      { std::lock_guard<std::mutex> lk(mu); if (done.size() == 4 && idle > 0) break; }
       std::this_thread::sleep_for(std::chrono::milliseconds(10));
     }
     {
       std::lock_guard<std::mutex> lk(mu);
-      CHECK(done == std::vector<std::string>({"qrz:1:ok", "qrz:2:ok", "wavelog:1:ok"}));   // in the order added
+      CHECK(done == std::vector<std::string>({"qrz:1:ok", "qrz:2:ok", "wavelog:1:ok", "wrl:1:ok"}));   // in the order added
     }
     CHECK(idle >= 1);
     CHECK_EQ(up.queued(), size_t{0});
     up.stop();
     up.add(UploadService::Qrz, {qso(9, "W1AW")});      // and it starts again after a stop
     for (int i = 0; i < 500; ++i) {
-      { std::lock_guard<std::mutex> lk(mu); if (done.size() == 4) break; }
+      { std::lock_guard<std::mutex> lk(mu); if (done.size() == 5) break; }
       std::this_thread::sleep_for(std::chrono::milliseconds(10));
     }
-    { std::lock_guard<std::mutex> lk(mu); CHECK(done.size() == 4 && done[3] == "qrz:9:ok"); }
+    { std::lock_guard<std::mutex> lk(mu); CHECK(done.size() == 5 && done[4] == "qrz:9:ok"); }
   }
 
   // ----------------------------------------------- stopping in the middle of a TQSL run
