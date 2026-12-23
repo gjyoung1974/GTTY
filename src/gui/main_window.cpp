@@ -214,7 +214,9 @@ void MainWindow::applyRttyParams(bool resetAfc) {
   c.afcRangeHz = settings_.afcRangeHz;
   c.squelch = settings_.squelch;
   rx_.configure(c);
-  if (resetAfc) rx_.resetAfc();
+  // AFC starts again from the tones as set: what it had followed is no longer true, for
+  // the carrier a logger reads back (modem.get_carrier) as for the transmit tones.
+  if (resetAfc) { rx_.resetAfc(); primaryAfc_ = 0; }
   tx_.setParams(active);
   PskConfig pc = rx_.pskConfig();
   pc.carrierHz = settings_.pskCarrierHz;
@@ -532,7 +534,8 @@ void MainWindow::handle(const Event& e) {
   } else if (auto* tn = std::get_if<ToneEvent>(&e)) {
     if (isOlivia(settings_.rxMode)) scope_.setTones(tn->levels, tn->margin);
   } else if (auto* st = std::get_if<DemodStatusEvent>(&e)) {
-    if (st->slot == Receiver::kStatusSlot) {
+    // Not one from before the last retune: it would bring back where AFC was on the old tones.
+    if (st->slot == Receiver::kStatusSlot && st->afcEpoch == rx_.afcEpoch()) {
       primaryAfc_ = st->status.afcOffsetHz;
       char buf[64];
       snprintf(buf, sizeof buf, "AFC %+.0f Hz%s", std::round(st->status.afcOffsetHz) + 0.0, st->status.squelched ? "  SQL" : "");
@@ -876,7 +879,7 @@ void MainWindow::onAction(GSimpleAction* a, GVariant*, gpointer p) {
   else if (name == "profile-reset") self->resetProfile();
   else if (name == "cw-id") self->sendCwId();
   else if (name == "other-shift") self->applyOtherShift();
-  else if (name == "reset-afc") self->rx_.resetAfc();
+  else if (name == "reset-afc") { self->rx_.resetAfc(); self->primaryAfc_ = 0; }
   else if (name == "clear-rx") self->clearRx();
   else if (name == "clear-text") self->clearText();
   else if (name == "clear-notches") self->clearNotches();

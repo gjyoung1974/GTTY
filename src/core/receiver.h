@@ -70,7 +70,10 @@ class Receiver {
   // Skimmer across [loHz, hiHz] in stepHz steps; off when stepHz <= 0.
   void setSkimmer(bool on, double loHz, double hiHz, double stepHz);
   bool skimmerOn() const { return skimmerOn_; }
-  void resetAfc() { std::lock_guard<std::mutex> lk(mu_); bank_.resetAfcAll(); psk_.resetAfc(); olivia_.resetAfc(); }
+  void resetAfc() { std::lock_guard<std::mutex> lk(mu_); bank_.resetAfcAll(); psk_.resetAfc(); olivia_.resetAfc(); ++afcEpoch_; }
+  // Counts the AFC resets. A DemodStatusEvent carries the count it was taken under, so that
+  // one still in the queue from before a reset can be told from one after it.
+  unsigned afcEpoch() const { return afcEpoch_.load(); }
   // While transmitting: the audio is ignored and nothing is received. What was decoded
   // before keying is printed at once, ahead of what is sent (issue #47).
   void setMuted(bool m) { muted_.store(m); }
@@ -124,6 +127,7 @@ class Receiver {
   mutable std::mutex mu_;  // serializes configuration changes against the DSP thread
   std::atomic<bool> run_{false};
   std::atomic<bool> muted_{false};
+  std::atomic<unsigned> afcEpoch_{0};
   bool mutedNow_ = false;       // muted_ as the DSP side last acted on it
   std::vector<float> silence_;
   void muteChanged(bool muted);
