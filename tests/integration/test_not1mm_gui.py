@@ -213,7 +213,11 @@ def setUpModule():
         from PyQt6.QtCore import Qt as _Qt
         from PyQt6.QtTest import QTest as _QTest
         n1, Qt, QTest = main, _Qt, _QTest
-        window = main.MainWindow(main.splash)
+        # Not1MM up to 26.12.16 makes its splash screen when it is imported and hands it
+        # to the window. From 26.12.17 the splash belongs to run(), and the window takes
+        # no argument.
+        splash = getattr(main, "splash", None)
+        window = main.MainWindow(splash) if splash is not None else main.MainWindow()
         window.show()
         window.activateWindow()
         window.callsign.setFocus()
