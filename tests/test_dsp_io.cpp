@@ -151,6 +151,59 @@ int main() {
     } else {
       CHECK(false);
     }
+    // Back on receive after silence (issue #98). The window is a third of a second long,
+    // and without restart() the noise climbs back to its level over that time. After
+    // restart() the first frame, 43 ms on, has it within a few dB, and a tone in its place.
+    {
+      auto median = [](std::vector<float> v) { std::sort(v.begin(), v.end()); return v[v.size() / 2]; };
+      std::vector<float> noise(24000), silence(6000, 0.f), f;
+      uint32_t r = 12345;
+      for (float& v : noise) { r = r * 1664525u + 1013904223u; v = (static_cast<float>(r >> 8) / 8388608.f - 1.f) * 0.1f; }
+      float steady[2] = {0, 0}, first[2] = {0, 0};
+      for (int withRestart = 0; withRestart < 2; ++withRestart) {
+        SpectrumAnalyzer sr(4096, fs, 0.875);
+        for (size_t i = 0; i + 512 <= 12000; i += 512)
+          if (sr.process(noise.data() + i, 512, f)) steady[withRestart] = median(f);
+        sr.process(silence.data(), silence.size(), f);
+        if (withRestart) sr.restart();
+        bool got = false;
+        for (size_t i = 12000; !got && i + 64 <= noise.size(); i += 64) got = sr.process(noise.data() + i, 64, f);
+        CHECK(got);
+        first[withRestart] = median(f);
+      }
+      CHECK(steady[0] - first[0] > 20);               // as it was: the first frame is far down
+      CHECK(std::fabs(steady[1] - first[1]) < 4);     // with restart(): at its level
+      // A rig stays silent for a while after it unkeys (hiss 50 dB down here, for 0.2 s).
+      // The noise is at its level a frame or two after it starts, not when the hiss has
+      // left the window.
+      {
+        SpectrumAnalyzer sq(4096, fs, 0.875);
+        for (size_t i = 0; i + 512 <= 12000; i += 512) sq.process(noise.data() + i, 512, f);
+        sq.process(silence.data(), silence.size(), f);
+        sq.restart();
+        std::vector<float> hiss(noise.begin(), noise.begin() + 2400);
+        for (float& v : hiss) v *= 0.003f;
+        sq.process(hiss.data(), hiss.size(), f);
+        float after2 = 0;
+        int frames = 0;
+        for (size_t i = 12000; frames < 2 && i + 64 <= noise.size(); i += 64)
+          if (sq.process(noise.data() + i, 64, f)) { ++frames; after2 = median(f); }
+        CHECK_EQ(frames, 2);                              // 43 to 85 ms of the noise
+        CHECK(std::fabs(steady[1] - after2) < 4);
+      }
+      // The full window is back in use once it has filled: the same level as before.
+      SpectrumAnalyzer st(4096, fs, 0.875);
+      auto t1 = tone(1500, fs, 2.0, 0.5f);
+      std::vector<float> full, early, late;
+      for (size_t i = 0; i + 512 <= 12000; i += 512)
+        if (st.process(t1.data() + i, 512, f)) full = f;
+      st.restart();
+      for (size_t i = 12000; i + 512 <= t1.size(); i += 512)
+        if (st.process(t1.data() + i, 512, f)) { if (early.empty()) early = f; late = f; }
+      const size_t tb = static_cast<size_t>(std::lround(1500 / st.binHz()));
+      CHECK(!early.empty() && std::abs(static_cast<long>(peakBin(early)) - static_cast<long>(tb)) <= 4);
+      CHECK(!late.empty() && !full.empty() && std::fabs(late[tb] - full[tb]) < 0.5f);
+    }
     // Silence is a finite (very low) level, not minus infinity or NaN.
     SpectrumAnalyzer sz(1024, fs);
     std::vector<float> zero(4096, 0.f), dz;

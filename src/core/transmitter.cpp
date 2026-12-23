@@ -9,12 +9,16 @@ namespace gtty {
 Transmitter::Transmitter(AudioEngine* engine, RigControl* rig, EventQueue* events)
     : engine_(engine), rig_(rig), events_(events), mod_(48000.0, params_) {
   keyer_.onCodeSent = [this](uint8_t c) { echoCode(c); };
+  if (rig_) rigThread_ = std::thread([this] { rigLoop(); });
 }
 
 Transmitter::~Transmitter() {
   abortTx();
   if (cwThread_.joinable()) cwThread_.join();
-  joinKeying();
+  // The rig thread ends when it has done what is queued: PTT off still reaches the rig.
+  { std::lock_guard<std::mutex> lk(rigMu_); rigQuit_ = true; }
+  rigCv_.notify_all();
+  if (rigThread_.joinable()) rigThread_.join();
 }
 
 bool Transmitter::monitorActive() const {
@@ -128,42 +132,89 @@ bool Transmitter::keysPtt() const {
 }
 
 void Transmitter::setPtt(bool on) {
-  if (on && onPtt) onPtt(true);
-  joinKeying();   // PTT off must not overtake a PTT on that is still with the backend
-  if (keysPtt()) {
-    if (on) keyRig();
-    else if (!rig_->setPtt(false) && events_) events_->push(MessageEvent{"PTT failed: " + rig_->state().error, true});
+  if (!rig_) {   // VOX or external keying: there is nothing to wait for
+    if (onPtt) onPtt(on);
+    if (events_) events_->push(PttEvent{on});
+    return;
   }
-  if (!on && onPtt) onPtt(false);
-  if (events_) events_->push(PttEvent{on});
+  if (on) keyRig();
+  else unkeyRig();
 }
 
-// The backend's PTT call runs on a thread of its own, because it can return long after the
-// rig has keyed, and everything the transmission starts with (the lead-in, the audio, the
-// FSK keyer) waits for this to return. With a backend that answers promptly this returns
-// when it has answered, as a plain call would.
+void Transmitter::rigLoop() {
+  std::unique_lock<std::mutex> lk(rigMu_);
+  for (;;) {
+    rigCv_.wait(lk, [this] { return rigQuit_ || !rigJobs_.empty(); });
+    if (rigJobs_.empty()) return;
+    auto job = std::move(rigJobs_.front());
+    rigJobs_.pop_front();
+    rigBusy_ = true;
+    lk.unlock();
+    job();
+    lk.lock();
+    rigBusy_ = false;
+    rigCv_.notify_all();
+  }
+}
+
+void Transmitter::askRig(std::function<void()> job) {
+  { std::lock_guard<std::mutex> lk(rigMu_); rigJobs_.push_back(std::move(job)); }
+  rigCv_.notify_all();
+}
+
+void Transmitter::waitForRig() {
+  if (!rigThread_.joinable()) return;
+  std::unique_lock<std::mutex> lk(rigMu_);
+  rigCv_.wait(lk, [this] { return rigJobs_.empty() && !rigBusy_; });
+}
+
+// The rig's mode and the PTT call go to the rig thread, because the backend can return long
+// after the rig has keyed, and everything the transmission starts with (the lead-in, the
+// audio, the FSK keyer) waits for this to return. This returns when the PTT command has
+// gone out and the backend has answered or pttAckWaitMs have passed: with a backend that
+// answers promptly, when it has answered, as a plain call would. The end of the last
+// transmission is ahead of this in the queue, so its PTT off reaches the rig first.
 void Transmitter::keyRig() {
-  {
-    std::lock_guard<std::mutex> lk(pttMu_);
-    pttIssued_ = false;
-    pttDone_ = false;
-  }
-  pttThread_ = std::thread([this] {
-    bool ok = rig_->setPtt(true, [this] {
-      { std::lock_guard<std::mutex> lk(pttMu_); pttIssued_ = true; }
-      pttCv_.notify_all();
-    });
-    if (!ok && events_) events_->push(MessageEvent{"PTT failed: " + rig_->state().error, true});
-    { std::lock_guard<std::mutex> lk(pttMu_); pttDone_ = true; }
-    pttCv_.notify_all();
+  auto k = std::make_shared<Keying>();
+  askRig([this, k, txMode = activeTxMode_, keys = keysPtt()] {
+    savedMode_.clear();
+    if (rig_->isOpen() && !txMode.empty()) {
+      savedMode_ = rig_->state().mode;
+      if (savedMode_ != txMode) rig_->setMode(txMode);
+    }
+    if (onPtt) onPtt(true);
+    if (events_) events_->push(PttEvent{true});
+    if (keys) {
+      bool ok = rig_->setPtt(true, [this, &k] {
+        { std::lock_guard<std::mutex> lk(rigMu_); k->issued = true; }
+        rigCv_.notify_all();
+      });
+      if (!ok && events_) events_->push(MessageEvent{"PTT failed: " + rig_->state().error, true});
+    }
+    { std::lock_guard<std::mutex> lk(rigMu_); k->done = true; }
+    rigCv_.notify_all();
   });
-  std::unique_lock<std::mutex> lk(pttMu_);
-  pttCv_.wait(lk, [this] { return pttIssued_ || pttDone_; });
-  pttCv_.wait_for(lk, std::chrono::milliseconds(cfg_.pttAckWaitMs), [this] { return pttDone_; });
+  std::unique_lock<std::mutex> lk(rigMu_);
+  rigCv_.wait(lk, [&k] { return k->issued || k->done; });
+  rigCv_.wait_for(lk, std::chrono::milliseconds(cfg_.pttAckWaitMs), [&k] { return k->done; });
 }
 
-void Transmitter::joinKeying() {
-  if (pttThread_.joinable()) pttThread_.join();
+// PTT off, then the rig's mode back, on the rig thread: nothing here waits for the backend.
+// The receiver is unmuted as the PTT command goes out, which is when the rig returns to
+// receive, and not when the backend answers (with flrig that was a second later, issue #98).
+void Transmitter::unkeyRig() {
+  askRig([this, txMode = activeTxMode_, keys = keysPtt()] {
+    bool told = false;
+    auto receiving = [&] {
+      told = true;
+      if (onPtt) onPtt(false);
+      if (events_) events_->push(PttEvent{false});
+    };
+    if (keys && !rig_->setPtt(false, receiving) && events_)
+      events_->push(MessageEvent{"PTT failed: " + rig_->state().error, true});
+    if (!told) receiving();   // nothing was keyed, or the command could not be sent
+    if (rig_->isOpen() && !txMode.empty() && !savedMode_.empty() && savedMode_ != txMode) rig_->setMode(savedMode_);
+  });
 }
 
 void Transmitter::startTx() {
@@ -180,11 +231,7 @@ void Transmitter::startTx() {
   encoder_.reset();
   echoDecoder_.reset();
   activeTxMode_ = rigTxMode();
-  if (rig_ && rig_->isOpen() && !activeTxMode_.empty()) {
-    savedMode_ = rig_->state().mode;
-    if (savedMode_ != activeTxMode_) rig_->setMode(activeTxMode_);
-  }
-  setPtt(true);
+  setPtt(true);   // with a rig: its mode first, then PTT
   txStart_ = std::chrono::steady_clock::now();
   lastTxActivity_ = txStart_;
   if (audio()) {
@@ -216,11 +263,7 @@ bool Transmitter::startTune() {
   sentText_ = false;
   cwRequested_ = false;
   activeTxMode_ = rigTxMode();
-  if (rig_ && rig_->isOpen() && !activeTxMode_.empty()) {
-    savedMode_ = rig_->state().mode;
-    if (savedMode_ != activeTxMode_) rig_->setMode(activeTxMode_);
-  }
-  setPtt(true);
+  setPtt(true);   // with a rig: its mode first, then PTT
   txStart_ = std::chrono::steady_clock::now();
   lastTxActivity_ = txStart_;
   mod_.clearQueue();
@@ -295,9 +338,7 @@ void Transmitter::finishTx() {
   keyer_.stop();
   keyer_.setDiddle(cfg_.diddle);
   mod_.setIdleMode(cfg_.diddle ? RttyModulator::Idle::Diddle : RttyModulator::Idle::Mark);
-  setPtt(false);
-  if (rig_ && rig_->isOpen() && !activeTxMode_.empty() && !savedMode_.empty() && savedMode_ != activeTxMode_)
-    rig_->setMode(savedMode_);
+  setPtt(false);   // with a rig: PTT off and its mode back, without waiting for either
   txOn_ = false;
   stopping_ = false;
   tuning_ = false;
