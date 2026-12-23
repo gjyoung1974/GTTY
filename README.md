@@ -1,7 +1,8 @@
 # gtty: amateur radio RTTY for Linux and macOS
 
 gtty is a GTK4/libadwaita RTTY terminal with a modern contest-style feature set.
-It builds and runs natively on Linux and on macOS (Apple silicon and Intel).
+It builds and runs natively on Linux and on macOS.      
+
 A Windows build exists and is experimental: see [Windows](#windows-experimental) below.
 
 **User manual: <https://github.com/gjyoung1974/GTTY/wiki>** (source in [`docs/`](docs/index.md), also reachable from Help in the application menu or **Ctrl+F1**).
