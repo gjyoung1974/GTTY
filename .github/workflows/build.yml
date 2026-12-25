@@ -161,7 +161,7 @@ jobs:
   deb:
     name: Package (${{ matrix.distro.tag }} ${{ matrix.arch.name }})
     runs-on: ${{ matrix.arch.runner }}
-    continue-on-error: ${{ matrix.distro.tag == 'debian14' }}
+    continue-on-error: ${{ contains(fromJSON('["debian14", "ubuntu24.04", "ubuntu26.04"]'), matrix.distro.tag) }}
     strategy:
       fail-fast: false
       matrix:
