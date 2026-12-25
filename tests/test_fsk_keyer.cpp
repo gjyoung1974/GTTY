@@ -1,6 +1,8 @@
 // The FSK keyer's UART method on a pseudo-terminal: the codes written to the port, in
-// order, with LTRS filling the gaps while keying. A pty takes any baud rate and keeps no
-// time, so timing is not covered here, and it has no DTR or RTS for the bit-banged methods.
+// order, with LTRS filling the gaps while keying, and no faster than the UART would send
+// them. A pty takes any baud rate and keeps no time: like a USB adapter it takes all that
+// is written at once, so the keyer has to keep time itself (issue #111). It has no DTR or
+// RTS for the bit-banged methods.
 #include <fcntl.h>
 #include <poll.h>
 #include <stdlib.h>
@@ -72,7 +74,9 @@ int main() {
   {
     FskKeyer k;
     err.clear();
-    if (!k.open(slave, FskKeyer::Method::Uart, RttyParams{}, false, err)) {
+    RttyParams quick;                      // 25 characters a second: the test need not take long
+    quick.baud = 200;
+    if (!k.open(slave, FskKeyer::Method::Uart, quick, false, err)) {
       // A kernel whose ptys refuse the serial settings: nothing to test on.
       std::printf("SKIP: pty does not take the UART settings (%s)\n", err.c_str());
       close(master);
@@ -99,6 +103,32 @@ int main() {
     CHECK(!k.busy());
     { std::lock_guard<std::mutex> lk(mu); CHECK(sent == codes); }
     CHECK(readFor(master, 150).empty());   // diddle off: idle is silence on the line
+
+    // At the rate of the line, though the port takes everything at once: six characters
+    // at 50 baud (160 ms each, the keyer one ahead of the UART) arrive over 640 ms, and
+    // the keyer is busy until the last has been sent, 960 ms after the first went out.
+    // A keyer that goes by the port's queue alone is done in a few milliseconds, and the
+    // transmitter then drops PTT with the text still to come.
+    {
+      using Clock = std::chrono::steady_clock;
+      RttyParams p50;
+      p50.baud = 50;
+      k.setParams(p50);
+      std::this_thread::sleep_for(std::chrono::milliseconds(100));   // the thread takes the new rate
+      const auto ms = [](Clock::duration d) { return std::chrono::duration_cast<std::chrono::milliseconds>(d).count(); };
+      const auto t0 = Clock::now();
+      for (uint8_t c : {0x01, 0x02, 0x03, 0x04, 0x05, 0x06}) CHECK(k.sendCode(c));
+      got = readFor(master, 5000, 6);
+      const auto arrived = ms(Clock::now() - t0);
+      CHECK_EQ(got.size(), size_t{6});
+      CHECK(arrived >= 560);
+      CHECK(k.busy());                     // the last character is still on the line
+      for (int i = 0; i < 1000 && (k.pending() > 0 || k.busy()); ++i) std::this_thread::sleep_for(std::chrono::milliseconds(5));
+      CHECK(!k.busy());
+      CHECK(ms(Clock::now() - t0) >= 880);
+      k.setParams(quick);
+      std::this_thread::sleep_for(std::chrono::milliseconds(100));
+    }
 
     // The upper three bits never reach the port.
     CHECK(k.sendCode(0xe5));

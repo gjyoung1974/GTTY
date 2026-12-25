@@ -204,10 +204,11 @@ ADIF. Missing:
       fixed: after an abort the rest of the RTTY character that was cut short
       went out at the start of the next transmission, and `writeWavFile`
       wrapped samples above full scale round instead of clipping them.
-- [ ] `rig/fsk_keyer` timing is not tested: a pty takes any baud rate and
-      keeps no time, and has no DTR or RTS, so UART pacing against a real
-      queue and the bit-bang timing still need a serial port (or a loopback
-      adapter and a logic analyser).
+- [ ] `rig/fsk_keyer` timing on a real port is not tested: a pty takes any
+      baud rate and keeps no time, and has no DTR or RTS. `test_fsk_keyer`
+      checks that the UART method keeps time itself on such a port (#111);
+      the rate on the line and the bit-bang timing still need a serial port
+      (or a loopback adapter and a logic analyser).
 - [x] `Logbook::isDupe` and `Logbook::find` compare without regard to case in
       SQL (`COLLATE NOCASE`), so a caller cannot get it wrong.
 - [x] **Sanitizer builds**: `-DGTTY_SANITIZE=address` (ASan, UBSan, leaks)

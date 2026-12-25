@@ -76,9 +76,13 @@ receiver) → one of:
   timing and 4 ms envelope ramps; runs inside the PortAudio output callback.
 - **FSK UART**: `FskKeyer` sets the port to 45/50/75/100 baud 5N2 — termios2
   `BOTHER` on Linux, the `IOSSIOSPEED` ioctl on macOS — and writes the 5-bit
-  codes. Pacing is by `TIOCOUTQ` where the driver reports a queue depth (Linux)
-  and by `tcdrain()` where it does not (macOS), so echo and
-  end-of-transmission track the real keying either way.
+  codes. Pacing is by the clock, one character ahead of the UART at most: a
+  write returns when the driver has the byte, and a USB adapter or a UART's
+  FIFO takes a whole message at once, after which `TIOCOUTQ` reads empty and
+  `tcdrain()` returns with the text still going out. Those two are used as
+  well, for a port that is slower than the clock says. Echo and
+  end-of-transmission track the real keying this way; by the queue alone the
+  transmission ended, and PTT dropped, on the first characters (issue #111).
 - **FSK DTR/RTS**: bit-banged against absolute `steady_clock` deadlines, so the
   sleeps cannot accumulate drift.
 - **CAT text**: 24-character chunks through Hamlib `rig_send_morse` (`KY`).
