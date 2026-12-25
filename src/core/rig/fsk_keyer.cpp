@@ -13,6 +13,7 @@
 #include <IOKit/serial/ioss.h>  // IOSSIOSPEED: non-POSIX baud rates (header-only)
 #endif
 
+#include <algorithm>
 #include <cerrno>
 #include <chrono>
 #include <cmath>
@@ -23,9 +24,11 @@ namespace gtty {
 namespace {
 
 // Bytes still waiting in the kernel's transmit queue, or -1 where the platform
-// cannot report it. Linux gives a true count for every serial driver; macOS
-// defines TIOCOUTQ but its USB serial drivers do not keep a meaningful queue
-// depth, so there the keyer paces with tcdrain() instead.
+// cannot report it. On Linux that is what the kernel holds and no more: bytes
+// handed on to a USB adapter or sitting in a UART's FIFO are not counted, so an
+// empty queue does not mean a quiet line and uartLoop() keeps time as well.
+// macOS defines TIOCOUTQ but its USB serial drivers do not keep a meaningful
+// queue depth, so there the keyer calls tcdrain() instead.
 int outputQueued(int fd) {
 #if defined(__linux__) && defined(TIOCOUTQ)
   int outq = 0;
@@ -177,40 +180,50 @@ void FskKeyer::setLine(bool mark) {
 }
 
 void FskKeyer::uartLoop() {
+  using Clock = std::chrono::steady_clock;
   int seenVersion = paramsVersion_.load();
+  // When the UART will have sent everything written so far, going by the clock: start
+  // bit, five data bits and two stop bits, at the whole-number rate the port is set to.
+  // A write returns as soon as the driver has the byte, and TIOCOUTQ counts only what
+  // the kernel still holds: a USB adapter takes a whole message into its own buffer at
+  // once (an FT232R holds 256 bytes, 45 seconds at 45 baud) and a 16550 takes 16, and
+  // the queue then reads empty while the text is still going out. Without the clock the
+  // transmission was over as soon as it had begun, and PTT dropped on the first
+  // characters (issue #111). A UART that sends 1.5 stop bits for five data bits is half
+  // a bit ahead of this for each character, which it spends at mark.
+  Clock::time_point due = Clock::now();
   while (run_) {
     if (paramsVersion_.load() != seenVersion) {
       seenVersion = paramsVersion_.load();
       std::string err;
       configureUart(err);
     }
+    const auto charTime = std::chrono::duration_cast<Clock::duration>(
+        std::chrono::duration<double>(8.0 / std::max(1.0, std::round(params_.baud))));
     uint8_t code;
     bool have = queue_.pop(&code, 1) == 1;
     bool idleFill = false;
     if (!have && active_ && diddle_) { code = 0x1f; have = true; idleFill = true; }
     if (!have) {
-      // Wait for the UART to finish anything in flight. Where no queue depth is
-      // available (macOS) each write below has already drained, so nothing is
-      // pending and outputQueued()'s -1 correctly reads as "not busy".
-      int outq = outputQueued(fd_);
-      busy_ = outq > 0;
+      // Busy until the UART has finished what is in flight.
+      busy_ = Clock::now() < due || outputQueued(fd_) > 0;
       std::this_thread::sleep_for(std::chrono::milliseconds(5));
       continue;
     }
     busy_ = !idleFill;  // idle diddles do not count as pending work
     code &= 0x1f;
-    if (::write(fd_, &code, 1) == 1 && onCodeSent) onCodeSent(code);
-    // Pace: wait until at most one byte remains queued so echo and the
-    // end-of-transmission detection track the actual keying.
-    if (outputQueued(fd_) < 0) {
-      drainOutput(fd_);  // no queue depth to poll: block until the character is out
-    } else {
-      for (;;) {
-        int outq = outputQueued(fd_);
-        if (outq < 0 || outq <= 1 || !run_) break;
-        std::this_thread::sleep_for(std::chrono::milliseconds(2));
-      }
+    const auto now = Clock::now();
+    if (due < now) due = now;
+    if (::write(fd_, &code, 1) == 1) {
+      due += charTime;
+      if (onCodeSent) onCodeSent(code);
     }
+    // Pace: at most one character ahead of the UART, so echo and the end of the
+    // transmission track the actual keying and a cleared queue stops it within a
+    // character. By the queue where the kernel reports one, and by the clock in any case.
+    if (outputQueued(fd_) < 0) drainOutput(fd_);  // no queue depth to poll (macOS)
+    while (run_ && (outputQueued(fd_) > 1 || due - Clock::now() > charTime))
+      std::this_thread::sleep_for(std::chrono::milliseconds(2));
   }
 }
 
