@@ -8,7 +8,7 @@ nav_order: 14
 `gtty-cli` is a command-line tool built on the same modem as the GUI. It encodes text to a WAV file, decodes recordings and live audio, records audio, lists devices and Hamlib rigs, and reads a rig's frequency. It is the tool for testing a setup and for comparing decoder settings on a recording with a known text.
 
 ```
-gtty-cli encode|decode|listen|record|channel|devices|rigs|rig [options]
+gtty-cli encode|decode|listen|record|channel|devices|rigs|rig|tinyfsk [options]
 gtty-cli --version
 ```
 
@@ -24,6 +24,7 @@ gtty-cli --version
 | `devices` | List PortAudio devices with their index, host API, channel counts and default sample rate |
 | `rigs [filter]` | List Hamlib rig models, optionally those whose manufacturer or name contains the filter |
 | `rig --model N --device DEV` | Open the rig, wait briefly and print frequency, mode, filter width and PTT state |
+| `tinyfsk [options]` | Send text directly through a TinyFSK v1.1.0 adapter (9600 8N1) for testing or scripting |
 | `--version` | Print the version: the git tag the program was built from, or the tag and commit |
 
 ## Examples
@@ -36,6 +37,7 @@ gtty-cli listen --in 7                          # decode live audio from device 
 gtty-cli record out.wav --in 7 --seconds 600    # record ten minutes of the band
 gtty-cli rigs yaesu                             # Hamlib model numbers for Yaesu
 gtty-cli rig --model 1049 --device /dev/ttyUSB0 --serial-baud 38400
+gtty-cli tinyfsk /dev/ttyUSB0 --baud 45 --text "RYRY DE VE2SG K"
 gtty-cli decode --iq --center 1000 sdr.wav      # a stereo I/Q SDR recording
 gtty-cli decode psk.wav --psk31 --carrier 1437  # a PSK31 recording, carrier at 1437 Hz
 gtty-cli decode ol.wav --olivia 8/250           # an Olivia 8/250 recording centred on 1500 Hz

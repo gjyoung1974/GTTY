@@ -26,12 +26,16 @@
 #include "core/rtty_params.h"
 
 namespace gtty {
+class TinyFskKeyer;
+}
+namespace gtty {
 
 struct TxConfig {
-  enum class Method { Afsk, FskUart, FskDtr, FskRts, CatText };
+  enum class Method { Afsk, FskUart, FskDtr, FskRts, CatText, TinyFsk };
   Method method = Method::Afsk;
   std::string fskDevice;      // serial port for FSK keying
   bool fskInvert = false;
+  bool tinyfskPtt = false;   // true = use TinyFSK hardware PTT instead of CAT/flrig
   bool diddle = true;         // send LTRS when idle during TX
   float afskLevel = 0.5f;     // 0..1
   float pskLevel = 0.5f;      // 0..1, PSK and Olivia: they want less drive than RTTY (no ALC action)
@@ -148,6 +152,7 @@ class Transmitter : private TxSource {
   std::string activeTxMode_;              // the rig mode this transmission selected, to undo it
   CwTone cw_;
   FskKeyer keyer_;
+  gtty::TinyFskKeyer* tinyfsk_ = nullptr;
   BaudotEncoder encoder_;
   BaudotDecoder echoDecoder_;
   std::atomic<bool> txOn_{false};
@@ -171,7 +176,8 @@ class Transmitter : private TxSource {
   bool rigQuit_ = false;                  // rigMu_
   std::chrono::steady_clock::time_point txStart_;
   std::chrono::steady_clock::time_point lastTxActivity_;
-  std::chrono::steady_clock::time_point drainedAt_{};  // when the queue was first seen empty while stopping
+  std::chrono::steady_clock::time_point drainedAt_{};
+  std::chrono::steady_clock::time_point tinyfskBusyUntil_{};  // when the queue was first seen empty while stopping
 
   mutable std::mutex catMu_;
   std::string catPending_;

@@ -41,7 +41,7 @@ struct Prefs {
   GtkWidget *showVote, *voteAbove, *skimmer, *skimmerStep, *skimmerCalls, *radioDec, *radioDecDevice, *radioDecBaud;
   GtkWidget *baud, *mark, *space, *preset, *stopBits, *variant, *uos, *afcRange, *netTx, *followSideband;
   bool applyingPreset = false;
-  GtkWidget *txMethod, *fskDevice, *fskInvert, *diddle, *afskLevel, *pttViaRig, *txMode, *preamble, *pttLead;
+  GtkWidget *txMethod, *fskDevice, *fskInvert, *tinyfskPtt, *diddle, *afskLevel, *pttViaRig, *txMode, *preamble, *pttLead;
   GtkWidget *pskTxMode, *pskPreamble, *pskPostamble, *pskLevel, *pskCarrier, *pskAfcRange;
   GtkWidget *oliviaSearch, *oliviaHold, *oliviaEdgeTones;
   GtkWidget *autoRx, *autoRxDelay, *clearTxOnRx, *wordMode, *autoCqInterval, *autoCqMacro;
@@ -389,6 +389,7 @@ gboolean onCloseRequest(GtkWindow*, gpointer p) {
   s.tx.method = static_cast<TxConfig::Method>(selected(pr->txMethod));
   s.tx.fskDevice = text(pr->fskDevice);
   s.tx.fskInvert = active(pr->fskInvert);
+  s.tx.tinyfskPtt = active(pr->tinyfskPtt);
   s.tx.diddle = active(pr->diddle);
   s.tx.afskLevel = static_cast<float>(value(pr->afskLevel) / 100.0);
   s.tx.pttViaRig = active(pr->pttViaRig);
@@ -693,10 +694,20 @@ void showPrefsDialog(GtkWidget* parent, Settings& s, std::function<void()> onApp
   {
     GtkWidget* pg = page(dlg, "Transmit", "media-record-symbolic");
     GtkWidget* g = group(pg, "Keying");
-    pr->txMethod = combo(g, "Method", {"AFSK (audio)", "FSK via serial UART TXD", "FSK via DTR", "FSK via RTS", "CAT text (rig keyer, K3/K4/TS-890)"},
+    pr->txMethod = combo(g, "Method", {"AFSK (audio)", "FSK via serial UART TXD", "FSK via DTR", "FSK via RTS", "CAT text (rig keyer, K3/K4/TS-890)", "TinyFSK (serial)"},
                          static_cast<int>(s.tx.method));
     pr->fskDevice = deviceEntry(g, "FSK serial device", s.tx.fskDevice);
     pr->fskInvert = toggle(g, "Invert FSK polarity (DTR/RTS)", s.tx.fskInvert);
+    pr->tinyfskPtt = toggle(g, "Use TinyFSK hardware PTT (instead of CAT)", s.tx.tinyfskPtt);
+    auto updateTinyFskPtt = [](Prefs* pp) {
+      bool isTiny = static_cast<TxConfig::Method>(selected(pp->txMethod)) == TxConfig::Method::TinyFsk;
+      gtk_widget_set_sensitive(pp->tinyfskPtt, isTiny);
+    };
+    updateTinyFskPtt(pr);
+    g_signal_connect_swapped(pr->txMethod, "notify::selected", G_CALLBACK(+[](Prefs* pp) {
+      bool isTiny = static_cast<TxConfig::Method>(selected(pp->txMethod)) == TxConfig::Method::TinyFsk;
+      gtk_widget_set_sensitive(pp->tinyfskPtt, isTiny);
+    }), pr);
     pr->diddle = toggle(g, "Diddle (send LTRS when idle)", s.tx.diddle);
     pr->wordMode = toggle(g, "Word mode type-ahead", s.txWordMode, "Send typed text only after each space or Enter, so typos can be fixed");
     pr->afskLevel = spin(g, "AFSK level (%)", 1, 100, 1, s.tx.afskLevel * 100.0);
