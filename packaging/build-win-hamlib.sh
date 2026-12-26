@@ -10,6 +10,10 @@
 #                 empty in an MSYS2 UCRT64 shell, where the compiler is the native one
 #                 and WIN_SYSROOT is not used (it installs into $MINGW_PREFIX)
 # HAMLIB_VERSION  which release (default below, with its checksum)
+# HAMLIB_STAGE    in MSYS2 only: a directory that keeps a copy of what was installed,
+#                 apart from pacman's files. When it holds this version, Hamlib is
+#                 copied from it and not built (the CI job caches it: the build is
+#                 seven minutes there).
 #
 # Skipped when that version is already there. Needs curl, tar, make and the compiler.
 set -eu
@@ -26,7 +30,9 @@ if [ -n "${MINGW_PREFIX:-}" ] && [ -z "${WIN_SYSROOT:-}" ]; then
     PREFIX=$MINGW_PREFIX
     HOST=
     WORK=${TMPDIR:-/tmp}/gtty-hamlib
+    STAGE=${HAMLIB_STAGE:-}
 else
+    STAGE=
     WIN_SYSROOT=${WIN_SYSROOT:-$HOME/.cache/gtty/win-sysroot}
     WIN_CROSS=${WIN_CROSS-x86_64-w64-mingw32ucrt-}
     [ -d "$WIN_SYSROOT/ucrt64/lib/pkgconfig" ] || { echo "no $WIN_SYSROOT: run packaging/fetch-win-sysroot.py first" >&2; exit 1; }
@@ -45,6 +51,13 @@ fi
 STAMP=$DESTDIR$PREFIX/share/doc/hamlib/gtty-built-$HAMLIB_VERSION
 if [ -f "$STAMP" ] && [ -f "$DESTDIR$PREFIX/lib/pkgconfig/hamlib.pc" ]; then
     echo "Hamlib $HAMLIB_VERSION is already in $DESTDIR$PREFIX" >&2
+    exit 0
+fi
+
+# A copy from an earlier build, with its own stamp: a stage that was cut short has none.
+if [ -n "$STAGE" ] && [ -f "$STAGE$STAMP" ] && [ -f "$STAGE$PREFIX/lib/pkgconfig/hamlib.pc" ]; then
+    cp -a "$STAGE$PREFIX/." "$PREFIX/"
+    echo "Hamlib $HAMLIB_VERSION copied from $STAGE into $PREFIX" >&2
     exit 0
 fi
 
@@ -69,7 +82,16 @@ cd "$SRC"
 ./configure $HOST --prefix="$PREFIX" --disable-static --enable-shared \
     --without-cxx-binding --disable-winradio --without-readline --without-indi >&2
 make -j"$(getconf _NPROCESSORS_ONLN 2>/dev/null || echo 2)" >&2
-make install DESTDIR="$DESTDIR" >&2
-mkdir -p "$(dirname "$STAMP")"
-: > "$STAMP"
+if [ -n "$STAGE" ]; then
+    # into the stage first, then from there: what is installed is what a later run copies
+    rm -rf "$STAGE"
+    make install DESTDIR="$STAGE" >&2
+    mkdir -p "$(dirname "$STAGE$STAMP")"
+    : > "$STAGE$STAMP"
+    cp -a "$STAGE$PREFIX/." "$PREFIX/"
+else
+    make install DESTDIR="$DESTDIR" >&2
+    mkdir -p "$(dirname "$STAMP")"
+    : > "$STAMP"
+fi
 echo "Hamlib $HAMLIB_VERSION installed in $DESTDIR$PREFIX" >&2

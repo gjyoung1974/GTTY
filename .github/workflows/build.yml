@@ -1,10 +1,21 @@
 name: build
 
+# A change to nothing but the manual, the other Markdown files or the benchmark scripts
+# builds nothing: none of them is compiled or tested here (wiki.yml publishes docs/).
+# The filter is not applied to tags, so a release is always built in full.
 on:
   push:
     branches: [main, master]
     tags: ['v*']
+    paths-ignore:
+      - 'docs/**'
+      - '**.md'
+      - 'tools/bench_*.py'
   pull_request:
+    paths-ignore:
+      - 'docs/**'
+      - '**.md'
+      - 'tools/bench_*.py'
   workflow_dispatch:
 
 # A newer push to the same branch or pull request replaces the run in progress. Runs on
@@ -187,11 +198,10 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        distro:
-          - { image: "debian:trixie", tag: debian13 }
-          - { image: "debian:forky", tag: debian14 }
-          - { image: "ubuntu:24.04", tag: ubuntu24.04 }
-          - { image: "ubuntu:26.04", tag: ubuntu26.04 }
+        # A pull request builds the Debian 13 package only, on both architectures: it is
+        # the one whose failure fails the run. The other three are built on main and for
+        # a tag, where a distribution that has moved on shows up a merge later.
+        distro: ${{ fromJSON(github.event_name == 'pull_request' && '[{"image":"debian:trixie","tag":"debian13"}]' || '[{"image":"debian:trixie","tag":"debian13"},{"image":"debian:forky","tag":"debian14"},{"image":"ubuntu:24.04","tag":"ubuntu24.04"},{"image":"ubuntu:26.04","tag":"ubuntu26.04"}]') }}
         arch:
           - { name: amd64, runner: ubuntu-24.04 }
           - { name: arm64, runner: ubuntu-24.04-arm }
@@ -281,9 +291,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - { arch: x86_64, runner: ubuntu-24.04 }
-          - { arch: aarch64, runner: ubuntu-24.04-arm }
+        # A pull request builds the x86_64 AppImage only; aarch64 as well on main and
+        # for a tag (the Debian 13 package is still built for arm64 in every run).
+        include: ${{ fromJSON(github.event_name == 'pull_request' && '[{"arch":"x86_64","runner":"ubuntu-24.04"}]' || '[{"arch":"x86_64","runner":"ubuntu-24.04"},{"arch":"aarch64","runner":"ubuntu-24.04-arm"}]') }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -471,8 +481,15 @@ jobs:
             mingw-w64-ucrt-x86_64-codec2 mingw-w64-ucrt-x86_64-libusb
             mingw-w64-ucrt-x86_64-adwaita-icon-theme mingw-w64-ucrt-x86_64-librsvg
             mingw-w64-ucrt-x86_64-nsis
+      - name: Cache the Hamlib build (seven minutes of the job without it)
+        # The script holds the version, its checksum and the configure options, so a
+        # change to any of them is a new key.
+        uses: actions/cache@v4
+        with:
+          path: hamlib-win
+          key: hamlib-win-ucrt64-${{ hashFiles('packaging/build-win-hamlib.sh') }}-v1
       - name: Hamlib (MSYS2 has no package of it)
-        run: packaging/build-win-hamlib.sh
+        run: HAMLIB_STAGE="$PWD/hamlib-win" packaging/build-win-hamlib.sh
       - name: Configure
         run: cmake -S . -B build-win -G Ninja -DCMAKE_BUILD_TYPE=Release
       - name: Build
