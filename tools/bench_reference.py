@@ -85,7 +85,9 @@ class Run:
         near = min(SHIFTS, key=lambda s: abs(s - shift))
         keys = {"MYCALL": "N0CALL", "CONFIRMEXIT": 0, "AUDIOIO": 2,
                 "RTTYBAUD": BAUDS.index(min(BAUDS, key=lambda b: abs(b - baud))),
-                "RTTYSHIFT": SHIFTS.index(near) if abs(near - shift) <= 8 else -1,
+                # the list's entry when it is within 3 % (850 for a tape that measures 864),
+                # else "Custom", the entry after the list's last
+                "RTTYSHIFT": SHIFTS.index(near) if abs(near - shift) <= max(8, 0.03 * shift) else len(SHIFTS),
                 "RTTYCUSTOMSHIFT": int(round(shift)),
                 "XMLRPC_ADDRESS": "127.0.0.1", "XMLRPC_PORT": self.port}
         for kv in self.a.set:
@@ -207,13 +209,8 @@ class Run:
         with open(path, "w", encoding="utf-8") as f:
             f.write(self.text)
         label = "reference"
-        if self.ref:
-            text = br.same_alphabet(self.text, self.ref)   # the file keeps what was printed
-            rate, n = br.cer(text, self.ref)
-            whole = f"CER {br.cer_whole(text, self.ref, self.count)*100:6.2f}%" if self.count else "CER    n/a "
-            score = f"{whole}  printed {rate*100:6.2f}%  lines {n:4d}"
-        else:
-            score = f"CER    n/a   printed    n/a   lines {len(self.text.splitlines()):4d}"
+        text = br.same_alphabet(self.text, self.ref) if self.ref else self.text   # the file keeps what was printed
+        score = br.score(text, self.ref, self.count)
         print(f"{self.name:20s} {label:16s} {score}  chars {len(self.text):6d}  "
               f"carrier {self.carrier:.0f} Hz{' Rv' if self.rev else ''}  AFC {self.drift:+.0f} Hz  -> {path}")
 
@@ -229,6 +226,7 @@ def main():
     ap.add_argument("--baud", type=float, default=45.45)
     ap.add_argument("--space-low", action="store_true", help="with --file: space is below mark")
     ap.add_argument("--ref")
+    ap.add_argument("--ref-file", help="a file with the whole transmission")
     ap.add_argument("--lines", type=int, default=0)
     ap.add_argument("--out", default=".", help="where the text is saved (default: here)")
     ap.add_argument("--squelch", type=float, help="squelch on, at this level (default: off)")
@@ -240,6 +238,8 @@ def main():
     ap.add_argument("--show", action="store_true", help="the windows on this desktop, without Xvfb")
     ap.add_argument("--jobs", type=int, default=0, help="recordings at a time (default: all)")
     a = ap.parse_args()
+    if a.ref_file:
+        a.ref = open(a.ref_file, encoding="utf-8").read().strip() + "\n"
 
     for tool in ("pactl", "paplay") + (("sox",) if a.limit or a.start else ()):
         if not shutil.which(tool):
