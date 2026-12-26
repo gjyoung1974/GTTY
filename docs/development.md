@@ -154,7 +154,7 @@ A source tarball made by `git archive` or downloaded from GitHub carries its ver
 
 1. **Record.** `gtty-cli record out.wav --in <device> --seconds 600` captures raw audio. WebSDR recordings (16-bit WAV) work directly. For SDR I/Q files add `--iq --center 1000` on the decode side.
 2. **Find the tones.** Read mark and shift off the waterfall, or run `gtty-cli decode file.wav --mark 2125 --shift 170` and look at the reported AFC.
-3. **Pick a reference.** A beacon or a station repeating a fixed line gives a character error rate; anything else gives framing-error counts only. Count how often the line was sent (`--lines N`) to get the error rate over the whole transmission, lost lines included.
+3. **Pick a reference.** A beacon or a station repeating a fixed line gives a character error rate; anything else gives framing-error counts only. Count how often the line was sent (`--lines N`) to get the error rate over the whole transmission, lost lines included. When the transmission is not one line repeated (a bulletin, a test tape), write all of it to a file and pass `--ref-file` instead of `--ref` and `--lines`.
 4. **Run all engines:**
 
    ```

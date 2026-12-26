@@ -2,7 +2,8 @@
 """Score gtty's decoders against recordings with known text.
 
 Usage: tools/bench_rtty.py [--limit S] [--start S] [--only NAME]
-                           [--file WAV --mark HZ --shift HZ [--baud B] [--ref TEXT [--lines N]]]
+                           [--file WAV --mark HZ --shift HZ [--baud B]
+                            [--ref TEXT [--lines N] | --ref-file TRANSCRIPT]]
                            [--] [extra gtty-cli decode options]
 
 With --file, scores one recording of your own instead of the built-in list. Pass
@@ -31,6 +32,9 @@ import difflib, re, subprocess, sys, os, argparse
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 CLI = os.path.join(ROOT, "build", "src", "cli", "gtty-cli")
 FOX = "THE QUICK BROWN FOX JUMPED OVER THE LAZY DOGS BACK. TEST DE W6IWI"
+# A reference with line ends in it is the whole transmission, not a line that repeats.
+TAPE = "\n".join(["RTTY TEST"] + ["THE QUICK BROWN FOX JUMPED OVER THE LAZY DOGS BACK 1234567890 TIMES"] * 10
+                 + ["RY" * 34] * 10)
 
 BENCHES = [
     # name, file, cli options, reference line (repeated) or None for framing-only, notes,
@@ -41,6 +45,12 @@ BENCHES = [
      ["--mark", "2123", "--shift", "172"], FOX, "real HF with fades", 100),
     ("Wikipedia 10 s", "resources/rtty 10 seconds.wav",
      ["--mark", "914", "--shift", "176"], "WELCOME TO WIKIPEDIA, THE FREE ENCYCLOPEDIA THAT", "clean, 6 kHz"),
+    ("850 Hz test tape", "resources/RTTY_Test_850.wav",
+     ["--mark", "1568", "--shift", "864"], TAPE, "clean, 850 Hz shift, stereo: a heading, ten fox lines, ten RY lines", 1),
+    ("Two tones 14200", "resources/websdr_recording_2022-05-17T23_24_19Z_14200.0kHz.wav",
+     ["--mark", "2125", "--shift", "170"], None, "not RTTY: both tones on at once, 10 min; nothing should be printed"),
+    ("Two tones 14195", "resources/websdr_recording_2022-05-31T22_09_09Z_14195.0kHz.wav",
+     ["--mark", "1074", "--shift", "850"], None, "not RTTY: both tones on at once, 10 min; nothing should be printed"),
     ("DWD Hamburg I/Q", "resources/rtty_2023-02-28T10_34_55_482.wav",
      ["--iq", "--center", "1000", "--mark", "776", "--shift", "447", "--baud", "50"], None, "50 baud 450 Hz shift SDR I/Q"),
 ]
@@ -85,6 +95,8 @@ def cer(decoded, ref):
 
 def transcript(ref, lines):
     """The whole transmission: the beacon's numbered lines, or the line repeated."""
+    if "\n" in ref:
+        return squeeze(ref)
     if ref == FOX:
         return "\n".join(f"{n % 100:02d} {ref}" for n in range(lines))
     return "\n".join([ref] * lines)
@@ -133,6 +145,17 @@ def cer_whole(decoded, ref, lines):
     want = transcript(ref, lines)
     return edit_distance(want, squeeze(decoded)) / len(want)
 
+def score(text, ref, lines):
+    """The two figures for one decoder's text, as they are printed."""
+    if not ref:
+        return f"CER    n/a   printed    n/a   lines {len(text.splitlines()):4d}"
+    if "\n" in ref:                                   # a whole transcript: no line to score by
+        n = len([l for l in text.splitlines() if l.strip()])
+        return f"CER {cer_whole(text, ref, 1)*100:6.2f}%  printed    n/a   lines {n:4d}"
+    rate, n = cer(text, ref)
+    whole = f"CER {cer_whole(text, ref, lines)*100:6.2f}%" if lines else "CER    n/a "
+    return f"{whole}  printed {rate*100:6.2f}%  lines {n:4d}"
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--limit", type=float, default=0)
@@ -142,18 +165,19 @@ def main():
     ap.add_argument("--shift", type=float, default=170)
     ap.add_argument("--baud", type=float, default=45.45)
     ap.add_argument("--ref", help="reference text the station repeats (omit for framing-only)")
+    ap.add_argument("--ref-file", help="a file with the whole transmission, when it is not one line repeated")
     ap.add_argument("--lines", type=int, default=0, help="how many times the station sent it, for the whole-transmission CER")
     ap.add_argument("--only", help="run only the built-in recordings whose name contains this")
     ap.add_argument("--score-file", help="score this text file (another decoder's output) against --ref and exit")
     ap.add_argument("extra", nargs="*")
     a = ap.parse_args()
+    if a.ref_file:
+        a.ref = open(a.ref_file, encoding="utf-8").read().strip() + "\n"
     if a.score_file:
         if not a.ref:
-            sys.exit("--score-file needs --ref")
+            sys.exit("--score-file needs --ref or --ref-file")
         text = same_alphabet(open(a.score_file, encoding="utf-8", errors="replace").read(), a.ref)
-        rate, n = cer(text, a.ref)
-        whole = f"CER {cer_whole(text, a.ref, a.lines)*100:6.2f}%" if a.lines else "CER    n/a "
-        print(f"{os.path.basename(a.score_file):20s} {'external':16s} {whole}  printed {rate*100:6.2f}%  lines {n:4d}")
+        print(f"{os.path.basename(a.score_file):20s} {'external':16s} {score(text, a.ref, a.lines)}")
         return
     benches = [b for b in BENCHES if not a.only or a.only.lower() in b[0].lower()]
     if a.file:
@@ -170,12 +194,7 @@ def main():
             print(f"{name:20s} (missing {path})"); continue
         slots = decode(full, opts + common)
         for s in slots:
-            if ref:
-                rate, n = cer(s["text"], ref)
-                whole = f"CER {cer_whole(s['text'], ref, count)*100:6.2f}%" if count else "CER    n/a "
-                cerstr = f"{whole}  printed {rate*100:6.2f}%  lines {n:4d}"
-            else:
-                cerstr = f"CER    n/a   printed    n/a   lines {len(s['text'].splitlines()):4d}"
+            cerstr = score(s["text"], ref, count)
             print(f"{name:20s} {s['name']:16s} {cerstr}  chars {s['chars']:6d}  framing errs {s['ferr']:5d}  AFC {s['afc']:+.0f} Hz")
 
 if __name__ == "__main__":

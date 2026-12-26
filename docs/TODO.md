@@ -75,6 +75,18 @@ decoder items, none of this is started.
 - [ ] **Decoder test set**: the ML engine's thresholds were chosen on two
       recordings of one beacon. Add recordings of other stations: selective
       fading, a strong neighbour, hand-typed contest exchanges.
+      Added 2026-12-26 to `tools/bench_rtty.py`, from recordings that were
+      lying unused: a clean 850 Hz test tape with a known text (the scorer
+      now takes a whole transcript, `--ref-file`), and two ten-minute
+      captures of two steady tones, which are not RTTY and should print
+      nothing. Neither is a second station on the air. Four more files
+      (`random170`, `random850`, `Afsk22msPerBit`, `spiceaudio`) are a random
+      bit stream at 45.45 baud with no start or stop bits: no use for a
+      character error rate.
+  - [ ] On the test tape the ML engine garbles the first fifteen characters
+        of the line after the heading (`THE QUICK BROWN` comes out as
+        `TGTD))/+'492,`); the other three engines and the vote read the
+        tape without an error.
 - [x] **HF channel simulator and benchmark** (`core/dsp/hf_channel`,
       `tests/bench_channel.cpp`, `gtty-cli channel`): error rate per engine on
       the ITU-R F.1487 channels, the same on every run. See
