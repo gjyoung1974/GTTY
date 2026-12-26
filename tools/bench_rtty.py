@@ -45,6 +45,15 @@ BENCHES = [
      ["--iq", "--center", "1000", "--mark", "776", "--shift", "447", "--baud", "50"], None, "50 baud 450 Hz shift SDR I/Q"),
 ]
 
+def recording(path):
+    """Where a recording is: as given, under the source tree, or in $GTTY_RECORDINGS."""
+    if os.path.isabs(path):
+        return path
+    there = os.environ.get("GTTY_RECORDINGS")
+    if there and os.path.exists(os.path.join(there, os.path.basename(path))):
+        return os.path.join(there, os.path.basename(path))
+    return os.path.join(ROOT, path)
+
 def decode(path, opts):
     out = subprocess.run([CLI, "decode", path] + opts, capture_output=True, text=True, timeout=1800).stdout
     slots = []
@@ -144,7 +153,7 @@ def main():
     common += a.extra
     for name, path, opts, ref, note, *count in benches:
         count = count[0] if count else 0
-        full = path if os.path.isabs(path) else os.path.join(ROOT, path)
+        full = recording(path)
         if not os.path.exists(full):
             print(f"{name:20s} (missing {path})"); continue
         slots = decode(full, opts + common)
