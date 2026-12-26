@@ -117,6 +117,18 @@ def edit_distance(ref, hyp):
         prev = np.minimum.accumulate(cur - idx) + idx   # insertions: cur[j] = min(cur[j], cur[j-1] + 1)
     return int(prev.min())
 
+def same_alphabet(text, ref):
+    """Another program's text, for scoring against a reference written from gtty's.
+
+    FIGS-J and FIGS-S are apostrophe and BELL, one way round in ITA2 and the other in
+    US-TTY. gtty prints nothing for BELL, so W6IWI's "DOG'S" is "DOGS" in the reference
+    text; a program with the other table prints the apostrophe and would be charged a
+    character a line for it. Apostrophes and bells go, unless the reference has them."""
+    for c in "'\a":
+        if c not in ref:
+            text = text.replace(c, "")
+    return text
+
 def cer_whole(decoded, ref, lines):
     want = transcript(ref, lines)
     return edit_distance(want, squeeze(decoded)) / len(want)
@@ -138,7 +150,7 @@ def main():
     if a.score_file:
         if not a.ref:
             sys.exit("--score-file needs --ref")
-        text = open(a.score_file, encoding="utf-8", errors="replace").read()
+        text = same_alphabet(open(a.score_file, encoding="utf-8", errors="replace").read(), a.ref)
         rate, n = cer(text, a.ref)
         whole = f"CER {cer_whole(text, a.ref, a.lines)*100:6.2f}%" if a.lines else "CER    n/a "
         print(f"{os.path.basename(a.score_file):20s} {'external':16s} {whole}  printed {rate*100:6.2f}%  lines {n:4d}")
