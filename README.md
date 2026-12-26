@@ -131,6 +131,12 @@ docs         the user manual, the architecture notes and the list of open work
 [Architecture notes](docs/ARCHITECTURE.md) the signal processing, with the decoders'
 measured error rates on off-air recordings; [TODO](docs/TODO.md) what is still open.
 
+## Contributing
+
+Bug reports, off-air recordings, reports from radios and platforms that have not been
+tried, documentation fixes and code are all welcome. [Contributing](CONTRIBUTING.md)
+says what to put in a report and what a pull request needs.
+
 ## License
 
 GPL-3.0-or-later.
