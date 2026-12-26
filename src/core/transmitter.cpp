@@ -127,7 +127,7 @@ size_t Transmitter::pending() const {
   switch (method()) {
     case TxConfig::Method::Afsk: return mod_.pending() + (mod_.busy() ? 1 : 0);
     case TxConfig::Method::CatText: { std::lock_guard<std::mutex> lk(catMu_); return catPending_.size(); }
-    case TxConfig::Method::TinyFsk: return (tinyfsk_ && tinyfsk_->active()) ? 1 : 0;
+    case TxConfig::Method::TinyFsk: return tinyfsk_ ? tinyfsk_->pending() : 0;
     default: return keyer_.pending() + (keyer_.busy() ? 1 : 0);
   }
 }
@@ -394,7 +394,6 @@ void Transmitter::beginCwId() {
 
 void Transmitter::finishTx() {
   if (method() == TxConfig::Method::TinyFsk && tinyfsk_ && !g_tinyfskAborting.load()) {
-    if (tinyfsk_->pending() > 0 || tinyfsk_->busy()) return;
     tinyfsk_->stop();
   }
   if (engine_) engine_->setTxSource(nullptr);
@@ -520,7 +519,7 @@ void Transmitter::tick() {
         if (drained && tinyfsk_ && tinyfsk_->active()) {
           tinyfsk_->stop();
         }
-        done = drained && (!tinyfsk_ || (!tinyfsk_->active() && !tinyfsk_->busy()));
+        done = drained && (!tinyfsk_ || !tinyfsk_->active());
         break;
       }
       default:
