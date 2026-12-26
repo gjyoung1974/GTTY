@@ -327,6 +327,7 @@ bool Settings::loadFrom(const std::string& path) {
   tx.method = static_cast<TxConfig::Method>(integer(kf, "tx", "method", static_cast<int>(tx.method)));
   tx.fskDevice = str(kf, "tx", "fsk_device", tx.fskDevice);
   tx.fskInvert = boolean(kf, "tx", "fsk_invert", tx.fskInvert);
+  tx.tinyfskPtt = boolean(kf, "tx", "tinyfsk_ptt", tx.tinyfskPtt);
   tx.diddle = boolean(kf, "tx", "diddle", tx.diddle);
   tx.afskLevel = static_cast<float>(dbl(kf, "tx", "afsk_level", tx.afskLevel));
   tx.pttViaRig = boolean(kf, "tx", "ptt_via_rig", tx.pttViaRig);
@@ -529,6 +530,7 @@ bool Settings::saveTo(const std::string& path) const {
   g_key_file_set_integer(kf, "tx", "method", static_cast<int>(tx.method));
   g_key_file_set_string(kf, "tx", "fsk_device", tx.fskDevice.c_str());
   g_key_file_set_boolean(kf, "tx", "fsk_invert", tx.fskInvert);
+  g_key_file_set_boolean(kf, "tx", "tinyfsk_ptt", tx.tinyfskPtt);
   g_key_file_set_boolean(kf, "tx", "diddle", tx.diddle);
   g_key_file_set_double(kf, "tx", "afsk_level", tx.afskLevel);
   g_key_file_set_boolean(kf, "tx", "ptt_via_rig", tx.pttViaRig);

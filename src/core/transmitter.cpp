@@ -1,10 +1,20 @@
 #include "core/transmitter.h"
+#include "core/rig/tinyfsk_keyer.h"
 
 #include <algorithm>
 #include <cstring>
 #include <thread>
 
 namespace gtty {
+static void warnUnsupportedTinyFskBaud(EventQueue* events, double baud) {
+  int b = static_cast<int>(baud);
+  if (b != 45 && b != 50 && b != 75 && events) {
+    events->push(MessageEvent{
+        "TinyFSK does not support " + std::to_string(b) +
+            " baud (supported: 45, 50, 75). Switch to AFSK or FSK RTS.",
+        true});
+  }
+}
 
 Transmitter::Transmitter(AudioEngine* engine, RigControl* rig, EventQueue* events)
     : engine_(engine), rig_(rig), events_(events), mod_(48000.0, params_) {
@@ -14,6 +24,7 @@ Transmitter::Transmitter(AudioEngine* engine, RigControl* rig, EventQueue* event
 
 Transmitter::~Transmitter() {
   abortTx();
+  tinyfsk_.reset();   // closing it ends what the adapter may still be sending
   if (cwThread_.joinable()) cwThread_.join();
   // The rig thread ends when it has done what is queued: PTT off still reaches the rig.
   { std::lock_guard<std::mutex> lk(rigMu_); rigQuit_ = true; }
@@ -42,6 +53,26 @@ bool Transmitter::configure(const TxConfig& cfg, const RttyParams& params, std::
   echoDecoder_.setVariant(params_.variant);
   echoDecoder_.setUnshiftOnSpace(params_.unshiftOnSpace);
   keyer_.close();
+  if (cfg_.method == TxConfig::Method::TinyFsk) {
+    // An adapter that is open stays open: opening the port resets an Arduino, which is
+    // then deaf for a second or two.
+    if (tinyfsk_ && tinyfsk_->isOpen() && !tinyfsk_->failed() && tinyfsk_->device() == cfg_.fskDevice) {
+      tinyfsk_->setParams(params_, cfg_.fskInvert);
+    } else {
+      tinyfsk_ = std::make_unique<TinyFskKeyer>();
+      tinyfsk_->onCharSent = [this](char c) {
+        if (events_) events_->push(TxEchoEvent{std::string(1, c)});
+      };
+      if (!tinyfsk_->open(cfg_.fskDevice, params_, cfg_.fskInvert, err)) {
+        tinyfsk_.reset();
+        err = "TinyFSK: " + err;
+        return false;
+      }
+    }
+    warnUnsupportedTinyFskBaud(events_, params_.baud);
+  } else {
+    tinyfsk_.reset();
+  }
   using M = TxConfig::Method;
   if (cfg_.method == M::FskUart || cfg_.method == M::FskDtr || cfg_.method == M::FskRts) {
     FskKeyer::Method km = cfg_.method == M::FskUart ? FskKeyer::Method::Uart
@@ -54,6 +85,10 @@ bool Transmitter::configure(const TxConfig& cfg, const RttyParams& params, std::
 
 void Transmitter::setParams(const RttyParams& p) {
   params_ = p;
+  if (method() == TxConfig::Method::TinyFsk && tinyfsk_) {
+    tinyfsk_->setParams(params_, cfg_.fskInvert);
+    warnUnsupportedTinyFskBaud(events_, params_.baud);
+  }
   mod_.setParams(p);
   encoder_.setVariant(p.variant);
   encoder_.setUnshiftOnSpace(p.unshiftOnSpace);
@@ -96,6 +131,7 @@ size_t Transmitter::pending() const {
   switch (method()) {
     case TxConfig::Method::Afsk: return mod_.pending() + (mod_.busy() ? 1 : 0);
     case TxConfig::Method::CatText: { std::lock_guard<std::mutex> lk(catMu_); return catPending_.size(); }
+    case TxConfig::Method::TinyFsk: return tinyfsk_ ? tinyfsk_->pending() : 0;
     default: return keyer_.pending() + (keyer_.busy() ? 1 : 0);
   }
 }
@@ -109,6 +145,15 @@ void Transmitter::sendText(const std::string& text) {
       if (c == '\n') textMod().queueChar('\r');
       if (textMod().queueChar(c)) sentText_ = true;
     }
+    return;
+  }
+  if (method() == TxConfig::Method::TinyFsk) {
+    if (monitorActive()) for (uint8_t c : encoder_.encode(text)) mod_.queueCode(c);
+    if (!tinyfsk_) return;
+    // The adapter takes ASCII and makes the codes and shifts itself; some characters are
+    // commands to it. The echo and the end of the transmission come from what it reports.
+    for (char ch : tinyFskText(text))
+      if (tinyfsk_->sendChar(ch)) sentText_ = true;
     return;
   }
   if (method() == TxConfig::Method::CatText) {
@@ -128,9 +173,12 @@ void Transmitter::sendText(const std::string& text) {
 }
 
 bool Transmitter::keysPtt() const {
+  if (method() == TxConfig::Method::TinyFsk && cfg_.tinyfskPtt) return false;
   return rig_ && (rig_->ownsPttLine() || (cfg_.pttViaRig && rig_->canPtt()));
 }
 
+// With the TinyFSK adapter keying PTT, keysPtt() is false and the rig is still given its
+// TX mode and has it put back.
 void Transmitter::setPtt(bool on) {
   if (!rig_) {   // VOX or external keying: there is nothing to wait for
     if (onPtt) onPtt(on);
@@ -217,11 +265,27 @@ void Transmitter::unkeyRig() {
   });
 }
 
+bool Transmitter::tinyFskReady() {
+  if (method() != TxConfig::Method::TinyFsk) return true;
+  const char* why = !tinyfsk_ ? "TinyFSK: the adapter's port is not open (Preferences → Transmit)"
+                  : tinyfsk_->failed() ? "TinyFSK: the adapter's port has failed; apply Preferences → Transmit to open it again"
+                  : !tinyfsk_->ready() ? "TinyFSK: the adapter is still starting; try again in a moment"
+                  : nullptr;
+  if (why && events_) events_->push(MessageEvent{why, true});
+  return !why;
+}
+
 void Transmitter::startTx() {
   if (tuning_) abortTx();
   if (txOn_) {
     stopping_ = false;
+    if (method() == TxConfig::Method::TinyFsk && tinyfsk_) tinyfsk_->start();   // a stop had ended it
     if (audio()) textMod().setIdleMode(TextModulator::Idle::Keepalive);   // a stop had set it to run out
+    return;
+  }
+  // Keying the rig with an adapter that cannot send would put out a bare carrier.
+  if (!tinyFskReady()) {
+    if (tinyfsk_) tinyfsk_->clearQueue();
     return;
   }
   stopping_ = false;
@@ -234,6 +298,8 @@ void Transmitter::startTx() {
   setPtt(true);   // with a rig: its mode first, then PTT
   txStart_ = std::chrono::steady_clock::now();
   lastTxActivity_ = txStart_;
+  // The adapter keys its own PTT line, if that is what keys the rig, and waits 150 ms.
+  if (method() == TxConfig::Method::TinyFsk) tinyfsk_->start();
   if (audio()) {
     psk_.setPreamble(cfg_.pskPreamble);
     textMod().setCarrier(pskCarrier_);
@@ -245,26 +311,32 @@ void Transmitter::startTx() {
   }
   // Preamble LTRS so the far end's decoder locks before the text.
   bool monitor = monitorActive();
-  if (method() != TxConfig::Method::CatText) {
+  if (method() != TxConfig::Method::CatText && method() != TxConfig::Method::TinyFsk) {
     for (int i = 0; i < cfg_.ltrsPreamble; ++i) {
       if (method() == TxConfig::Method::Afsk || monitor) mod_.queueCode(baudot::LTRS);
       if (method() != TxConfig::Method::Afsk) keyer_.sendCode(baudot::LTRS);
     }
   }
   if (method() == TxConfig::Method::Afsk || monitor) attachAudio();
-  if (method() != TxConfig::Method::Afsk && method() != TxConfig::Method::CatText) keyer_.start();
+  if (method() != TxConfig::Method::Afsk && method() != TxConfig::Method::CatText && method() != TxConfig::Method::TinyFsk) keyer_.start();
   txOn_ = true;
 }
 
 bool Transmitter::startTune() {
   if (txOn_ && !tuning_) return false;
   if (tuning_) return true;
+  if (!tinyFskReady()) return false;
   stopping_ = false;
   sentText_ = false;
   cwRequested_ = false;
   activeTxMode_ = rigTxMode();
   setPtt(true);   // with a rig: its mode first, then PTT
   txStart_ = std::chrono::steady_clock::now();
+  // The adapter has no steady mark: with nothing to send it idles on LTRS.
+  if (method() == TxConfig::Method::TinyFsk) {
+    tinyfsk_->clearQueue();
+    tinyfsk_->start();
+  }
   lastTxActivity_ = txStart_;
   mod_.clearQueue();
   mod_.setIdleMode(RttyModulator::Idle::Mark);
@@ -277,14 +349,24 @@ bool Transmitter::startTune() {
     textMod().restart();
   }
   if (method() == TxConfig::Method::Afsk || monitorActive()) attachAudio();
-  if (method() != TxConfig::Method::Afsk && method() != TxConfig::Method::CatText) keyer_.start();
+  if (method() != TxConfig::Method::Afsk && method() != TxConfig::Method::CatText && method() != TxConfig::Method::TinyFsk) keyer_.start();
   tuning_ = true;
   txOn_ = true;
   return true;
 }
 
+// The CW ID of the keyed methods is the rig's PTT switched on and off. When the adapter
+// keys PTT there is nothing to switch: it has no command for PTT alone.
+bool Transmitter::cwIdPossible() const {
+  return !(method() == TxConfig::Method::TinyFsk && cfg_.tinyfskPtt);
+}
+
 void Transmitter::sendCwId() {
   if (cfg_.cwIdText.empty()) return;
+  if (!cwIdPossible()) {
+    if (events_) events_->push(MessageEvent{"CW ID: not available with TinyFSK hardware PTT", true});
+    return;
+  }
   if (tuning_) abortTx();
   if (!txOn_) {
     startTx();
@@ -322,11 +404,16 @@ void Transmitter::beginCwId() {
 }
 
 void Transmitter::finishTx() {
+  if (tinyfsk_) {
+    tinyfsk_->stop();
+    tinyfsk_->clearQueue();
+  }
   if (engine_) engine_->setTxSource(nullptr);
-  // What had started is echoed now, not with the next transmission's text.
+  // What had started is echoed now, not with the next transmission's text. (TinyFSK: the
+  // adapter has reported what it sent, and the monitor's copy is not echoed as well.)
   uint8_t started[64];
   for (size_t n; (n = mod_.takeSentCodes(started, sizeof started)) > 0;)
-    for (size_t i = 0; i < n; ++i) echoCode(started[i]);
+    for (size_t i = 0; i < n && method() != TxConfig::Method::TinyFsk; ++i) echoCode(started[i]);
   // Anything queued after the stop (e.g. during the CW ID), and the rest of a character an
   // abort cut short, must not leak into the next TX.
   mod_.reset();
@@ -362,7 +449,7 @@ void Transmitter::stopTx() {
   }
   // Trailing LTRS leaves the far end in letters case.
   if (method() == TxConfig::Method::Afsk || monitorActive()) mod_.queueCode(baudot::LTRS);
-  if (method() != TxConfig::Method::Afsk && method() != TxConfig::Method::CatText) keyer_.sendCode(baudot::LTRS);
+  if (method() != TxConfig::Method::Afsk && method() != TxConfig::Method::CatText && method() != TxConfig::Method::TinyFsk) keyer_.sendCode(baudot::LTRS);
   tick();
 }
 
@@ -374,6 +461,8 @@ void Transmitter::cancelPending() {
   keyer_.clearQueue();
   { std::lock_guard<std::mutex> lk(catMu_); catPending_.clear(); }
   if (method() == TxConfig::Method::CatText && rig_) rig_->stopText();
+  // The adapter drops what it has buffered only by ending the transmission.
+  if (method() == TxConfig::Method::TinyFsk && tinyfsk_) tinyfsk_->cancel();
 }
 
 void Transmitter::abortTx() {
@@ -386,12 +475,18 @@ void Transmitter::abortTx() {
   keyer_.clearQueue();
   { std::lock_guard<std::mutex> lk(catMu_); catPending_.clear(); }
   if (method() == TxConfig::Method::CatText && rig_) rig_->stopText();
+  if (tinyfsk_) tinyfsk_->abort();
   finishTx();
 }
 
 void Transmitter::tick() {
   if (!txOn_) return;
   auto now = std::chrono::steady_clock::now();
+  if (method() == TxConfig::Method::TinyFsk && tinyfsk_) {
+    std::string e = tinyfsk_->takeError();
+    if (!e.empty() && events_) events_->push(MessageEvent{e, true});
+    if (tinyfsk_->failed()) { abortTx(); return; }
+  }
   if (tuning_) {
     if (cfg_.tuneTimeoutSec > 0 && now - txStart_ > std::chrono::seconds(cfg_.tuneTimeoutSec)) abortTx();
     return;
@@ -408,7 +503,7 @@ void Transmitter::tick() {
   // Echo characters whose transmission has started (AFSK path).
   uint8_t codes[64];
   size_t n = mod_.takeSentCodes(codes, sizeof codes);
-  for (size_t i = 0; i < n; ++i) echoCode(codes[i]);
+  for (size_t i = 0; i < n && method() != TxConfig::Method::TinyFsk; ++i) echoCode(codes[i]);
   if (audio()) {
     n = textMod().takeSentChars(codes, sizeof codes);
     if (n > 0 && events_) events_->push(TxEchoEvent{std::string(reinterpret_cast<const char*>(codes), n)});
@@ -434,13 +529,19 @@ void Transmitter::tick() {
         done = catPending_.empty() && now >= catBusyUntil_;
         break;
       }
+      case TxConfig::Method::TinyFsk: {
+        // The adapter ends the transmission itself when its buffer has run out, and says so.
+        if (tinyfsk_) tinyfsk_->stop();
+        done = !tinyfsk_ || (tinyfsk_->pending() == 0 && !tinyfsk_->busy());
+        break;
+      }
       default:
         done = keyer_.pending() == 0 && !keyer_.busy();
         break;
     }
-    if (done && monitorActive() && (mod_.pending() > 0 || mod_.busy())) done = false;
+    if (done && method() != TxConfig::Method::TinyFsk && monitorActive() && (mod_.pending() > 0 || mod_.busy())) done = false;
     if (!done) { lastTxActivity_ = now; return; }
-    if ((cwRequested_ || (cfg_.cwIdAtEnd && sentText_)) && !cfg_.cwIdText.empty()) {
+    if ((cwRequested_ || (cfg_.cwIdAtEnd && sentText_)) && !cfg_.cwIdText.empty() && cwIdPossible()) {
       stopping_ = false;
       beginCwId();
       return;
