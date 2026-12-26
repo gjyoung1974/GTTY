@@ -20,24 +20,35 @@ env:
 
 jobs:
   test:
-    name: Build and test (Ubuntu 24.04)
+    name: Build and test (Debian 13)
+    # GitHub has no Debian runners: the job runs in a Debian container on the Ubuntu one.
     runs-on: ubuntu-24.04
+    container: debian:trixie
+    env:
+      DEBIAN_FRONTEND: noninteractive
     steps:
-      - uses: actions/checkout@v4
-        with:
-          fetch-depth: 0   # all tags: the version is taken from git describe
       - name: Install dependencies
+        # Before the checkout, which without git fetches an archive with no tags in it.
         run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends build-essential cmake ninja-build pkg-config \
-            libgtk-4-dev libadwaita-1-dev libhamlib-dev portaudio19-dev libfftw3-dev \
+          apt-get update
+          apt-get install -y --no-install-recommends build-essential cmake ninja-build pkg-config \
+            git ca-certificates libgtk-4-dev libadwaita-1-dev libhamlib-dev portaudio19-dev libfftw3-dev \
             libsamplerate0-dev libsndfile1-dev libsqlite3-dev libcurl4-openssl-dev libcodec2-dev libpulse-dev libsecret-1-dev \
             xvfb xauth dbus-daemon adwaita-icon-theme libhamlib-utils python3 appstream desktop-file-utils \
             pulseaudio pulseaudio-utils libasound2-plugins gnome-keyring
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0   # all tags: the version is taken from git describe
+      - name: Unprivileged user for the build and the tests
+        # A job in a container runs as root: PulseAudio does not start for root, and a test
+        # of what a user may not do proves nothing there.
+        run: |
+          useradd --create-home ci
+          chown -R ci: .
       - name: Configure
-        run: cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
+        run: runuser -u ci -- cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
       - name: Build
-        run: cmake --build build
+        run: runuser -u ci -- cmake --build build
       - name: Test
         # Under a virtual display, so that the GTK text test runs instead of reporting
         # "skipped", and with a GNOME Keyring of its own for test_secret_store: a new one
@@ -46,9 +57,9 @@ jobs:
           GTTY_TEST_KEYRING: 1
         run: |
           set -o pipefail   # a failing ctest must not hide behind tee
-          export XDG_DATA_HOME="$RUNNER_TEMP/keyring-data"
-          mkdir -p -m 700 "$XDG_DATA_HOME"
-          xvfb-run -a dbus-run-session -- sh -c '
+          export XDG_DATA_HOME=/home/ci/keyring-data
+          install -d -m 700 -o ci -g ci "$XDG_DATA_HOME"
+          runuser -u ci -- xvfb-run -a dbus-run-session -- sh -c '
             printf %s gtty-ci | gnome-keyring-daemon --unlock --components=secrets >/dev/null &&
             ctest --test-dir build --output-on-failure
           ' | tee ctest.log
@@ -64,9 +75,9 @@ jobs:
           GTTY_INTEGRATION: 1
         run: |
           set -o pipefail   # a failing ctest must not hide behind tee
-          export XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-$RUNNER_TEMP/xdg}"
-          mkdir -p -m 700 "$XDG_RUNTIME_DIR"
-          xvfb-run -a dbus-run-session -- sh -c '
+          export XDG_RUNTIME_DIR=/home/ci/xdg
+          install -d -m 700 -o ci -g ci "$XDG_RUNTIME_DIR"
+          runuser -u ci -- xvfb-run -a dbus-run-session -- sh -c '
             pulseaudio --start --exit-idle-time=-1 && pactl info &&
             ctest --test-dir build --output-on-failure --no-tests=error \
               -R "^(tlf_integration|cqrlog_integration|log_forwarding|online_logs|spot_feed)\$"
@@ -77,12 +88,18 @@ jobs:
           fi
       - name: Validate the AppStream metainfo and the desktop entry
         run: |
-          appstreamcli validate --no-net build/generated/io.github.gtty.metainfo.xml
-          desktop-file-validate data/io.github.gtty.desktop
+          runuser -u ci -- appstreamcli validate --no-net build/generated/io.github.gtty.metainfo.xml
+          runuser -u ci -- desktop-file-validate data/io.github.gtty.desktop
 
   sanitizers:
-    name: Tests under ${{ matrix.sanitizer.name }}
+    name: Tests under ${{ matrix.sanitizer.name }} (Debian 13)
     runs-on: ubuntu-24.04
+    container:
+      image: debian:trixie
+      # Docker's seccomp profile refuses the personality() call behind "setarch -R" below.
+      options: --security-opt seccomp=unconfined
+    env:
+      DEBIAN_FRONTEND: noninteractive
     strategy:
       fail-fast: false
       matrix:
@@ -93,29 +110,38 @@ jobs:
           # libraries that are not instrumented.
           - { name: TSan, value: thread, exclude: "-E test_text_append" }
     steps:
+      - name: Install dependencies
+        # Before the checkout, which without git fetches an archive with no tags in it.
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends build-essential cmake ninja-build pkg-config \
+            git ca-certificates libgtk-4-dev libadwaita-1-dev libhamlib-dev portaudio19-dev libfftw3-dev \
+            libsamplerate0-dev libsndfile1-dev libsqlite3-dev libcurl4-openssl-dev libcodec2-dev libpulse-dev libsecret-1-dev
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0   # all tags: the version is taken from git describe
-      - name: Install dependencies
+      - name: Unprivileged user for the build and the tests
+        # A job in a container runs as root: a test of what a user may not do proves nothing
+        # there.
         run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends build-essential cmake ninja-build pkg-config \
-            libgtk-4-dev libadwaita-1-dev libhamlib-dev portaudio19-dev libfftw3-dev \
-            libsamplerate0-dev libsndfile1-dev libsqlite3-dev libcurl4-openssl-dev libcodec2-dev libpulse-dev libsecret-1-dev
+          useradd --create-home ci
+          chown -R ci: .
       - name: Configure
-        run: cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo -DGTTY_SANITIZE=${{ matrix.sanitizer.value }}
+        run: runuser -u ci -- cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo -DGTTY_SANITIZE=${{ matrix.sanitizer.value }}
       - name: Build
-        run: cmake --build build
+        run: runuser -u ci -- cmake --build build
       - name: Test
         env:
           ASAN_OPTIONS: detect_leaks=1
           UBSAN_OPTIONS: print_stacktrace=1
-          LSAN_OPTIONS: suppressions=${{ github.workspace }}/tests/lsan.supp:print_suppressions=0
-          TSAN_OPTIONS: suppressions=${{ github.workspace }}/tests/tsan.supp
         run: |
+          # Not from github.workspace: in a container job that is the path on the runner,
+          # not the one the workspace is mounted at.
+          export LSAN_OPTIONS="suppressions=$GITHUB_WORKSPACE/tests/lsan.supp:print_suppressions=0"
+          export TSAN_OPTIONS="suppressions=$GITHUB_WORKSPACE/tests/tsan.supp"
           # ThreadSanitizer cannot map its shadow memory with the runner's address-space
           # randomisation: run the tests without it.
-          setarch "$(uname -m)" -R ctest --test-dir build --output-on-failure --timeout 1800 ${{ matrix.sanitizer.exclude }}
+          runuser -u ci -- setarch "$(uname -m)" -R ctest --test-dir build --output-on-failure --timeout 1800 ${{ matrix.sanitizer.exclude }}
 
   test-macos:
     name: Build and test (macOS ${{ matrix.arch }})

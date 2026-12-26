@@ -19,42 +19,53 @@ env:
 
 jobs:
   integration:
-    name: Integration tests (Ubuntu 24.04)
+    name: Integration tests (Debian 13)
+    # GitHub has no Debian runners: the job runs in a Debian container on the Ubuntu one.
     runs-on: ubuntu-24.04
+    container: debian:trixie
     timeout-minutes: 60
+    env:
+      DEBIAN_FRONTEND: noninteractive
     steps:
-      - uses: actions/checkout@v4
-        with:
-          fetch-depth: 0   # all tags: the version is taken from git describe
       - name: Install dependencies
+        # Before the checkout, which without git fetches an archive with no tags in it.
         run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends build-essential cmake ninja-build pkg-config \
-            libgtk-4-dev libadwaita-1-dev libhamlib-dev portaudio19-dev libfftw3-dev \
+          apt-get update
+          apt-get install -y --no-install-recommends build-essential cmake ninja-build pkg-config \
+            git ca-certificates libgtk-4-dev libadwaita-1-dev libhamlib-dev portaudio19-dev libfftw3-dev \
             libsamplerate0-dev libsndfile1-dev libsqlite3-dev libcurl4-openssl-dev libcodec2-dev libpulse-dev libsecret-1-dev \
             xvfb xauth dbus-daemon adwaita-icon-theme libhamlib-utils python3 python3-venv \
             pulseaudio pulseaudio-utils libasound2-plugins \
             libegl1 libgl1 libxkbcommon0 libxkbcommon-x11-0 libfontconfig1 libdbus-1-3 libxcb-cursor0
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0   # all tags: the version is taken from git describe
+      - name: Unprivileged user for the build and the tests
+        # A job in a container runs as root: PulseAudio does not start for root, and a test
+        # of what a user may not do proves nothing there.
+        run: |
+          useradd --create-home ci
+          chown -R ci: .
       - name: Install Not1MM
         # In an environment of its own; the tests are run with its Python so that they can
         # import Not1MM's client classes and start its window.
         run: |
-          python3 -m venv "$RUNNER_TEMP/not1mm"
-          "$RUNNER_TEMP/not1mm/bin/pip" install --quiet not1mm
-          "$RUNNER_TEMP/not1mm/bin/python" -c 'import not1mm, PyQt6; print("not1mm", not1mm.__file__)'
+          runuser -u ci -- python3 -m venv /home/ci/not1mm
+          runuser -u ci -- /home/ci/not1mm/bin/pip install --quiet not1mm
+          runuser -u ci -- /home/ci/not1mm/bin/python -c 'import not1mm, PyQt6; print("not1mm", not1mm.__file__)'
       - name: Configure
-        run: cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DPython3_EXECUTABLE="$RUNNER_TEMP/not1mm/bin/python"
+        run: runuser -u ci -- cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DPython3_EXECUTABLE=/home/ci/not1mm/bin/python
       - name: Build
-        run: cmake --build build
+        run: runuser -u ci -- cmake --build build
       - name: Integration tests
         env:
           GTTY_INTEGRATION: 1
         run: |
           set -o pipefail   # a failing ctest must not hide behind tee
-          export NOT1MM_PYTHON="$RUNNER_TEMP/not1mm/bin/python"
-          export XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-$RUNNER_TEMP/xdg}"
-          mkdir -p -m 700 "$XDG_RUNTIME_DIR"
-          xvfb-run -a dbus-run-session -- sh -c '
+          export NOT1MM_PYTHON=/home/ci/not1mm/bin/python
+          export XDG_RUNTIME_DIR=/home/ci/xdg
+          install -d -m 700 -o ci -g ci "$XDG_RUNTIME_DIR"
+          runuser -u ci -- xvfb-run -a dbus-run-session -- sh -c '
             pulseaudio --start --exit-idle-time=-1 && pactl info >/dev/null &&
             ctest --test-dir build --output-on-failure -L integration --no-tests=error
           ' | tee integration.log

@@ -86,7 +86,7 @@ In CI the `test` job runs the unit tests under `xvfb-run`, so `test_text_append`
 
 ## Packaging
 
-`.github/workflows/build.yml` builds and tests on Ubuntu 24.04 on every push, builds `.deb` packages for Debian 13 and Ubuntu 24.04, 25.04 and 25.10 on amd64 and arm64, builds x86_64 and aarch64 AppImages with Hamlib 4.7.2, and attaches everything to the GitHub release when a `v*` tag is pushed.
+`.github/workflows/build.yml` builds and tests on Debian 13 on every push (in a `debian:trixie` container: GitHub has no Debian runners), builds `.deb` packages for Debian 13 and Ubuntu 24.04, 25.04 and 25.10 on amd64 and arm64, builds x86_64 and aarch64 AppImages with Hamlib 4.7.2, and attaches everything to the GitHub release when a `v*` tag is pushed.
 
 The `deb` job runs `lintian` on each package and fails on an error or a warning; a tag that is accepted goes into an override with its reason. The `test` job validates the metainfo with `appstreamcli` and the desktop entry with `desktop-file-validate`.
 
