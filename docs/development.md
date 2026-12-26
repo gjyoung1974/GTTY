@@ -97,8 +97,9 @@ Locally: `cd build && cpack -G DEB` makes a `.deb`; `packaging/build-appimage.sh
 gtty builds for 64-bit Windows 10 and 11 with MinGW-w64, either in an MSYS2 UCRT64 shell
 or cross-compiled from Linux. It is experimental: nobody has yet transmitted with it, and
 the serial code in particular (FSK keying, PTT) has been run only as far as Wine goes.
-There is no Windows package in a release; the `windows` CI job builds one on every push
-and keeps the `.zip` and the installer as artifacts of the run.
+The `windows` CI job builds a `.zip` and an unsigned installer on every push and keeps
+them as artifacts of the run; a release publishes them when that job passed, and goes
+out without them when it did not.
 
 What differs from Linux and macOS is kept in a few places:
 
