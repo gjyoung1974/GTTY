@@ -8,9 +8,9 @@
 #     before it (merges and commits that change only tests, CI, documentation or
 #     housekeeping left out; the newest 20). Between tags it is marked as a development
 #     release.
-#   * the ten tags before it in its own history, each with its date and a link to its
-#     release page. A tag that HEAD does not descend from is left out: git describe
-#     cannot see it either, and listing it would put a newer release under this one.
+#   * the ten tags before it, each with its date and a link to its release page. A tag
+#     with a higher version than the build's own is left out: it is on a branch that
+#     HEAD does not descend from, and would be a newer release listed under this one.
 # Without git (a source tarball) there is the one entry, pointing at the release page.
 function(gtty_release_notes source_dir)
   set(site "https://github.com/gjyoung1974/GTTY/releases")
@@ -55,16 +55,31 @@ function(gtty_release_notes source_dir)
     string(REPLACE "${open}" "          <li>" items "${items}")
     string(REPLACE "${close}" "</li>" items "${items}")
 
-    execute_process(COMMAND ${git} for-each-ref --merged HEAD --sort=-v:refname --count=11
+    execute_process(COMMAND ${git} for-each-ref --sort=-v:refname
         "--format=    <release version=\"%(refname:lstrip=2)\" date=\"%(creatordate:short)\"><url type=\"details\">${site}/tag/%(refname:lstrip=2)</url></release>"
         "refs/tags/v[0-9]*"
-      OUTPUT_VARIABLE older RESULT_VARIABLE rc OUTPUT_STRIP_TRAILING_WHITESPACE ERROR_QUIET)
+      OUTPUT_VARIABLE all_tags RESULT_VARIABLE rc OUTPUT_STRIP_TRAILING_WHITESPACE ERROR_QUIET)
     if(NOT rc EQUAL 0)
-      set(older "")
+      set(all_tags "")
     endif()
-    if(this_tag)   # it has the entry above, with the description
-      string(REGEX REPLACE "    <release version=\"${this_tag}\"[^\n]*\n?" "" older "${older}")
-    endif()
+    # The ten newest that are not newer than this build. The build's own tag has the
+    # entry above, with the description.
+    string(REPLACE "\n" ";" all_tags "${all_tags}")
+    set(older "")
+    set(count 0)
+    foreach(line IN LISTS all_tags)
+      if(count EQUAL 10)
+        break()
+      endif()
+      if(NOT line MATCHES "version=\"(v([0-9]+(\\.[0-9]+)*)[^\"]*)\"")
+        continue()
+      endif()
+      if(CMAKE_MATCH_1 STREQUAL this_tag OR CMAKE_MATCH_2 VERSION_GREATER GTTY_VERSION_NUMERIC)
+        continue()
+      endif()
+      string(APPEND older "${line}\n")
+      math(EXPR count "${count} + 1")
+    endforeach()
     string(REPLACE "version=\"v" "version=\"" older "${older}")
     string(STRIP "${older}" older)
   endif()
