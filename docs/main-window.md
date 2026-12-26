@@ -91,6 +91,8 @@ Each band remembers where the dial last was, for RTTY, for PSK and for Olivia se
 
 When a contest logger such as TLF drives gtty over XML-RPC, the logger has its own band switching, macros and log entry. The modem-only view hides the band buttons, the macro buttons, the log row and the sidebar, leaving the waterfall, the receive panes, the transmit pane and the control row. It is on by default; turn it off under *Preferences → Station → Modem-only view*, or switch it with **Ctrl+M**, to use gtty's own band buttons, macros and log. The band map and Skimmer sidebar is hidden too; its button in the header bar opens it when you want the Skimmer list, without changing whether it shows in the full view. The F-key macros still work while hidden. The choice is saved with the configuration.
 
+![gtty in the modem-only view: waterfall, XY scope, receive panes, transmit pane and control row](screenshot-modem.png)
+
 ## Macro buttons
 
 Twelve buttons in two rows, tied to **F1–F12**. Click or press the key to run a macro; right-click a button to edit it. See [Macros](macros.md).

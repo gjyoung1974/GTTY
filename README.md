@@ -20,6 +20,10 @@ True FSK keying can be done via an ordinary USB serial adapter, TinyFSKs support
 
 ![gtty in dark mode decoding a 20 m RTTY band: waterfall with the shaded tone window, XY scope, three decoder engine panes over the best-guess vote pane with highlighted callsigns, the Skimmer list of stations found across the passband, band buttons, macros, the log entry row and the version in the status line](docs/screenshot.png)
 
+The modem-only view (**Ctrl+M**) is for when a contest logger such as TLF drives gtty: the band buttons, macros, log row and sidebar are put away.
+
+![gtty in the modem-only view: the waterfall with Skimmer callsigns, XY scope, two decoder engine panes over the best-guess vote pane, the transmit pane and the control row, without the band buttons, macros, log row or sidebar](docs/screenshot-modem.png)
+
 ## What it does
 
 - **Several RTTY decoders in parallel** on the same audio, each in its own pane: two

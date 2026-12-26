@@ -9,6 +9,10 @@ gtty is an amateur radio RTTY terminal for the Linux and macOS desktop. It decod
 
 ![gtty in dark mode decoding a 20 m RTTY band](screenshot.png)
 
+The [modem-only view](main-window.md#modem-only-view), for when a contest logger drives gtty:
+
+![gtty in the modem-only view, without the band buttons, macros, log row or sidebar](screenshot-modem.png)
+
 ## Where to start
 
 | If you want to… | Read |
