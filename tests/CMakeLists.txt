@@ -125,6 +125,13 @@ add_test(NAME version_detection
 add_executable(bench_channel bench_channel.cpp)
 target_link_libraries(bench_channel PRIVATE gttycore)
 
+# A TinyFSK adapter on a pseudo-terminal for gtty to key (tinyfsk_sim.h, which the keyer's
+# test uses too): a bench, not a ctest. See docs/development.md.
+if(NOT WIN32)
+  add_executable(tinyfsk_sim tinyfsk_sim.cpp)
+  target_link_libraries(tinyfsk_sim PRIVATE Threads::Threads)
+endif()
+
 # Cross-compiled for Windows, the tests run under Wine (the toolchain file names it as
 # the emulator), which finds the libraries' DLLs through WINEPATH.
 if(WIN32 AND CMAKE_CROSSCOMPILING AND WIN_SYSROOT)

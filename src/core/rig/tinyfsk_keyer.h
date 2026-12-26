@@ -71,8 +71,11 @@ class TinyFskKeyer {
   }
 
   // Sent to the adapter when it is not transmitting, and only what differs from what it
-  // reports: the firmware writes each change to its EEPROM.
+  // reports: the firmware writes each change to its EEPROM. The same settings again are
+  // not asked about again: the window gives them at the start of every transmission, and
+  // the adapter's answer takes 0.4 s at 9600 baud, with PTT waiting for it.
   void setParams(const RttyParams& p, bool invert) {
+    if (reqBaud_.load() == p.baud && reqInvert_.load() == invert) return;
     reqBaud_.store(p.baud);
     reqInvert_.store(invert);
     paramsVersion_.fetch_add(1);

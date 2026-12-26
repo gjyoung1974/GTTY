@@ -12,7 +12,7 @@ nav_order: 17
 | `src/core` | GUI-independent library: Baudot codec; the RTTY modulator, demodulators, decoder bank and voter; the PSK and Olivia/Contestia modems; both Skimmers; PortAudio engine; Hamlib wrapper, FSK keyer, serial PTT and the radio's decode port; logbook, ADIF, callsign and SCP tools; macros; cluster and callbook clients; WSJT-X UDP, the XML-RPC server and the fldigi method table, the logbook server clients, the spot feed and PSK Reporter; TX/RX orchestration |
 | `src/cli` | `gtty-cli` |
 | `src/gui` | The GTK4/libadwaita application: main window, Preferences dialog, waterfall, XY scope, settings and configurations, the keyring |
-| `tests` | ctest unit tests, one program per area (`tests/CMakeLists.txt` lists them), and `tests/integration`, gtty driven by other programs' own client code |
+| `tests` | ctest unit tests, one program per area (`tests/CMakeLists.txt` lists them), `tests/integration`, gtty driven by other programs' own client code, and two benches: `bench_channel` and `tinyfsk_sim` |
 | `tools` | `bench_rtty.py`, the decoder benchmark on recordings (`tests/bench_channel.cpp` is the one on simulated channels) |
 | `packaging` | Man pages, Debian changelog and copyright, AppImage build script |
 | `data` | Desktop entry, AppStream metainfo, icon |
@@ -189,6 +189,37 @@ build/tests/bench_channel --profiles mid-moderate --snr 0 --seeds 1 --messages 8
 It is not run by `ctest`: it measures, it does not pass or fail. Run it with the same arguments before and after a change to the decoders or the vote.
 
 `gtty-cli channel in.wav out.wav --profile mid-moderate --snr 0` puts any recording through the same channel, for listening, for the waterfall, or to hand the same file to another program and score its output with `tools/bench_rtty.py --score-file`.
+
+## Keying a simulated TinyFSK adapter
+
+`tests/tinyfsk_sim.h` is the TinyFSK 1.1.0 sketch (K0SM) on a pseudo-terminal: its own functions line for line, run on a simulated clock with what the board gives them. That is the UART (a receive buffer of 63 that overflows, bytes in and out at 9600 baud), the half-bit timer, the EEPROM, the boot loader that is deaf for a while after a reset, and the PTT and FSK pins. A receiver on the FSK pin reads the characters back, so a test can ask what a printer would have shown and not only what the adapter was told. `tests/test_tinyfsk_keyer.cpp` runs the keyer and the transmitter against it under `ctest`, with the adapter's clock ten times fast.
+
+`build/tests/tinyfsk_sim` is the same adapter at its real speed, for `gtty-cli` or the window to key (the reset when the port is opened has been tried on Linux only):
+
+```
+build/tests/tinyfsk_sim --link /tmp/tinyfsk --wav keyed.wav
+build/src/cli/gtty-cli tinyfsk /tmp/tinyfsk --text "RYRY DE N0CALL 599 001 K"
+build/src/cli/gtty-cli decode keyed.wav          # after Ctrl-C in the simulator
+```
+
+In the window: **Preferences > Transmit**, method **TinyFSK (serial)**, and the port as **FSK serial device**. Nothing is transmitted: there is no radio on the other end. For each transmission it prints the time, the codes keyed, the characters the sketch took and the characters the receiver printed from the pin:
+
+```
+[    2.475] PTT on
+[    8.395] PTT off after 5.920 s: 35 codes (7 shifts, 0 idles); lead 150.0 ms, first start bit 0.75 bits, shortest stop 1.24 bits
+    took     "RYRY DE N0CALL 599 001 001 K"
+    printed  "RYRY DE N0CALL 599 001 001 K"
+```
+
+- `--wav FILE` writes the FSK pin as AFSK audio (mark 2125 Hz, space 2295 Hz; `--mark`, `--shift`), which `gtty-cli decode` and other programs read. The pauses between transmissions are cut to half a second.
+- `--radio-mark-low` is a radio that takes LOW as mark, for **Invert FSK polarity**. Without it, text keyed with the polarity inverted prints as garbage, as it would on the air.
+- `--eeprom FILE` keeps the speed and polarity between runs, as the adapter's EEPROM does.
+- The board resets each time the port is opened and spends `--boot-ms` (1500) in its boot loader; `--no-reset` is a board with that disabled. `--silent` is an adapter that writes nothing back, and `--at-once` delivers what is written to its serial buffer with no 9600 baud in between.
+- `--codes` prints every Baudot code as it is keyed, and `--speedup N` runs the adapter's clock faster.
+
+Two things in its output are the firmware's and not gtty's. The first start bit of a transmission is between half a bit and one bit long, because the sketch's timer runs on through the 150 ms it waits after keying PTT; a receiver that times from the start bit's edge sees it as a short stop after the first code. And PTT drops as the last stop bit ends: the sketch's 25 ms tail comes after it has let go.
+
+What the simulator does not have: the levels and edges of real pins, a USB serial chip's buffering, and what an AVR does when the sketch writes outside its arrays. The send buffer's counter is one byte, so 256 characters waiting in the adapter lose all of them; the simulator counts that, and the keyer never has more than 32 waiting.
 
 ## Architecture
 

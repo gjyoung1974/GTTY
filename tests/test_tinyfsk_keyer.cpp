@@ -1,8 +1,8 @@
-// The TinyFSK keyer and the transmitter's TinyFSK method against the firmware's serial side
-// on a pseudo-terminal (tinyfsk_sim.h): what the adapter was told and what it sent, with
-// its serial buffer, its pauses and its boot loader as the firmware has them. No adapter,
-// no rig and no radio: the levels on its pins, a real USB serial chip and the reset through
-// DTR are not covered here.
+// The TinyFSK keyer and the transmitter's TinyFSK method against the TinyFSK 1.1.0 sketch
+// on a pseudo-terminal (tinyfsk_sim.h): what the adapter was told, what it keyed on its FSK
+// pin and what a receiver on that pin printed, with its serial buffer, its timer, its
+// pauses and its boot loader as the firmware has them. No adapter, no rig and no radio: the
+// levels on its pins and a real USB serial chip are not covered here.
 #include <chrono>
 #include <mutex>
 #include <string>
@@ -88,17 +88,39 @@ void keyerTests() {
     CHECK(!s.markHigh);
     CHECK_EQ(s.eepromWrites, 2);
     CHECK_EQ(s.keyed, 0);
-    // The same settings again are not written to its EEPROM again; a change is.
+    // The same settings again are not written to its EEPROM again, and the adapter is not
+    // asked for them again (the window gives them before every transmission, and PTT
+    // would wait for the answer); a change is.
     RttyParams p;
     p.baud = 75;
+    int asked = r.sim.seen().commands;
     r.keyer.setParams(p, true);
     sleepMs(300);
     CHECK_EQ(r.sim.seen().eepromWrites, 2);
+    CHECK_EQ(r.sim.seen().commands, asked);
     p.baud = 50;
     r.keyer.setParams(p, true);
     CHECK(waitFor([&] { return r.sim.seen().baud == 50.0; }, 3000));
     CHECK_EQ(r.sim.seen().eepromWrites, 3);
     CHECK(r.keyer.takeError().empty());
+  }
+
+  // Polarity: with mark as LOW, a radio that takes LOW as mark prints the text, and one
+  // that takes HIGH as mark does not.
+  for (bool radioMarkHigh : {false, true}) {
+    TinyFskSim::Options o;
+    o.radioMarkHigh = radioMarkHigh;
+    Rig r(o, 50, true);
+    const std::string text = "RY 599 K";
+    r.keyer.start();
+    r.send(text);
+    r.keyer.stop();
+    CHECK(r.done(15000));
+    auto s = r.sim.seen();
+    CHECK(!s.markHigh);
+    CHECK_EQ(s.baud, 50.0);
+    CHECK_EQ(s.text, text);
+    CHECK((s.decoded == text) == !radioMarkHigh);
   }
 
   // A contest exchange, with the shifts the adapter adds: the keyer is not done until the
@@ -122,11 +144,25 @@ void keyerTests() {
     CHECK_EQ(r.echoed(), text);
     CHECK_EQ(s.overflows, 0);
     CHECK_EQ(s.aborts, 0);
+    // On the FSK pin: every code framed, and the text printed by a receiver that unshifts
+    // on space and by one that does not.
+    CHECK_EQ(s.decoded, text);
+    CHECK_EQ(s.decodedUsos, text);
+    CHECK_EQ(s.rxCodes, s.codes);
+    CHECK_EQ(s.framingErrors, 0);
+    CHECK_EQ(s.cutShort, 0);
+    CHECK(s.leadMs >= 150 && s.leadMs < 175);   // the firmware's PTT lead
+    // The firmware's first start bit is short by up to half a bit (its timer does not
+    // wait for PTT); a stop bit is never under one bit for it.
+    CHECK(s.minStartBits > 0.5 && s.minStopBits >= 1.0);
   }
 
-  // A message longer than the adapter's serial buffer and than its send buffer's counter.
+  // A message longer than the adapter's serial buffer and than its send buffer's counter,
+  // every byte of it reaching the adapter the moment it is written.
   {
-    Rig r;
+    TinyFskSim::Options o;
+    o.wireBaud = 0;
+    Rig r(o);
     const std::string text = longText(600);
     r.keyer.start();
     r.send(text);
@@ -136,8 +172,11 @@ void keyerTests() {
     CHECK(!s.ptt);
     CHECK_EQ(s.overflows, 0);
     CHECK(s.text == text);
+    CHECK(s.decoded == text);
     CHECK(r.echoed() == text);
     CHECK_EQ(s.keyed, 1);
+    CHECK_EQ(s.bufferWraps, 0);
+    CHECK_EQ(s.framingErrors, 0);
   }
 
   // Characters that are commands to the adapter do not reach it as commands.
@@ -149,6 +188,7 @@ void keyerTests() {
     CHECK(r.done(15000));
     auto s = r.sim.seen();
     CHECK_EQ(s.text, std::string("TNX ) 73 ?1 (OK)"));
+    CHECK_EQ(s.decoded, s.text);
     CHECK(s.markHigh);
     CHECK_EQ(s.eepromWrites, 0);
     CHECK_EQ(s.keyed, 1);
@@ -241,6 +281,7 @@ void keyerTests() {
     r.keyer.stop();
     CHECK(r.done(15000));
     CHECK_EQ(r.sim.seen().text, std::string("ONE TWO"));
+    CHECK_EQ(r.sim.seen().decoded, std::string("ONE TWO"));
     CHECK(!r.sim.seen().ptt);
   }
 
@@ -259,6 +300,7 @@ void keyerTests() {
     CHECK(waitFor([&] { return !r.sim.seen().ptt; }, 400));
     auto s = r.sim.seen();
     CHECK_EQ(s.text, text);
+    CHECK_EQ(s.decoded, text);
     CHECK_EQ(r.echoed(), text);
     CHECK_EQ(s.overflows, 0);
   }
@@ -342,6 +384,8 @@ void transmitterTests() {
     CHECK(b.runOut(20000));
     auto s = b.sim.seen();
     CHECK_EQ(s.text, std::string("CQ DE N0CALL (?)\r\n"));
+    CHECK_EQ(s.decoded, s.text);
+    CHECK_EQ(s.decodedUsos, s.text);
     CHECK_EQ(b.echo, s.text);
     CHECK(!s.ptt);
     CHECK(!b.adapterKeyedAtRx);
