@@ -13,7 +13,7 @@ nav_order: 17
 | `src/cli` | `gtty-cli` |
 | `src/gui` | The GTK4/libadwaita application: main window, Preferences dialog, waterfall, XY scope, settings and configurations, the keyring |
 | `tests` | ctest unit tests, one program per area (`tests/CMakeLists.txt` lists them), `tests/integration`, gtty driven by other programs' own client code, and two benches: `bench_channel` and `tinyfsk_sim` |
-| `tools` | `bench_rtty.py`, the decoder benchmark on recordings (`tests/bench_channel.cpp` is the one on simulated channels) |
+| `tools` | `bench_rtty.py`, the decoder benchmark on recordings, and `bench_reference.py`, a second opinion on the same recordings from a reference program (`tests/bench_channel.cpp` is the one on simulated channels) |
 | `packaging` | Man pages, Debian changelog and copyright, AppImage build script |
 | `data` | Desktop entry, AppStream metainfo, icon |
 | `docs` | This manual and the architecture notes |
@@ -168,6 +168,26 @@ A source tarball made by `git archive` or downloaded from GitHub carries its ver
 8. **Know the scorer.** It reports two figures. **CER** is the edit distance (substitutions, deletions, insertions) between everything the decoder printed and the whole transmission, over the transmission's length; it needs `--lines`, and what is printed before the first line and after the last is not counted. **printed** scores line by line and only the lines the decoder printed at all, so a decoder that prints nothing in a fade loses nothing there: use it to compare with measurements made before December 2026, not to rank decoders. Short recordings are dominated by the lock-up at the start; use at least a few minutes.
 
 The scorer can also score another program's output: `tools/bench_rtty.py --score-file mmtty.txt --ref "<beacon text>" --lines N`.
+
+## A second opinion on the same recordings
+
+An error rate means little without an established decoder's on the same audio. `tools/bench_reference.py` plays the recordings into fldigi, which is what an RTTY operator on Linux is most likely to have, and scores what its receive pane holds with the same two figures:
+
+```
+python3 tools/bench_reference.py --out /tmp/reference-text      # the built-in list
+python3 tools/bench_reference.py --file rec.wav --mark 2125 --shift 170 \
+    --ref "THE QUICK BROWN FOX ... DE W6IWI" --lines 54
+```
+
+It is a yardstick for work on gtty's decoders, not a ranking of programs. fldigi runs here on a handful of recordings with settings nobody tuned for them, and it is a general-purpose program that does a great deal more than RTTY; gtty also speaks its XML-RPC and reads its macro tags, and owes it both. Keep that in mind before quoting a figure anywhere.
+
+Each recording gets an instance of its own, with an empty configuration directory (yours in `~/.fldigi` is not read or written), on an Xvfb display, listening to a temporary PulseAudio / PipeWire null sink that `paplay` plays the recording into. The receive text is read over XML-RPC and saved under `--out`. It runs in real time: the recordings play side by side, so the built-in list takes as long as its longest recording, 39 minutes. I/Q recordings are left out.
+
+The program runs with its defaults and the squelch off. `--squelch LEVEL`, `--no-afc` and `--set KEY=VALUE` (any entry of `fldigi_def.xml`, `RTTYBW=90` for one) change that; say which were used with any figure. gtty's default tone pair has space above mark and fldigi's the other way round, so the script turns **Rv** on for it.
+
+It needs fldigi built with PulseAudio (`--program` or `$BENCH_PROGRAM` if it is not on the path), `pactl`, `paplay`, `sox` for `--limit` and `--start`, and Xvfb. Without root, `apt-get download xvfb && dpkg -x xvfb_*.deb ~/.cache/gtty/xvfb` puts Xvfb where the script looks. `--show` uses the desktop instead and opens a window for each recording.
+
+Recordings are looked for under the source tree (`resources/`, not in git) and then in the directory `$GTTY_RECORDINGS` names; `bench_rtty.py` does the same.
 
 ## Measuring the decoders on a simulated HF channel
 
