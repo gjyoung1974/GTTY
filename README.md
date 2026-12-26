@@ -10,11 +10,13 @@ A Windows build exists and is experimental: see [Windows](#windows-experimental)
 **User manual: <https://github.com/gjyoung1974/GTTY/wiki>** (source in [`docs/`](docs/index.md), also reachable from Help in the application menu or **Ctrl+F1**).
 
 ## Why another RTTY Terminal?  
-I (WA8Q) wanted to get into RTTY, & I live in Linux. The field here is thin! fldigi is excellent and covers dozens of modes, but as a general-purpose multimode program its RTTY workflow is a compromise, and its GTK 2 interface is showing its age. The programs RTTY contesters actually reach for, MMTTY, 2Tone and Gritty, are Windows only, and running them under Wine with a sound card and a serial port is not something I wanted to depend on.
+I wanted to get into RTTY, & I live in Linux. The choices are limited! Fldigi is excellent suide and covers dozens of modes, but as a general-purpose multimode program its RTTY workflow is a compromise, and its GTK 2 interface is showing its age. The programs RTTY contesters actually reach for, MMTTY, 2Tone and Gritty, are Windows only, and running them under Wine with a sound card and a serial port is not something I wanted to depend on.
 
-gtty is the program I wanted: a single mode on a current Linux desktop. It implements GTK4/libadwaita interface that looks like 2026, includes dark mode; a contest-style layout with band buttons, macros and the log row always in view; a demodulator written from the published MMTTY design rather than a port of someone else's code. I'm working with the ideas that make the Windows tools good: several decoders running in parallel each with a vote on their output, a "Gritty-style" correlator, & a skimmer that decodes the whole passband at once. 
+gtty implements GTK4/libadwaita interface that looks/feels modern.  It includes dark mode; a contest-style layout with band buttons, macros and the log row always in view (off by default); a new demodulator written from the published MMTTY design rather than a port of someone else's code. 
 
-True FSK keying can be done via an ordinary USB serial adapter, supports Hamlib rig control, & GridTracker and XML-RPC logger integration.  A terminal that does not fit into the rest of the station likely won't get used.
+I'm working with the ideas that make the Windows tools great: several decoders run in parallel each with a vote on their output, a "Gritty-style" correlator, & a skimmer that decodes the whole pass-band at once. 
+
+True FSK keying can be done via an ordinary USB serial adapter, TinyFSKs support has been added,  it supports Hamlib rig control, & GridTracker and XML-RPC logger integration.  Integration was important: a terminal that does not fit into the rest of the station likely won't get used.
 
 ![gtty in dark mode decoding a 20 m RTTY band: waterfall with the shaded tone window, XY scope, three decoder engine panes over the best-guess vote pane with highlighted callsigns, the Skimmer list of stations found across the passband, band buttons, macros, the log entry row and the version in the status line](docs/screenshot.png)
 
