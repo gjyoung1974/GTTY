@@ -208,8 +208,9 @@ class Run:
             f.write(self.text)
         label = "reference"
         if self.ref:
-            rate, n = br.cer(self.text, self.ref)
-            whole = f"CER {br.cer_whole(self.text, self.ref, self.count)*100:6.2f}%" if self.count else "CER    n/a "
+            text = br.same_alphabet(self.text, self.ref)   # the file keeps what was printed
+            rate, n = br.cer(text, self.ref)
+            whole = f"CER {br.cer_whole(text, self.ref, self.count)*100:6.2f}%" if self.count else "CER    n/a "
             score = f"{whole}  printed {rate*100:6.2f}%  lines {n:4d}"
         else:
             score = f"CER    n/a   printed    n/a   lines {len(self.text.splitlines()):4d}"
