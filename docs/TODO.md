@@ -256,8 +256,8 @@ Written on 2026-12-05. What is ticked has run on GitHub's runners (#85).
 - [x] `test_secret_store` runs in CI, in the `test` job's D-Bus session with a
       `gnome-keyring-daemon` unlocked for it and an empty data directory, and
       fails the job if it reports "skipped".
-- [ ] **macOS Intel**: no `.dmg` is built (arm64 only), and the x86_64 build
-      and test job runs only on a manual workflow run. Left as it is.
+- [ ] **macOS Intel**: not built or tested in CI, and no `.dmg` is built
+      (arm64 only). Left as it is.
 - [ ] **macOS signing and notarization**: the app is unsigned, so the first
       launch needs Control-click, Open, or `xattr`. Needs an Apple Developer
       ID and its certificate as repository secrets.
