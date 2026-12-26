@@ -17,8 +17,12 @@
 # Sources, first that answers:
 #   1. GTTY_VERSION_OVERRIDE (a -D option or an environment variable), for packagers
 #   2. git describe, when the source directory is a git checkout
-#   3. .git_archival.txt, which git fills in for "git archive" and GitHub source tarballs
-#   4. GITHUB_REF_NAME / GITHUB_SHA, for CI jobs that got the sources without git
+#   3. GITHUB_REF_NAME, in a CI job for a version tag that got the sources without git.
+#      It goes before the archive's own description: GitHub can hand such a job an
+#      archive of the commit made before the tag existed, which says "v0.6.3-5-g…" for
+#      the commit that is v0.6.4 (two packages of the v0.6.4 release were named so).
+#   4. .git_archival.txt, which git fills in for "git archive" and GitHub source tarballs
+#   5. GITHUB_SHA, for CI jobs that got the sources without git
 function(gtty_detect_version source_dir)
   set(describe "")
   set(date_iso "")
@@ -47,6 +51,10 @@ function(gtty_detect_version source_dir)
     execute_process(COMMAND ${git} log -1 --format=%cD
       OUTPUT_VARIABLE date_rfc RESULT_VARIABLE rc OUTPUT_STRIP_TRAILING_WHITESPACE ERROR_QUIET)
   elseif(EXISTS "${source_dir}/.git_archival.txt")
+    if(describe STREQUAL "" AND "$ENV{GITHUB_REF_TYPE}" STREQUAL "tag"
+       AND "$ENV{GITHUB_REF_NAME}" MATCHES "^v[0-9]+\\.[0-9]+\\.[0-9]+$")
+      set(describe "$ENV{GITHUB_REF_NAME}")
+    endif()
     file(STRINGS "${source_dir}/.git_archival.txt" lines)
     foreach(line IN LISTS lines)
       if(line MATCHES "\\$Format")   # not an archive: git did not fill the file in

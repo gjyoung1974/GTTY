@@ -555,12 +555,19 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           path: dist
+      - name: The Windows packages are where the release looks for them
+        # The artifact keeps the folders of what was uploaded (build-win/ here, since
+        # the picture beside it is one level up). When the artifact is there, a pattern
+        # that matches nothing is a mistake in this file, not a failed Windows build.
+        run: |
+          [ -d dist/gtty-windows-x64 ] || { echo "no Windows artifact: the windows job failed"; exit 0; }
+          ls -l dist/gtty-windows-x64/build-win/*.zip dist/gtty-windows-x64/build-win/*-setup.exe
       - uses: softprops/action-gh-release@v2
         with:
           files: |
             dist/gtty-deb-*/*.deb
             dist/gtty-appimage-*/*.AppImage
             dist/gtty-macos-*/*.dmg
-            dist/gtty-windows-x64/*.zip
-            dist/gtty-windows-x64/*-setup.exe
+            dist/gtty-windows-x64/build-win/*.zip
+            dist/gtty-windows-x64/build-win/*-setup.exe
           generate_release_notes: true
