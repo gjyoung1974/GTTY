@@ -10,9 +10,5 @@ bool TinyFskKeyer::open(const std::string&, const RttyParams&, bool, std::string
 }
 
 void TinyFskKeyer::close() {}
-void TinyFskKeyer::setParams(const RttyParams&, bool) {}
-void TinyFskKeyer::start() {}
-void TinyFskKeyer::stop() {}
-void TinyFskKeyer::abort() {}
 
 }  // namespace gtty

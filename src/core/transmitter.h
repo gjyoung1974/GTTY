@@ -1,5 +1,5 @@
 // TX pipeline: text -> Baudot codes -> one of several keying back ends
-// (AFSK audio, FSK via UART / DTR / RTS, or the rig's own CAT text keyer),
+// (AFSK audio, FSK via UART / DTR / RTS, the rig's own CAT text keyer, or a TinyFSK adapter),
 // with PTT sequencing through Hamlib. In PSK and Olivia the text goes out as audio
 // (Varicode on a carrier, or Olivia's tones), whatever keying method RTTY uses.
 #pragma once
@@ -26,9 +26,8 @@
 #include "core/rtty_params.h"
 
 namespace gtty {
+
 class TinyFskKeyer;
-}
-namespace gtty {
 
 struct TxConfig {
   enum class Method { Afsk, FskUart, FskDtr, FskRts, CatText, TinyFsk };
@@ -127,6 +126,8 @@ class Transmitter : private TxSource {
   void echoCode(uint8_t code);
   void pumpCatText();
   bool keyedCwId() const;        // CW ID goes out by keying PTT (non-AFSK methods)
+  bool cwIdPossible() const;
+  bool tinyFskReady();           // the TinyFSK adapter can send, or a message says why not
   bool psk() const { return isPsk(mode_); }
   bool audio() const { return isAudioMode(mode_); }   // PSK or Olivia
   // The modulator of the audio mode in use.
@@ -152,7 +153,7 @@ class Transmitter : private TxSource {
   std::string activeTxMode_;              // the rig mode this transmission selected, to undo it
   CwTone cw_;
   FskKeyer keyer_;
-  gtty::TinyFskKeyer* tinyfsk_ = nullptr;
+  std::unique_ptr<TinyFskKeyer> tinyfsk_;   // the TinyFSK method's adapter, while its port is open
   BaudotEncoder encoder_;
   BaudotDecoder echoDecoder_;
   std::atomic<bool> txOn_{false};
@@ -176,8 +177,7 @@ class Transmitter : private TxSource {
   bool rigQuit_ = false;                  // rigMu_
   std::chrono::steady_clock::time_point txStart_;
   std::chrono::steady_clock::time_point lastTxActivity_;
-  std::chrono::steady_clock::time_point drainedAt_{};
-  std::chrono::steady_clock::time_point tinyfskBusyUntil_{};  // when the queue was first seen empty while stopping
+  std::chrono::steady_clock::time_point drainedAt_{};  // when the queue was first seen empty while stopping
 
   mutable std::mutex catMu_;
   std::string catPending_;

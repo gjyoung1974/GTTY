@@ -72,7 +72,6 @@ void MainWindow::sendPendingTxText(bool flushAll) {
     b = a;
     gtk_text_iter_forward_chars(&b, static_cast<int>(g_utf8_strlen(pending.c_str(), -1)));
   }
-  txSentAny_ = true;
   tx_.sendText(pending);
   gtk_text_buffer_apply_tag(txBuf_, txSentTag_, &a, &b);
   gtk_text_buffer_move_mark(txBuf_, txSentMark_, &b);
