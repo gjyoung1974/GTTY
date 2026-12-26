@@ -478,7 +478,103 @@ int cmdRig(const Opts& o) {
 
 }  // namespace
 
+#include "core/rig/tinyfsk_keyer.h"
+#include <chrono>
+#include <cstring>
+#include <iostream>
+#include <string>
+#include <thread>
+
+namespace {
+
+const char* const kTinyFskUsage =
+    "usage: gtty-cli tinyfsk <dev> --text STR [--baud 45|50|75] [--invert] [--abort]\n";
+
+// Keys the transmitter the adapter is wired to: the text is asked for, never made up.
+int gtty_run_tinyfsk_cli(int argc, char **argv) {
+  if (argc < 3) {
+    std::cerr << kTinyFskUsage;
+    return 1;
+  }
+  std::string dev = argv[2];
+  std::string text;
+  double baud = 45.45;
+  bool invert = false;
+  bool do_abort = false;
+
+  for (int i = 3; i < argc; ++i) {
+    std::string a = argv[i];
+    if (a == "--text" && i + 1 < argc) text = argv[++i];
+    else if (a == "--baud" && i + 1 < argc) {
+      std::string v = argv[++i];
+      if (v == "45" || v == "45.45") baud = 45.45;
+      else if (v == "50") baud = 50;
+      else if (v == "75") baud = 75;
+      else {
+        std::cerr << "tinyfsk: --baud " << v << ": the adapter sends at 45 (45.45), 50 or 75 baud\n";
+        return 1;
+      }
+    }
+    else if (a == "--invert") invert = true;
+    else if (a == "--abort") do_abort = true;
+    else {
+      std::cerr << "tinyfsk: unknown option " << a << "\n" << kTinyFskUsage;
+      return 1;
+    }
+  }
+  text = gtty::tinyFskText(text);
+  if (text.empty()) {
+    std::cerr << "tinyfsk: --text is needed: this transmits\n" << kTinyFskUsage;
+    return 1;
+  }
+
+  gtty::RttyParams params;
+  params.baud = baud;
+
+  gtty::TinyFskKeyer keyer;
+  std::string err;
+  if (!keyer.open(dev, params, invert, err)) {
+    std::cerr << "TinyFskKeyer::open failed: " << err << "\n";
+    return 1;
+  }
+  auto report = [&keyer] {
+    std::string e = keyer.takeError();
+    if (!e.empty()) std::cerr << e << "\n";
+  };
+  // An adapter that resets when its port is opened takes a few seconds to start.
+  while (!keyer.ready()) std::this_thread::sleep_for(std::chrono::milliseconds(50));
+  report();
+  if (keyer.failed()) return 1;
+
+  size_t queued = 0;
+  for (char ch : text) {
+    if (keyer.sendChar(ch)) ++queued;
+  }
+  std::cout << "queued " << queued << " / " << text.size() << " characters\n";
+  keyer.start();
+
+  if (do_abort) {
+    std::this_thread::sleep_for(std::chrono::milliseconds(1500));
+    keyer.abort();
+    std::cout << "sent abort\n";
+  } else {
+    keyer.stop();
+  }
+
+  while (!keyer.failed() && (keyer.pending() > 0 || keyer.busy())) {
+    std::this_thread::sleep_for(std::chrono::milliseconds(50));
+  }
+  report();
+  bool ok = !keyer.failed();
+  keyer.close();
+  return ok ? 0 : 1;
+}
+
+} // namespace
+
 int main(int argc, char** argv) {
+  if (argc >= 2 && std::string(argv[1]) == "tinyfsk") return gtty_run_tinyfsk_cli(argc, argv);
+
   if (argc > 1 && (std::string(argv[1]) == "--version" || std::string(argv[1]) == "version")) {
     std::cout << "gtty-cli " << gtty::version() << "\n";
     return 0;
@@ -489,7 +585,7 @@ int main(int argc, char** argv) {
     return 2;
   }
   if (o.positional.empty()) {
-    std::cerr << "usage: gtty-cli encode|decode|listen|record|channel|devices|rigs|rig [options] | --version\n";
+    std::cerr << "usage: gtty-cli encode|decode|listen|record|channel|devices|rigs|rig|tinyfsk [options] | --version\n";
     return 2;
   }
   const std::string& cmd = o.positional[0];

@@ -178,6 +178,11 @@ void MainWindow::openRadioDecoder() {
     toast("Radio decoder: " + dev + " is the UART FSK port and cannot be read as well; key FSK on DTR or RTS to share it");
     return;
   }
+  // The TinyFSK adapter is written to and read at its own speed.
+  if (settings_.tx.method == TxConfig::Method::TinyFsk && settings_.tx.fskDevice == dev) {
+    toast("Radio decoder: " + dev + " is the TinyFSK adapter's port and cannot be read as well");
+    return;
+  }
   if (settings_.rig.enabled && settings_.rig.device == dev) {
     toast("Radio decoder: " + dev + " is the rig control port; the radio prints its decoder on another one");
     return;

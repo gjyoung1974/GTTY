@@ -2,7 +2,7 @@ set(GTTY_CORE_TESTS test_baudot test_modem test_ml test_macros test_callsign tes
 # The serial ports are tried on pseudo-terminals and on a made-up /dev, which Windows
 # does not have: its serial code (src/core/rig/*_win.cpp) has no tests yet.
 if(NOT WIN32)
-  list(APPEND GTTY_CORE_TESTS test_ptt test_rig_decode_port test_serial_ports test_fsk_keyer)
+  list(APPEND GTTY_CORE_TESTS test_ptt test_rig_decode_port test_serial_ports test_fsk_keyer test_tinyfsk_keyer)
 endif()
 foreach(t ${GTTY_CORE_TESTS})
   add_executable(${t} ${t}.cpp)
@@ -124,6 +124,13 @@ add_test(NAME version_detection
 # Decoder error rates on simulated HF channels: a measurement, not a ctest. See docs/development.md.
 add_executable(bench_channel bench_channel.cpp)
 target_link_libraries(bench_channel PRIVATE gttycore)
+
+# A TinyFSK adapter on a pseudo-terminal for gtty to key (tinyfsk_sim.h, which the keyer's
+# test uses too): a bench, not a ctest. See docs/development.md.
+if(NOT WIN32)
+  add_executable(tinyfsk_sim tinyfsk_sim.cpp)
+  target_link_libraries(tinyfsk_sim PRIVATE Threads::Threads)
+endif()
 
 # Cross-compiled for Windows, the tests run under Wine (the toolchain file names it as
 # the emulator), which finds the libraries' DLLs through WINEPATH.
