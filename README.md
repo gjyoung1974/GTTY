@@ -1,4 +1,4 @@
-# GTTY: amateur radio RTTY modem/terminal         
+# GTTY: amateur radio RTTY / PSK modem/terminal         
 ### for Mac And PC (macOS™, Linux, and experimentally on Windows™)
 
 gtty is a GTK4/libadwaita RTTY terminal with a modern contest-style feature set.
