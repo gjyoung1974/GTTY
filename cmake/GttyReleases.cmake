@@ -8,7 +8,9 @@
 #     before it (merges and commits that change only tests, CI, documentation or
 #     housekeeping left out; the newest 20). Between tags it is marked as a development
 #     release.
-#   * the ten tags before it, each with its date and a link to its release page.
+#   * the ten tags before it in its own history, each with its date and a link to its
+#     release page. A tag that HEAD does not descend from is left out: git describe
+#     cannot see it either, and listing it would put a newer release under this one.
 # Without git (a source tarball) there is the one entry, pointing at the release page.
 function(gtty_release_notes source_dir)
   set(site "https://github.com/gjyoung1974/GTTY/releases")
@@ -53,7 +55,7 @@ function(gtty_release_notes source_dir)
     string(REPLACE "${open}" "          <li>" items "${items}")
     string(REPLACE "${close}" "</li>" items "${items}")
 
-    execute_process(COMMAND ${git} for-each-ref --sort=-v:refname --count=11
+    execute_process(COMMAND ${git} for-each-ref --merged HEAD --sort=-v:refname --count=11
         "--format=    <release version=\"%(refname:lstrip=2)\" date=\"%(creatordate:short)\"><url type=\"details\">${site}/tag/%(refname:lstrip=2)</url></release>"
         "refs/tags/v[0-9]*"
       OUTPUT_VARIABLE older RESULT_VARIABLE rc OUTPUT_STRIP_TRAILING_WHITESPACE ERROR_QUIET)
