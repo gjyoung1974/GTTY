@@ -440,10 +440,11 @@ jobs:
           name: gtty-macos-${{ matrix.arch }}
           path: gtty-*.dmg
 
-  # Experimental, and not part of a release: nothing waits for this job, and its failing
-  # does not fail the run. It is the only place the Windows build runs on Windows (it is
-  # developed by cross-compiling from Linux and running under Wine: see
-  # docs/development.md), so what it uploads is also what there is to hand to a tester.
+  # Experimental: its failing does not fail the run, and does not hold back a release.
+  # The release job waits for it and publishes its .zip and installer when every step
+  # here passed; when one failed, the release goes out without a Windows package. It is
+  # the only place the Windows build runs on Windows (it is developed by cross-compiling
+  # from Linux and running under Wine: see docs/development.md).
   windows:
     name: Build, test and package (Windows x86_64, experimental)
     runs-on: windows-latest
@@ -523,10 +524,19 @@ jobs:
           if (-not (Test-Path "$env:ProgramData\Microsoft\Windows\Start Menu\Programs\gtty.lnk")) { throw "no Start menu entry" }
           Start-Process -Wait -FilePath "$dir\uninstall.exe" -ArgumentList '/S', "_?=$dir"
           if (Test-Path "$dir\gtty.exe") { throw "the uninstaller left gtty.exe" }
+      # Two names, so that the release takes the packages of a passing job only: what a
+      # failed job built is kept for looking at, under a name the release does not read.
       - uses: actions/upload-artifact@v4
-        if: always()
         with:
-          name: gtty-windows-x64-experimental
+          name: gtty-windows-x64
+          path: |
+            build-win/gtty-*-windows-x64.zip
+            build-win/gtty-*-windows-x64-setup.exe
+            gtty-windows.png
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: gtty-windows-x64-failed
           path: |
             build-win/gtty-*-windows-x64.zip
             build-win/gtty-*-windows-x64-setup.exe
@@ -535,7 +545,9 @@ jobs:
   release:
     name: Publish release assets
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: [test, deb, appimage, appimage-riscv64, macos-app]
+    # windows has continue-on-error, so its failing does not stop this job: there is
+    # then no gtty-windows-x64 artifact, and the release has no Windows files.
+    needs: [test, deb, appimage, appimage-riscv64, macos-app, windows]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -549,4 +561,6 @@ jobs:
             dist/gtty-deb-*/*.deb
             dist/gtty-appimage-*/*.AppImage
             dist/gtty-macos-*/*.dmg
+            dist/gtty-windows-x64/*.zip
+            dist/gtty-windows-x64/*-setup.exe
           generate_release_notes: true

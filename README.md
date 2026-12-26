@@ -58,7 +58,8 @@ The modem-only view (**Ctrl+M**) is for when a contest logger such as Not1MM or 
 
 Packages are attached to each [release](https://github.com/gjyoung1974/GTTY/releases):
 `.deb` for Debian 13 and Ubuntu 24.04, 25.04 and 25.10 (amd64 and arm64), AppImages for
-x86_64, aarch64 and riscv64, and a `.dmg` for macOS on Apple silicon.
+x86_64, aarch64 and riscv64, a `.dmg` for macOS on Apple silicon, and an experimental
+`.zip` and installer for 64-bit Windows.
 [Installation](docs/installation.md) has the details for each, the serial-port and
 audio permissions, and the macOS notes.
 
@@ -89,8 +90,9 @@ cross-compiled from Linux). This port is experimental:
 
 - The Windows version is highly experimental. It has not been field tested at all.  
   The serial code (FSK keying, PTT) has only been tried under Wine on Linux.
-- No release carries a Windows package. The `windows` CI job builds a `.zip` and an
-  unsigned installer on every push and keeps them as artifacts of the run.
+- Releases carry a `.zip` (unpack and run `gtty.exe`) and an installer. Neither is
+  signed, so Windows SmartScreen warns before running them. A release whose Windows
+  build failed in CI has no Windows files.
 - Expect rough edges, and please report what you find.
 
 [Development](docs/development.md#windows-experimental) has the build steps.
