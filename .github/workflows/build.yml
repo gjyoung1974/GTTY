@@ -490,6 +490,12 @@ jobs:
           key: hamlib-win-ucrt64-${{ hashFiles('packaging/build-win-hamlib.sh') }}-v1
       - name: Hamlib (MSYS2 has no package of it)
         run: HAMLIB_STAGE="$PWD/hamlib-win" packaging/build-win-hamlib.sh
+      - name: What git says has changed
+        # The version is taken from git describe, which adds "dirty" when a tracked file
+        # differs from the commit: this shows which, and with what line endings.
+        run: |
+          git -c safe.directory='*' status --short --untracked-files=no | head -20
+          git -c safe.directory='*' ls-files --eol | awk '{print $1, $2}' | sort | uniq -c
       - name: Configure
         run: cmake -S . -B build-win -G Ninja -DCMAKE_BUILD_TYPE=Release
       - name: Build
