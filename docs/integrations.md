@@ -61,7 +61,7 @@ Loggers that drive fldigi can drive gtty. Tick **Enable XML-RPC server** and set
 Then point the logger's fldigi settings at `127.0.0.1:7362`:
 
 - **CQRLOG**: *Preferences → fldigi/wsjtx interface*: tick *Use XmlRpc*, address 127.0.0.1, port 7362, and take frequency and mode from fldigi. Then choose *Remote mode for fldigi* in the New QSO window's menu. Every few seconds CQRLOG copies gtty's log row (call, name, reports, locator, QTH), the frequency and the mode into its New QSO window; when you save the QSO there it clears gtty's log row.
-- **Not1MM**: the F-key messages go out through gtty; see `tests/integration/test_not1mm.py` for the pairing that is tested.
+- **Not1MM**: nothing to set, it always uses `127.0.0.1:7362`. The F-key messages go out through gtty. See [Using gtty with Not1MM](#using-gtty-with-not1mm) below.
 - **TLF**: add `FLDIGI` and `RTTYMODE` to `logcfg.dat`. TLF reads the receive text, sends its messages through gtty and keys TX and RX. See [Using gtty with TLF](#using-gtty-with-tlf) below.
 
 Several programs can use the server at the same time, for example a contest logger and CQRLOG.
@@ -177,6 +177,123 @@ As in fldigi, `^r` in text given to `text.add_tx` is not transmitted: it returns
 Strings are returned as fldigi returns them, without a `<string>` element inside `<value>`: CQRLOG and QLog read the text of `<value>` as it stands.
 
 The receive text served to loggers is the Best guess stream. `main.set_frequency` QSYs the rig, or sets the manual dial when no rig is connected. Methods fldigi has but gtty has no use for (RSID, lock, spotting, notes) are accepted and answer with neutral values so loggers do not fail.
+
+## Using gtty with Not1MM
+
+[Not1MM](https://github.com/mbridak/not1mm) is a contest logger for Linux in the style of N1MM Logger+. It has no RTTY modem and sends its RTTY messages through fldigi; gtty takes fldigi's place. Not1MM is the logger: it has the entry fields, the F-key messages, the dupe check, the score and the band map. gtty is the modem: it decodes, shows the waterfall and keys the transmitter.
+
+Three connections are involved. Only the first is needed.
+
+| Connection | What it carries | Where |
+|---|---|---|
+| fldigi XML-RPC | Not1MM's F-key messages, sent by gtty | gtty listens on 127.0.0.1:7362 |
+| rigctld | Frequency, mode and PTT of the rig, shared by both programs | `rigctld`, port 4532 |
+| Skimmer spot feed | Stations gtty hears calling CQ, for Not1MM's band map | gtty listens on 127.0.0.1:7300 |
+
+Not1MM only sends text to gtty. It does not read the receive text, so you read the callsign and exchange in gtty and type them in Not1MM.
+
+### 1. Share the rig through rigctld
+
+Only one program can hold the CAT port, so both go through `rigctld` (Debian and Ubuntu: `libhamlib-utils`). Start it for your rig before the other two, for example for an FT-710:
+
+```
+rigctld -m 1049 -r /dev/ttyUSB0 -s 38400
+```
+
+`gtty-cli rigs <name>` lists the model numbers. See [Rig control](rig-control.md).
+
+Not1MM can also run without rig control; see [Without rig control in Not1MM](#without-rig-control-in-not1mm).
+
+### 2. Set up gtty
+
+1. *Preferences → Rig*: tick **Enable rig control**, choose model **Hamlib NET rigctl (2)** and enter `127.0.0.1:4532` as the device. PTT method **CAT command** keys through rigctld; a DTR or RTS line on a serial port of its own works as before.
+2. *Preferences → Transmit*: set up keying as for normal operating, and set **Rig mode on TX** to a mode Not1MM treats as RTTY (see [The rig mode matters](#the-rig-mode-matters)): **RTTY** for FSK, **PKTLSB** or **PKTUSB** for AFSK.
+3. Check that gtty decodes and transmits by itself before adding the logger.
+4. *Preferences → Integration*: tick **Enable XML-RPC server**. Leave the address at 127.0.0.1 and the port at 7362: Not1MM has that address built in and cannot be pointed elsewhere. fldigi must not be running, since it uses the same port.
+5. Leave the [modem-only view](main-window.md#modem-only-view) on (*Preferences → Station*, or **Ctrl+M**; it is the default). Not1MM has its own band buttons, messages and log entry.
+
+A separate [configuration](configurations.md) for contesting with Not1MM keeps these settings apart from everyday operating.
+
+### 3. Set up Not1MM
+
+1. *File → Configuration Settings → CAT*: choose **rigctld**, **Rig Control IP** 127.0.0.1, **Port** 4532.
+2. *File → New Contest*: choose the contest, for example CQ WW RTTY, with **RTTY** as the mode category, and fill in the exchange you send.
+3. There is nothing to set for gtty itself. In RTTY, Not1MM sends every F-key message to `http://127.0.0.1:7362`.
+
+The RTTY messages are in `rttymacros.txt`, one file per contest; *File → Edit Macros* opens the one in use while Not1MM is in RTTY. Each line is the set (`R` for Run, `S` for S&P), the key, the button's label and the text:
+
+```
+R|F1|Run CQ|cq test {MYCALL} {MYCALL} test
+R|F2|HisCall|{HISCALL}
+R|F3|Run Exch|{SNT} {EXCH}
+R|F4|Run TU|tu {MYCALL} qrz
+```
+
+Not1MM starts each message on a new line and ends it with `^r`, which returns gtty to receive when the text has gone out. The LTRS preamble, the PTT lead time and the diddle are gtty's, as set under *Preferences → Transmit*.
+
+### The rig mode matters
+
+Not1MM decides where an F-key message goes from the mode the rig reports. It goes to gtty when the mode is one of `RTTY`, `PKTLSB`, `PKTUSB`, `LSB-D`, `USB-D`, `DIGI-L` or `DIGI-U`. In any other mode it goes somewhere else:
+
+| Rig mode, as Hamlib names it | What Not1MM does with an F-key |
+|---|---|
+| `RTTY`, `PKTLSB`, `PKTUSB` | Sends the message through gtty |
+| `LSB`, `USB` | Plays a voice message: Not1MM takes the rig to be on phone |
+| `RTTYR` | Shows the RTTY messages, but hands the text to its CW keyer |
+
+So:
+
+- **FSK**: use the rig's RTTY mode on the normal sideband (RTTY-L on a Yaesu, Hamlib's `RTTY`), with gtty's **Rev** off. The reverse one (`RTTYR`) does not work with Not1MM.
+- **AFSK**: use the rig's data mode (DATA-L or DATA-U, Hamlib's `PKTLSB` or `PKTUSB`), not plain LSB or USB.
+
+Not1MM also sets the rig's mode. When it opens a contest whose mode category is RTTY it puts the rig in `RTTY`. Typing `RTTY` in the call field, or clicking one of its RTTY band buttons, selects the data mode the rig was last in. With AFSK that first `RTTY` is the wrong mode: most rigs take no audio in it, and gtty shows *AFSK in RTTY* in the header bar. With **Rig mode on TX** set to `PKTLSB` or `PKTUSB`, gtty puts the rig right at the first transmission, and Not1MM returns to that mode from then on. To receive properly before that, select the data mode on the rig.
+
+### Skimmer spots in Not1MM's band map
+
+1. In gtty, turn the Skimmer on and tick **Serve skimmer spots** under *Preferences → Integration → Skimmer spot feed* (see [Skimmer spot feed](#skimmer-spot-feed)).
+2. In Not1MM, *File → Configuration Settings → Cluster*: **Server** 127.0.0.1, **Port** 7300.
+3. Open the Cluster window (*Window → Cluster*) and press Connect, then open the band map (**Alt+B**).
+
+The band map then shows the stations calling CQ in your receiver's passband, with Not1MM's marking of dupes and multipliers. Clicking a spot moves the rig there and puts the callsign in the call field. This takes the place of a DX cluster on the internet: Not1MM connects to one cluster at a time.
+
+### Operate
+
+Start `rigctld`, then gtty, then Not1MM. Keep the keyboard focus in Not1MM, and use gtty for reading and for tuning: click a signal on the waterfall to put the tones on it.
+
+| In Not1MM | Action |
+|---|---|
+| Type a frequency in kHz in the call field, then **Space** | QSYs the rig; gtty follows |
+| Type `RTTY`, then **Space** | Puts the rig and Not1MM in RTTY |
+| **F1–F12** | Send the messages through gtty, which keys the rig and returns to receive at the end |
+| Type a callsign, then **Space** | Moves to the exchange fields |
+| **Enter** | Logs the QSO |
+| **Alt+B** | The band map |
+
+A QSO when running: **F1** calls CQ. When a station answers, read its callsign in gtty's Best guess pane and type it in Not1MM, then **F2** and **F3** send its call and your exchange. Read its exchange in gtty, type it, and **Enter** logs it.
+
+Things that differ from working with fldigi or with gtty alone:
+
+- **Escape in Not1MM does not stop gtty.** Not1MM has no way to tell the modem to stop. To cut a message short, click the gtty window and press **Esc**, or use its **Abort** button.
+- **Clicking a callsign in gtty's receive text does not reach Not1MM.** It fills gtty's own Call field, which the modem-only view hides. Callsigns reach Not1MM by typing, or by clicking a spot in its band map.
+- **The log is Not1MM's.** gtty's logbook, serial number and contest settings are not used, and gtty's own F-key macros are not Not1MM's messages.
+- With *Enable ESM* (*File → Configuration Settings → Options*) Enter sends the messages in turn. They go out through gtty like the F-keys; this is not among the things the tests cover.
+
+### Without rig control in Not1MM
+
+Set CAT to **None** in Not1MM and let gtty own the rig directly. Not1MM then does not know the frequency or the mode: type `RTTY` and **Space** in the call field so that the F-keys go to gtty, and type the frequency (in kHz, then **Space**) when you change band so that the log has it.
+
+### If it does not work
+
+- **An F-key does nothing**: gtty is not running, its XML-RPC server is off, or its port is not 7362. Not1MM gives no error when it cannot reach the modem.
+- **An F-key plays audio, or sends nothing while the buttons show the phone or CW messages**: Not1MM does not take the rig to be in RTTY. See [The rig mode matters](#the-rig-mode-matters).
+- **The rig keys and no power comes out**: AFSK with the rig in its RTTY mode. Set **Rig mode on TX** in gtty to `PKTLSB` or `PKTUSB`.
+- **fldigi is also running**: it holds port 7362, and Not1MM's messages go to it. Close it.
+- **Rig control fails in one program**: both are opening the CAT port. Point both at rigctld.
+- **gtty stays in transmit after a message**: the text did not end with `^r`. Not1MM adds it to every message; text sent by another program may not have it. Press **Ctrl+R** in gtty to return to receive.
+
+### What is tested
+
+The pairing is checked against Not1MM's own code by two tests, `tests/integration/test_not1mm.py` and `tests/integration/test_not1mm_gui.py` (see [Development](development.md)). The second starts Not1MM's main window beside gtty with a Hamlib dummy radio behind rigctld and works a CQ WW RTTY QSO: QSY, mode, F1, F2, F3 and Enter. The mode table above was read from Not1MM 26.11.10. What has not been tried: flrig or TCI as Not1MM's rig interface, and ESM.
 
 ## Logbook server (fllog, QLog)
 

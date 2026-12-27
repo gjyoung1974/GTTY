@@ -20,7 +20,7 @@ True FSK keying can be done via an ordinary USB serial adapter, TinyFSKs support
 
 ![gtty in dark mode decoding a 20 m RTTY band: waterfall with the shaded tone window, XY scope, three decoder engine panes over the best-guess vote pane with highlighted callsigns, the Skimmer list of stations found across the passband, band buttons, macros, the log entry row and the version in the status line](docs/screenshot.png)
 
-The modem-only view (**Ctrl+M**) is for when a contest logger such as Not1MM or TLF drives gtty: the band buttons, macros, log row and sidebar are put away.
+The modem-only view (**Ctrl+M**) is for when a contest logger drives gtty: the band buttons, macros, log row and sidebar are put away. gtty then takes fldigi's place as the RTTY modem for [Not1MM](https://github.com/mbridak/not1mm) and [TLF](https://github.com/Tlf/tlf): the logger keeps the log, the F-key messages and the band map, and gtty decodes and keys the transmitter. Setup guides: [Using gtty with Not1MM](docs/integrations.md#using-gtty-with-not1mm), [Using gtty with TLF](docs/integrations.md#using-gtty-with-tlf).
 
 ![gtty in the modem-only view: the waterfall with Skimmer callsigns, XY scope, two decoder engine panes over the best-guess vote pane, the transmit pane and the control row, without the band buttons, macros, log row or sidebar](docs/screenshot-modem.png)
 
@@ -51,6 +51,10 @@ The modem-only view (**Ctrl+M**) is for when a contest logger such as Not1MM or 
   Not1MM and CQRLOG; GridTracker2 and loggers over the WSJT-X UDP protocol; fllog, QLog
   and Xlog; a telnet spot feed of what the Skimmer hears; PSK Reporter; a DX cluster
   band map. [Integrations](docs/integrations.md), [DX cluster](docs/cluster.md)
+- **Contest loggers**: Not1MM and TLF send their messages through gtty, share the rig
+  through rigctld, and show the Skimmer's spots in their own band maps.
+  [Not1MM](docs/integrations.md#using-gtty-with-not1mm),
+  [TLF](docs/integrations.md#using-gtty-with-tlf)
 - **Configurations**, as in WSJT-X: named, complete sets of settings for a contest, a
   second rig or a portable station. [Configurations](docs/configurations.md)
 
