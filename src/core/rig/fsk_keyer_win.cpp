@@ -43,7 +43,7 @@ bool FskKeyer::open(const std::string& device, Method m, const RttyParams& p, bo
                     std::string& err) {
   close();
   method_ = m;
-  params_ = p;
+  { std::lock_guard<std::mutex> lk(paramsMu_); params_ = p; }
   invert_ = invert;
   fd_ = winserial::open(device, err);
   if (fd_ < 0) { err = "open " + err; return false; }
@@ -60,7 +60,7 @@ bool FskKeyer::open(const std::string& device, Method m, const RttyParams& p, bo
 }
 
 bool FskKeyer::configureUart(std::string& err) {
-  const int speed = static_cast<int>(std::lround(params_.baud));
+  const int speed = static_cast<int>(std::lround(params().baud));
   std::string why;
   if (!winserial::configure(fd_, speed, 5, 1.5, why)) {
     err = std::to_string(speed) + " baud, 5 data bits: " + why +
@@ -71,7 +71,7 @@ bool FskKeyer::configureUart(std::string& err) {
 }
 
 void FskKeyer::setParams(const RttyParams& p) {
-  params_ = p;
+  { std::lock_guard<std::mutex> lk(paramsMu_); params_ = p; }
   paramsVersion_.fetch_add(1);
 }
 
@@ -107,7 +107,7 @@ void FskKeyer::uartLoop() {
       configureUart(err);
     }
     const auto charTime = std::chrono::duration_cast<Clock::duration>(
-        std::chrono::duration<double>(7.5 / std::max(1.0, std::round(params_.baud))));
+        std::chrono::duration<double>(7.5 / std::max(1.0, std::round(params().baud))));
     uint8_t code;
     bool have = queue_.pop(&code, 1) == 1;
     bool idleFill = false;
@@ -150,7 +150,7 @@ void FskKeyer::bitbangLoop() {
     }
     busy_ = !idleFill;  // idle diddles do not count as pending work
     if (onCodeSent) onCodeSent(code & 0x1f);
-    const double bitNs = 1e9 / params_.baud;
+    const double bitNs = 1e9 / params().baud;
     // Absolute deadlines, so the waits cannot accumulate drift over a transmission.
     // Sleep to within 2 ms of each, then watch the clock: a sleep here ends up to a
     // millisecond late even at the 1 ms timer, which is 5% of a bit.
@@ -163,7 +163,7 @@ void FskKeyer::bitbangLoop() {
     };
     sendBit(false, 1.0);  // start
     for (int b = 0; b < 5; ++b) sendBit((code >> b) & 1, 1.0);
-    sendBit(true, params_.stopBits);  // stop
+    sendBit(true, params().stopBits);  // stop
   }
   setLine(true);
   timeEndPeriod(1);

@@ -60,7 +60,7 @@ bool FskKeyer::open(const std::string& device, Method m, const RttyParams& p, bo
                     std::string& err) {
   close();
   method_ = m;
-  params_ = p;
+  { std::lock_guard<std::mutex> lk(paramsMu_); params_ = p; }
   invert_ = invert;
   fd_ = ::open(device.c_str(), O_RDWR | O_NOCTTY | O_NONBLOCK);
   if (fd_ < 0) { err = std::string("open ") + device + ": " + strerror(errno); return false; }
@@ -98,7 +98,7 @@ bool FskKeyer::configureUart(std::string& err) {
   tio.c_iflag = 0;
   tio.c_oflag = 0;
   tio.c_lflag = 0;
-  int speed = static_cast<int>(std::lround(params_.baud));
+  int speed = static_cast<int>(std::lround(params().baud));
   tio.c_ispeed = speed;
   tio.c_ospeed = speed;
   if (ioctl(fd_, TCSETS2, &tio) < 0) { err = std::string("TCSETS2: ") + strerror(errno); return false; }
@@ -119,7 +119,7 @@ bool FskKeyer::configureUart(std::string& err) {
   tio.c_iflag = 0;
   tio.c_oflag = 0;
   tio.c_lflag = 0;
-  int speed = static_cast<int>(std::lround(params_.baud));
+  int speed = static_cast<int>(std::lround(params().baud));
   tio.c_ispeed = speed;
   tio.c_ospeed = speed;
   if (ioctl(fd_, TCSETS, &tio) < 0) { err = std::string("TCSETS: ") + strerror(errno); return false; }
@@ -142,7 +142,7 @@ bool FskKeyer::configureUart(std::string& err) {
   tio.c_cflag |= CS5 | CSTOPB | CREAD | CLOCAL;  // 5 data bits, 2 stop bits, no parity
   if (tcsetattr(fd_, TCSANOW, &tio) < 0) { err = std::string("tcsetattr: ") + strerror(errno); return false; }
 #if defined(IOSSIOSPEED)
-  speed_t speed = static_cast<speed_t>(std::lround(params_.baud));
+  speed_t speed = static_cast<speed_t>(std::lround(params().baud));
   if (ioctl(fd_, IOSSIOSPEED, &speed) < 0) {
     err = "IOSSIOSPEED " + std::to_string(speed) + " baud: " + strerror(errno) +
           " (this serial driver will not take the RTTY baud rate; use FSK via DTR/RTS or AFSK)";
@@ -158,7 +158,7 @@ bool FskKeyer::configureUart(std::string& err) {
 #endif
 
 void FskKeyer::setParams(const RttyParams& p) {
-  params_ = p;
+  { std::lock_guard<std::mutex> lk(paramsMu_); params_ = p; }
   paramsVersion_.fetch_add(1);
 }
 
@@ -199,7 +199,7 @@ void FskKeyer::uartLoop() {
       configureUart(err);
     }
     const auto charTime = std::chrono::duration_cast<Clock::duration>(
-        std::chrono::duration<double>(8.0 / std::max(1.0, std::round(params_.baud))));
+        std::chrono::duration<double>(8.0 / std::max(1.0, std::round(params().baud))));
     uint8_t code;
     bool have = queue_.pop(&code, 1) == 1;
     bool idleFill = false;
@@ -242,7 +242,7 @@ void FskKeyer::bitbangLoop() {
     }
     busy_ = !idleFill;  // idle diddles do not count as pending work
     if (onCodeSent) onCodeSent(code & 0x1f);
-    const double bitNs = 1e9 / params_.baud;
+    const double bitNs = 1e9 / params().baud;
     // Absolute deadlines, so the sleeps cannot accumulate drift over a transmission.
     auto sendBit = [&](bool mark, double lengthBits) {
       setLine(mark);
@@ -251,7 +251,7 @@ void FskKeyer::bitbangLoop() {
     };
     sendBit(false, 1.0);  // start
     for (int b = 0; b < 5; ++b) sendBit((code >> b) & 1, 1.0);
-    sendBit(true, params_.stopBits);  // stop
+    sendBit(true, params().stopBits);  // stop
   }
   setLine(true);
 }

@@ -8,6 +8,7 @@
 #include <atomic>
 #include <cstdint>
 #include <functional>
+#include <mutex>
 #include <string>
 #include <thread>
 
@@ -54,6 +55,9 @@ class FskKeyer {
 
   int fd_ = -1;
   Method method_ = Method::Uart;
+  // setParams() writes from the caller's thread while the keyer thread reads: by copy, under the lock.
+  RttyParams params() const { std::lock_guard<std::mutex> lk(paramsMu_); return params_; }
+  mutable std::mutex paramsMu_;
   RttyParams params_;
   bool invert_ = false;
   std::thread thread_;
