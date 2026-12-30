@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 gtty contributors
 #include "core/modem/ml_demod.h"
 
 #include <algorithm>
@@ -8,6 +10,11 @@ namespace gtty {
 MlDemod::MlDemod(const DemodConfig& c, const char* name) : name_(name), baudot_(c.params.variant) {
   zm_.assign(kRing, cf{});
   zs_.assign(kRing, cf{});
+  zmFast_.assign(kRing, cf{});
+  zsFast_.assign(kRing, cf{});
+  lm_.assign(kRing, 0.f);
+  ls_.assign(kRing, 0.f);
+  lw_.assign(kRing, 0.f);
   configure(c);
 }
 
@@ -18,23 +25,42 @@ void MlDemod::configure(const DemodConfig& c) {
   cfg_ = c;
   spb_ = cfg_.sampleRate / cfg_.params.baud;
   step_ = std::max<size_t>(1, static_cast<size_t>(std::lround(spb_ / 16.0)));
+  {
+    const double perBit = spb_ / static_cast<double>(step_);   // filter outputs per bit
+    levelUp_ = static_cast<float>(1.0 - std::exp(-1.0 / (0.25 * perBit)));
+    levelDown_ = static_cast<float>(1.0 - std::exp(-1.0 / (16.0 * perBit)));
+    levelSteady_ = static_cast<float>(1.0 - std::exp(-1.0 / (tune_.apartAfterBits * perBit)));
+  }
   baudot_.setVariant(cfg_.params.variant);
   baudot_.setUnshiftOnSpace(cfg_.params.unshiftOnSpace);
-  // One bit of Hann window: the whole bit decides it, and a signal a few hundred Hz away
-  // stays out, which a boxcar (the matched filter proper) lets in.
-  const size_t L = std::max<size_t>(8, static_cast<size_t>(std::lround(spb_)));
-  if (taps_.size() != L) {
-    taps_.resize(L);
-    double s = 0;
-    for (size_t i = 0; i < L; ++i) { taps_[i] = static_cast<float>(0.5 - 0.5 * std::cos(2.0 * M_PI * (i + 0.5) / L)); s += taps_[i]; }
-    for (auto& t : taps_) t = static_cast<float>(t / s * 2.0);
-    mark_.delay.assign(L, cf{});
-    space_.delay.assign(L, cf{});
+  // Two Hann filters on each tone, centred on the same instant; see Tuning::filterBits.
+  // Hann and not a boxcar (the matched filter proper), which lets in a signal a few
+  // hundred Hz away.
+  auto hann = [&](double bits) {
+    std::vector<float> t(std::max<size_t>(8, static_cast<size_t>(std::lround(bits * spb_))));
+    double sum = 0;
+    for (size_t i = 0; i < t.size(); ++i) { t[i] = static_cast<float>(0.5 - 0.5 * std::cos(2.0 * M_PI * (i + 0.5) / t.size())); sum += t[i]; }
+    for (auto& v : t) v = static_cast<float>(v / sum * 2.0);
+    return t;
+  };
+  const auto taps = hann(std::max(tune_.filterBits, tune_.fastFilterBits)), fast = hann(std::min(tune_.filterBits, tune_.fastFilterBits));
+  if (taps != taps_ || fast != fastTaps_) {
+    taps_ = taps;
+    fastTaps_ = fast;
+    mark_.delay.assign(taps_.size(), cf{});
+    space_.delay.assign(taps_.size(), cf{});
     mark_.pos = space_.pos = 0;
   }
+  // A filter is centred on the bit it reads: the output of the longer one for the bit
+  // that ends at t is complete half its extra length later.
+  delay_ = std::max(0.0, (static_cast<double>(taps_.size()) - spb_) / 2.0);
   mark_.setFreq(cfg_.params.markFreq + afcOffset_, cfg_.sampleRate);
   space_.setFreq(cfg_.params.spaceFreq() + afcOffset_, cfg_.sampleRate);
-  if (retune) loseSignal(static_cast<double>(pos_));
+  if (retune) {
+    loseSignal(static_cast<double>(pos_));
+    useFast_ = false;
+    fitLong_ = fitFast_ = 0;
+  }
 }
 
 void MlDemod::reset() {
@@ -42,15 +68,22 @@ void MlDemod::reset() {
   std::fill(mark_.delay.begin(), mark_.delay.end(), cf{});
   std::fill(space_.delay.begin(), space_.delay.end(), cf{});
   mark_.peak = space_.peak = 1e-3f;
+  markLevel_ = spaceLevel_ = markSteady_ = spaceSteady_ = 0;
+  useFast_ = false;
+  fitLong_ = fitFast_ = 0;
   quality_ = 0;
   baudot_.reset();
   loseSignal(static_cast<double>(pos_));
 }
 
 void MlDemod::resetAfc() {
-  afcOffset_ = 0;
-  mark_.setFreq(cfg_.params.markFreq, cfg_.sampleRate);
-  space_.setFreq(cfg_.params.spaceFreq(), cfg_.sampleRate);
+  setAfcOffset(0);
+}
+
+void MlDemod::setAfcOffset(double offset) {
+  afcOffset_ = std::clamp(offset, -cfg_.afcRangeHz, cfg_.afcRangeHz);
+  mark_.setFreq(cfg_.params.markFreq + afcOffset_, cfg_.sampleRate);
+  space_.setFreq(cfg_.params.spaceFreq() + afcOffset_, cfg_.sampleRate);
 }
 
 DemodStatus MlDemod::status() const {
@@ -78,12 +111,13 @@ inline void MlDemod::mix(Channel& ch, float x) {
   if (ch.phase > 2 * M_PI) ch.phase -= 2 * M_PI;
 }
 
-inline MlDemod::cf MlDemod::filter(const Channel& ch) const {
-  const size_t L = taps_.size();
+// `taps` over the samples that end `skip` samples before the newest.
+inline MlDemod::cf MlDemod::filter(const Channel& ch, const std::vector<float>& taps, size_t skip) const {
+  const size_t L = ch.delay.size();
   cf acc{};
-  size_t idx = ch.pos == 0 ? L - 1 : ch.pos - 1;   // the newest sample
-  for (size_t k = 0; k < L; ++k) {
-    acc += taps_[k] * ch.delay[idx];
+  size_t idx = (ch.pos + L - 1 - skip) % L;
+  for (size_t k = 0; k < taps.size(); ++k) {
+    acc += taps[k] * ch.delay[idx];
     idx = (idx == 0) ? L - 1 : idx - 1;
   }
   return acc;
@@ -98,12 +132,32 @@ void MlDemod::process(const float* in, size_t n) {
     ++pos_;
     if (++untilOutput_ < step_) continue;
     untilOutput_ = 0;
-    const cf zm = filter(mark_), zs = filter(space_);
+    const cf zm = filter(mark_, taps_, 0), zs = filter(space_, taps_, 0);
     zm_[grid_ % kRing] = zm;
     zs_[grid_ % kRing] = zs;
-    ++grid_;
+    const size_t skip = (taps_.size() - fastTaps_.size()) / 2;
+    zmFast_[grid_ % kRing] = filter(mark_, fastTaps_, skip);
+    zsFast_[grid_ % kRing] = filter(space_, fastTaps_, skip);
     mark_.env = std::abs(zm);
     space_.env = std::abs(zs);
+    // The level each tone has when it is on: up within a quarter of a bit, down over
+    // sixteen bits, so it holds through the bits the tone is off for.
+    markLevel_ += (mark_.env - markLevel_) * (mark_.env > markLevel_ ? levelUp_ : levelDown_);
+    spaceLevel_ += (space_.env - spaceLevel_) * (space_.env > spaceLevel_ ? levelUp_ : levelDown_);
+    lm_[grid_ % kRing] = markLevel_;
+    ls_[grid_ % kRing] = spaceLevel_;
+    // How far apart the levels have stayed: flutter takes the tones down in turn, many
+    // times a second, and that is not one tone gone.
+    markSteady_ += (markLevel_ - markSteady_) * levelSteady_;
+    spaceSteady_ += (spaceLevel_ - spaceSteady_) * levelSteady_;
+    {
+      const float hi = std::max(markSteady_, spaceSteady_), lo = std::min(markSteady_, spaceSteady_);
+      const double from = tune_.apartFrom, full = tune_.apartFull;
+      float w = 0;
+      if (hi > 0 && from > full && lo < from * hi) w = lo <= full * hi ? 1.f : static_cast<float>((from - lo / hi) / (from - full));
+      lw_[grid_ % kRing] = w;
+    }
+    ++grid_;
     mark_.peak = std::max({mark_.env, mark_.peak * decay, 1e-4f});
     space_.peak = std::max({space_.env, space_.peak * decay, 1e-4f});
     const float tot = mark_.peak + space_.peak + 1e-9f;
@@ -117,31 +171,80 @@ void MlDemod::process(const float* in, size_t n) {
 // Whether the seven bits of a character starting at tau, and the half bit after them,
 // have all been filtered.
 inline bool MlDemod::available(double tau) const {
-  return tau + 7.5 * spb_ + static_cast<double>(step_) <= static_cast<double>(grid_ * step_);
+  return tau + 7.5 * spb_ + delay_ + static_cast<double>(step_) <= static_cast<double>(grid_ * step_);
+}
+
+// How a bit reads from the two envelopes, positive for mark, given the level each tone has
+// when it is on (M, S) and how far one tone has gone (w, 0 to 1).
+//
+// Tones of like level: mark envelope minus space envelope. Nothing is compared with a
+// level remembered from before, so a fade that takes both tones down together does not
+// matter, and that is what most fades do.
+//
+// One tone well under the other for a second or more (a selective fade that stays, a
+// notch, the edge of the receiver's filter): the difference no longer says anything on
+// the bits the weak tone carries, since both envelopes are near nothing there. Each tone
+// is then read against half its own level and counts by that level, so the tone that is
+// there decides alone, on or off. This is the ATC of Kok Chen W7AY, which fldigi uses
+// for every bit; here it comes in from 6 dB between the levels and is all there is from
+// 14 dB, because the levels lag a fast fade and the first rule does not need them.
+float MlDemod::toneDecision(float em, float es, float M, float S, float w) const {
+  const float alike = em - es;
+  if (w <= 0) return alike;
+  const float norm = std::sqrt(0.5f * (M * M + S * S));
+  if (norm <= 0) return alike;
+  const float apart = ((em - 0.5f * M) * M - (es - 0.5f * S) * S) / norm;
+  return w * apart + (1.f - w) * alike;
 }
 
 // Mark minus space envelope, and their sum, over the bit that ends at `end`.
-bool MlDemod::bit(double end, float& l, float& energy) const {
-  const int64_t g = static_cast<int64_t>(std::llround(end / static_cast<double>(step_))) - 1;
+bool MlDemod::bit(double end, float& l, float& energy, bool fast) const {
+  const int64_t g = static_cast<int64_t>(std::llround((end + delay_) / static_cast<double>(step_))) - 1;
   if (g < 0 || static_cast<uint64_t>(g) >= grid_ || static_cast<uint64_t>(g) + kRing <= grid_) return false;   // not yet, or older than the ring
-  const float em = std::abs(zm_[static_cast<uint64_t>(g) % kRing]), es = std::abs(zs_[static_cast<uint64_t>(g) % kRing]);
-  l = em - es;
+  const size_t i = static_cast<uint64_t>(g) % kRing;
+  const float em = std::abs(fast ? zmFast_[i] : zm_[i]), es = std::abs(fast ? zsFast_[i] : zs_[i]);
+  l = toneDecision(em, es, lm_[i], ls_[i], lw_[i]);
   energy = em + es;
   return true;
 }
 
-bool MlDemod::evaluate(double tau, Eval& e) const {
+// The character through the filter in use (chooseFilter).
+bool MlDemod::evaluate(double tau, Eval& e) const { return evaluate(tau, e, useFast_); }
+
+// How well the start and stop bits of a character read: 1 on a clean signal, 0 on average
+// on noise. They are the two bits that are known, so this does not flatter a reading the
+// way its quality does, where the data bits always agree with themselves.
+float MlDemod::frameFit(const Eval& e) {
+  return e.energy > 0 ? std::clamp((-e.l[0] + e.l[6]) / (e.energy * 2.f / 7.f), -1.f, 1.f) : 0.f;
+}
+
+// Which of the two filters reads this signal better, from the start and stop bits of the
+// last characters through each. The long one unless the short one is clearly ahead, which
+// it is on a strong signal with flutter and never on noise.
+void MlDemod::chooseFilter(double tau) {
+  if (fastTaps_.size() == taps_.size()) { useFast_ = false; return; }
+  Eval a, b;
+  if (!evaluate(tau, a, false) || !evaluate(tau, b, true)) return;
+  const float g = static_cast<float>(tune_.filterChoiceGain);
+  fitLong_ += g * (frameFit(a) - fitLong_);
+  fitFast_ += g * (frameFit(b) - fitFast_);
+  const float margin = static_cast<float>(tune_.filterChoiceMargin);
+  if (!useFast_ && fitFast_ > fitLong_ + margin) useFast_ = true;
+  else if (useFast_ && fitFast_ < fitLong_ + 0.5f * margin) useFast_ = false;
+}
+
+bool MlDemod::evaluate(double tau, Eval& e, bool fast) const {
   if (!available(tau)) return false;
   e.energy = 0;
   e.idle = 0;
   for (int k = 0; k < 7; ++k) {
     float energy;
-    if (!bit(tau + (k + 1) * spb_, e.l[k], energy)) return false;
+    if (!bit(tau + (k + 1) * spb_, e.l[k], energy, fast)) return false;
     e.energy += energy;
     e.idle += e.l[k];
   }
   float unused;
-  if (!bit(tau + 7.5 * spb_, e.stopMore, unused)) return false;
+  if (!bit(tau + 7.5 * spb_, e.stopMore, unused, fast)) return false;
   e.score = -e.l[0] + e.l[6];
   e.code = 0;
   for (int k = 1; k <= 5; ++k) {
@@ -306,16 +409,26 @@ void MlDemod::accept(double tau, const Eval& e, double track) {
   quality_ = 0.8f * quality_ + 0.2f * q;
   if (ok) {
     if (wasSync && lastWasSound_) {
-      const double interval = track - last_;
-      if (interval > 6.9 * spb_ && interval < 8.1 * spb_) period_ += tune_.periodGain * (interval - period_);
+      // From where this character was read to where the last one was, not between the
+      // instants the timing was left at: those lag a period that is still being learned,
+      // by the share the timing does not follow. The first intervals count in full (the
+      // mean of what has been measured), so that a sender with one stop bit or two is
+      // followed from its second character: at the tenth of the way per character that
+      // is right for a period already known, the expected instant of a 7-bit character
+      // was outside the instants tried by the third.
+      const double interval = tau - lastTau_;
+      if (interval > 6.9 * spb_ && interval < 8.1 * spb_)
+        period_ += std::max(tune_.periodGain, 1.0 / ++periodN_) * (interval - period_);
     }
+    lastTau_ = tau;
     applyAfc(tau, e);
     lastSound_ = tau;
     level_ = std::max(e.score / 7.f, level_ * static_cast<float>(tune_.levelHold));
   }
   // Start and stop bits are known: how well they read is 1 on a signal and 0 on average
   // on noise, where the quality is not (the data bits always agree with themselves).
-  const float fit = e.energy > 0 ? std::clamp((-e.l[0] + e.l[6]) / (e.energy * 2.f / 7.f), -1.f, 1.f) : 0.f;
+  const float fit = frameFit(e);
+  chooseFilter(tau);
   presence_ += static_cast<float>(tune_.presenceGain) * (fit - presence_);
   const bool squelched = cfg_.squelch > 0 && quality_ < cfg_.squelch;
   if (onCode) onCode(CodeEvent{e.code, true, squelched ? 0.f : q, static_cast<uint64_t>(tau + 7.0 * spb_)});
@@ -355,6 +468,7 @@ void MlDemod::loseSignal(double resumeAt) {
   presence_ = 0;
   level_ = 0;
   period_ = 7.5 * spb_;
+  periodN_ = 0;
   st_ = St::Search;
   cursor_ = resumeAt;
 }
@@ -373,7 +487,7 @@ void MlDemod::applyAfc(double tau, const Eval& e) {
   double sum = 0, weight = 0;
   for (int k = 0; k < 7; ++k) {
     const bool markBit = k == 6 || (k >= 1 && ((e.code >> (k - 1)) & 1));
-    const int64_t g = static_cast<int64_t>(std::llround((tau + (k + 1) * spb_) / static_cast<double>(step_))) - 1;
+    const int64_t g = static_cast<int64_t>(std::llround((tau + (k + 1) * spb_ + delay_) / static_cast<double>(step_))) - 1;
     if (g < back) continue;
     const auto& z = markBit ? zm_ : zs_;
     const cf z1 = z[static_cast<uint64_t>(g) % kRing], z0 = z[static_cast<uint64_t>(g - back) % kRing];

@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 gtty contributors
 // Decoder voting: alignment by character end time and confidence-weighted majority.
 #include <memory>
 #include <cmath>
@@ -35,14 +37,29 @@ int main() {
   CHECK_EQ(agrees[1], 3); CHECK_EQ(totals[1], 3);
   CHECK_EQ(text, std::string("A"));
 
-  // Two engines say 'B' (0x19), one confident engine says 'C' (0x0e): majority wins.
-  v.add(0, {0x19, true, 0.5f, 14000});
-  v.add(1, {0x19, true, 0.5f, 14050});
+  // Two engines say 'B' (0x19), one a little surer says 'C' (0x0e): majority wins.
+  v.add(0, {0x19, true, 0.8f, 14000});
+  v.add(1, {0x19, true, 0.8f, 14050});
   v.add(2, {0x0e, true, 0.9f, 14200});
   v.advance(16000);
   CHECK_EQ(codes.back(), uint8_t(0x19));
   CHECK_EQ(agrees.back(), 2);
   CHECK_EQ(text, std::string("AB"));
+  // Two that are half sure do not outvote one that is sure (the vote goes by the cube
+  // of the confidence).
+  {
+    Voter w;
+    w.configure(3, charSamples, 1500, BaudotVariant::ITA2, true);
+    std::string got;
+    w.onChar = [&](char c) { got.push_back(c); };
+    for (int s = 0; s < 3; ++s) w.add(s, {0x1f, true, 0.9f, uint64_t(10000 + 100 * s)});
+    w.add(0, {0x19, true, 0.5f, 12000});
+    w.add(1, {0x19, true, 0.5f, 12050});
+    w.add(2, {0x0e, true, 0.9f, 12200});     // 'C'
+    for (int s = 0; s < 3; ++s) w.add(s, {0x03, true, 0.9f, uint64_t(14000 + 100 * s)});
+    w.advance(20000);
+    CHECK_EQ(got, std::string("CA"));
+  }
 
   // One engine misses a character entirely; the other two still decide it.
   v.add(0, {0x0e, true, 0.6f, 16000});
@@ -59,6 +76,27 @@ int main() {
   v.add(1, {0x09, true, 0.8f, 20000});
   v.advance(22000);
   CHECK_EQ(text, std::string("ABC"));      // held: one of three, 0.27
+
+  // In figures, a digit is likelier than a sign that is hardly ever sent: of two engines
+  // equally sure, the one that reads the digit is believed. All of them reading the
+  // sign print it.
+  {
+    Voter w;
+    w.configure(2, charSamples, 1500, BaudotVariant::ITA2, true);
+    std::string got;
+    w.onChar = [&](char c) { got.push_back(c); };
+    auto both = [&](uint8_t code, uint64_t at) { w.add(0, {code, true, 0.8f, at}); w.add(1, {code, true, 0.8f, at + 100}); };
+    both(0x1b, 10000);                       // FIGS
+    w.add(0, {0x17, true, 0.8f, 12000});     // '1'
+    w.add(1, {0x0e, true, 0.8f, 12100});     // ':'
+    both(0x0e, 14000);                       // ':' from both
+    both(0x1b, 16000);
+    w.add(0, {0x0e, true, 0.8f, 18000});     // the same two the other way round
+    w.add(1, {0x17, true, 0.8f, 18100});
+    both(0x13, 20000);                       // '2'
+    w.advance(30000);
+    CHECK_EQ(got, std::string("1:12 "));     // and the space that ends a transmission
+  }
 
   // Two characters from the same engine close together open separate groups.
   v.add(0, {0x01, true, 0.9f, 24000});     // 'E'
@@ -194,12 +232,12 @@ int main() {
     g->advance(15000);
     CHECK_EQ(out, std::string("A"));
   }
-  // The same with the ML engine as a fourth, three times as heavy, as the receiver has it.
+  // The same with the ML engine as a fourth, four times as heavy, as the receiver has it.
   auto four = [&](std::string& out) {
     auto g = std::make_unique<Voter>();
     g->configure(4, charSamples, 1500, BaudotVariant::ITA2, true);
     g->setWitness(1, 0);
-    g->setWeight(3, 3.f);
+    g->setWeight(3, 4.f);
     g->onChar = [&out](char ch) { out.push_back(ch); };
     return g;
   };

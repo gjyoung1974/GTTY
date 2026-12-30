@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 gtty contributors
 // The logbook (SQLite), its ADIF export, the ADIF record handed to other programs, and
 // finding a grid locator in received text.
 #include <unistd.h>
@@ -199,6 +201,63 @@ int main() {
     CHECK(again.open(db, err));
     CHECK_EQ(again.count(), 2);
     CHECK(again.isDupe("K1ABC", "40m", "RTTY"));
+
+    // search, update, remove
+    auto all = again.search("", 100);
+    CHECK_EQ(all.size(), size_t{2});
+    auto found = again.search("w1aw", 100);
+    CHECK_EQ(found.size(), size_t{1});
+    Qso edited = found[0];
+    edited.name = "Hiram Percy";
+    edited.rstRcvd = "599";
+    CHECK(again.update(edited, err));
+    auto afterEdit = again.find("W1AW");
+    CHECK_EQ(afterEdit.size(), size_t{1});
+    CHECK_EQ(afterEdit[0].name, std::string("Hiram Percy"));
+    CHECK_EQ(afterEdit[0].rstRcvd, std::string("599"));
+    // A QSO that is not there: said, and nothing else is touched.
+    Qso gone = edited;
+    gone.id = 9999;
+    err.clear();
+    CHECK(!again.update(gone, err));
+    CHECK(!err.empty());
+    err.clear();
+    CHECK(!again.remove(9999, err));
+    CHECK(!err.empty());
+    CHECK_EQ(again.count(), 2);
+    // Removed with the note of its upload, and the other QSO's stays.
+    const int64_t other = again.find("K1ABC")[0].id;
+    CHECK(again.markUploaded(edited.id, "lotw"));
+    CHECK(again.markUploaded(other, "lotw"));
+    CHECK_EQ(again.countNotUploaded("lotw"), 0);
+    CHECK(again.remove(edited.id, err));
+    CHECK_EQ(again.count(), 1);
+    CHECK(again.find("W1AW").empty());
+    CHECK_EQ(again.countNotUploaded("lotw"), 0);
+    CHECK_EQ(again.notUploaded("qrz", 10).size(), size_t{1});
+  }
+  // A file that is not a logbook is refused, and not kept open.
+  {
+    const std::string junk = (dir / "notes.txt").string();
+    std::ofstream(junk) << "this is not an SQLite database, however long the text in it may be\n";
+    Logbook lb;
+    std::string err;
+    CHECK(!lb.open(junk, err));
+    CHECK(!err.empty());
+    CHECK(!lb.isOpen());
+  }
+  // The form a QSO's time must have.
+  {
+    CHECK(Logbook::isTimeUtc("2026-03-14 15:09:26"));
+    CHECK(Logbook::isTimeUtc(Logbook::nowUtc()));
+    CHECK(!Logbook::isTimeUtc(""));
+    CHECK(!Logbook::isTimeUtc("2026-03-14"));
+    CHECK(!Logbook::isTimeUtc("2026-03-14 15:09"));
+    CHECK(!Logbook::isTimeUtc("2026-13-14 15:09:26"));
+    CHECK(!Logbook::isTimeUtc("2026-03-14 24:09:26"));
+    CHECK(!Logbook::isTimeUtc("2026/03/14 15:09:26"));
+    CHECK(!Logbook::isTimeUtc("2026-03-14T15:09:26"));
+    CHECK(!Logbook::isTimeUtc("14-03-2026 15:09:26 "));
   }
   // nowUtc: "YYYY-MM-DD HH:MM:SS"
   {

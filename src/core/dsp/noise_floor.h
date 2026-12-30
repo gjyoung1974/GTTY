@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 gtty contributors
 // Noise floor of a spectrum slice, for scaling a waterfall.
 //
 // A percentile over the whole slice is wrong when the radio's filter is narrower than
@@ -69,7 +71,7 @@ class NoiseFloorTracker {
 // receiver back and for spectra already computed from the muted audio (issue #43).
 class TransmitHold {
  public:
-  static constexpr double kTailSec = 1.0;
+  static constexpr double kTailSec = 2.5;
   // keyed: transmitting now. nowSec: a monotonic clock. Returns true to hold.
   bool update(bool keyed, double nowSec) {
     if (keyed) { keyed_ = true; return true; }

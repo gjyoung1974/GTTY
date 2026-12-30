@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 gtty contributors
 """Integration tests: a QSO logged in gtty as other logbooks receive it.
 
 gtty reports a logged QSO two ways:

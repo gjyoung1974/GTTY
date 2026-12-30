@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 gtty contributors
 // Olivia and Contestia modulator: queues ASCII characters and generates the tones. A symbol is one tone
 // under a raised-cosine envelope two symbol periods long, each overlapping the next by
 // half, which keeps the signal inside its band. Characters go out a block at a

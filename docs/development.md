@@ -9,11 +9,11 @@ nav_order: 17
 
 | Directory | Contents |
 |---|---|
-| `src/core` | GUI-independent library: Baudot codec; the RTTY modulator, demodulators, decoder bank and voter; the PSK and Olivia/Contestia modems; both Skimmers; PortAudio engine; Hamlib wrapper, FSK keyer, serial PTT and the radio's decode port; logbook, ADIF, callsign and SCP tools; macros; cluster and callbook clients; WSJT-X UDP, the XML-RPC server and the fldigi method table, the logbook server clients, the spot feed and PSK Reporter; TX/RX orchestration |
+| `src/core` | GUI-independent library: Baudot codec; the RTTY modulator, demodulators, decoder bank and voter; the PSK and Olivia/Contestia modems; both Skimmers; PortAudio engine; Hamlib wrapper, FSK keyer, serial PTT and the radio's decode port; logbook, ADIF, callsign and SCP tools; macros; cluster and callbook clients; WSJT-X UDP, the XML-RPC server and the fldigi method table, the click feed for contest loggers, the logbook server clients, the spot feed and PSK Reporter; TX/RX orchestration |
 | `src/cli` | `gtty-cli` |
 | `src/gui` | The GTK4/libadwaita application: main window, Preferences dialog, waterfall, XY scope, settings and configurations, the keyring |
-| `tests` | ctest unit tests, one program per area (`tests/CMakeLists.txt` lists them), and `tests/integration`, gtty driven by other programs' own client code |
-| `tools` | `bench_rtty.py`, the decoder benchmark on recordings (`tests/bench_channel.cpp` is the one on simulated channels) |
+| `tests` | ctest unit tests, one program per area (`tests/CMakeLists.txt` lists them), `tests/integration`, gtty driven by other programs' own client code, and two benches: `bench_channel` and `tinyfsk_sim` |
+| `tools` | `bench_rtty.py`, the decoder benchmark on recordings, and `bench_reference.py`, a second opinion on the same recordings from a reference program (`tests/bench_channel.cpp` is the one on simulated channels) |
 | `packaging` | Man pages, Debian changelog and copyright, AppImage build script |
 | `data` | Desktop entry, AppStream metainfo, icon |
 | `docs` | This manual and the architecture notes |
@@ -77,16 +77,18 @@ LSAN_OPTIONS=suppressions=$PWD/tests/lsan.supp ctest --test-dir build-asan
 cmake -S . -B build-tsan -DGTTY_SANITIZE=thread -DGTTY_BUILD_GUI=OFF
 cmake --build build-tsan
 TSAN_OPTIONS=suppressions=$PWD/tests/tsan.supp \
-  setarch "$(uname -m)" -R ctest --test-dir build-tsan -E test_text_append
+  setarch "$(uname -m)" -R ctest --test-dir build-tsan -E 'test_text_append|test_xyscope'
 ```
 
-The two suppression files name only what other libraries do: fontconfig and GTK keep memory for the life of the process, and Hamlib's `rig_open()` races with its own threads over a debug buffer. `setarch -R` switches address-space randomisation off for the run; ThreadSanitizer cannot map its memory with the randomisation recent kernels use. `test_text_append` is left out under ThreadSanitizer: it is single-threaded and runs inside GTK, which is not instrumented. The `sanitizers` job in `.github/workflows/build.yml` runs both on every push.
+The two suppression files name only what other libraries do: fontconfig and GTK keep memory for the life of the process, and Hamlib's `rig_open()` races with its own threads over a debug buffer. `setarch -R` switches address-space randomisation off for the run; ThreadSanitizer cannot map its memory with the randomisation recent kernels use. `test_text_append` and `test_xyscope` are left out under ThreadSanitizer: they are single-threaded and run inside GTK, which is not instrumented. The `sanitizers` job in `.github/workflows/build.yml` runs both on every push.
+
+The two macOS jobs, `test-macos` and `macos-app`, run on the project's own Mac (a self-hosted runner labelled `macOS`, `ARM64`) for a push, a tag and a pull request from a branch of this repository; a release's disk image is built there, so a release waits for that machine to be online. A pull request from a fork runs on GitHub's macOS runner instead: its code is somebody else's, and a self-hosted runner is a machine it would stay on.
 
 In CI the `test` job runs the unit tests under `xvfb-run`, so `test_text_append` has a display, and then the integration tests that need no other program (`tlf_integration`, `cqrlog_integration`, `log_forwarding`, `online_logs`, `spot_feed`), with `rigctld` and with PulseAudio's null output as the sound device; there a skipped test fails the job. The two Not1MM tests need a Not1MM installation and run nightly in `.github/workflows/integration.yml`, which can also be started by hand (`gh workflow run integration`).
 
 ## Packaging
 
-`.github/workflows/build.yml` builds and tests on Ubuntu 24.04 on every push, builds `.deb` packages for Debian 13 and Ubuntu 24.04, 25.04 and 25.10 on amd64 and arm64, builds x86_64 and aarch64 AppImages with Hamlib 4.7.2, and attaches everything to the GitHub release when a `v*` tag is pushed.
+`.github/workflows/build.yml` builds and tests on Debian 13 on every push (in a `debian:trixie` container: GitHub has no Debian runners), builds `.deb` packages for Debian 13 and Ubuntu 24.04, 25.04 and 25.10 on amd64 and arm64, builds x86_64 and aarch64 AppImages with Hamlib 4.7.2, and attaches everything to the GitHub release when a `v*` tag is pushed.
 
 The `deb` job runs `lintian` on each package and fails on an error or a warning; a tag that is accepted goes into an override with its reason. The `test` job validates the metainfo with `appstreamcli` and the desktop entry with `desktop-file-validate`.
 
@@ -97,8 +99,9 @@ Locally: `cd build && cpack -G DEB` makes a `.deb`; `packaging/build-appimage.sh
 gtty builds for 64-bit Windows 10 and 11 with MinGW-w64, either in an MSYS2 UCRT64 shell
 or cross-compiled from Linux. It is experimental: nobody has yet transmitted with it, and
 the serial code in particular (FSK keying, PTT) has been run only as far as Wine goes.
-There is no Windows package in a release; the `windows` CI job builds one on every push
-and keeps the `.zip` and the installer as artifacts of the run.
+The `windows` CI job builds a `.zip` and an unsigned installer on every push and keeps
+them as artifacts of the run; a release publishes them when that job passed, and goes
+out without them when it did not.
 
 What differs from Linux and macOS is kept in a few places:
 
@@ -147,13 +150,19 @@ To release, tag the commit `vMAJOR.MINOR.PATCH` and push the tag; nothing else n
 
 A source tarball made by `git archive` or downloaded from GitHub carries its version in `.git_archival.txt`. Where neither git nor that file is available, set `GTTY_VERSION_OVERRIDE` (a `-D` option to CMake or an environment variable) to the version to report.
 
+## Contributors in the About window
+
+The Credits page of the About window lists the people in the `AUTHORS` file at the top of the sources: `[Developers]` for everybody with a commit, `[Thanks]` for ideas, reports and testing. Each line is shown as it is written, so a callsign or a GitHub name can stand beside the name. `cmake/GttyAuthors.cmake` writes the lists into `gtty_authors.h` on every build; the file is in the sources and not read from git, so a build from a source archive shows the same names.
+
+`tools/check_authors.py --always` fails when a name with a commit (or named in a `Co-authored-by` line) is missing. CI runs it as the ctest test `authors_current`; elsewhere that test reports "skipped", since a distribution's packaging repository has commits of its own. Somebody who has committed under two names gets a line under `[Aliases]`. Programs named as co-authors are left out: the list is of people.
+
 ## Tuning the decoders on your own recordings
 
 `tools/bench_rtty.py` decodes recordings with known content and reports the character error rate per engine.
 
 1. **Record.** `gtty-cli record out.wav --in <device> --seconds 600` captures raw audio. WebSDR recordings (16-bit WAV) work directly. For SDR I/Q files add `--iq --center 1000` on the decode side.
 2. **Find the tones.** Read mark and shift off the waterfall, or run `gtty-cli decode file.wav --mark 2125 --shift 170` and look at the reported AFC.
-3. **Pick a reference.** A beacon or a station repeating a fixed line gives a character error rate; anything else gives framing-error counts only. Count how often the line was sent (`--lines N`) to get the error rate over the whole transmission, lost lines included.
+3. **Pick a reference.** A beacon or a station repeating a fixed line gives a character error rate; anything else gives framing-error counts only. Count how often the line was sent (`--lines N`) to get the error rate over the whole transmission, lost lines included. When the transmission is not one line repeated (a bulletin, a test tape), write all of it to a file and pass `--ref-file` instead of `--ref` and `--lines`.
 4. **Run all engines:**
 
    ```
@@ -167,6 +176,26 @@ A source tarball made by `git archive` or downloaded from GitHub carries its ver
 8. **Know the scorer.** It reports two figures. **CER** is the edit distance (substitutions, deletions, insertions) between everything the decoder printed and the whole transmission, over the transmission's length; it needs `--lines`, and what is printed before the first line and after the last is not counted. **printed** scores line by line and only the lines the decoder printed at all, so a decoder that prints nothing in a fade loses nothing there: use it to compare with measurements made before December 2026, not to rank decoders. Short recordings are dominated by the lock-up at the start; use at least a few minutes.
 
 The scorer can also score another program's output: `tools/bench_rtty.py --score-file mmtty.txt --ref "<beacon text>" --lines N`.
+
+## A second opinion on the same recordings
+
+An error rate means little without an established decoder's on the same audio. `tools/bench_reference.py` plays the recordings into fldigi, which is what an RTTY operator on Linux is most likely to have, and scores what its receive pane holds with the same two figures:
+
+```
+python3 tools/bench_reference.py --out /tmp/reference-text      # the built-in list
+python3 tools/bench_reference.py --file rec.wav --mark 2125 --shift 170 \
+    --ref "THE QUICK BROWN FOX ... DE W6IWI" --lines 54
+```
+
+It is a yardstick for work on gtty's decoders, not a ranking of programs. fldigi runs here on a handful of recordings with settings nobody tuned for them, and it is a general-purpose program that does a great deal more than RTTY; gtty also speaks its XML-RPC and reads its macro tags, and owes it both. Keep that in mind before quoting a figure anywhere.
+
+Each recording gets an instance of its own, with an empty configuration directory (yours in `~/.fldigi` is not read or written), on an Xvfb display, listening to a temporary PulseAudio / PipeWire null sink that `paplay` plays the recording into. The receive text is read over XML-RPC and saved under `--out`. It runs in real time: the recordings play side by side, so the built-in list takes as long as its longest recording, 39 minutes. I/Q recordings are left out.
+
+The program runs with its defaults and the squelch off. `--squelch LEVEL`, `--no-afc` and `--set KEY=VALUE` (any entry of `fldigi_def.xml`, `RTTYBW=90` for one) change that; say which were used with any figure. gtty's default tone pair has space above mark and fldigi's the other way round, so the script turns **Rv** on for it.
+
+It needs fldigi built with PulseAudio (`--program` or `$BENCH_PROGRAM` if it is not on the path), `pactl`, `paplay`, `sox` for `--limit` and `--start`, and Xvfb. Without root, `apt-get download xvfb && dpkg -x xvfb_*.deb ~/.cache/gtty/xvfb` puts Xvfb where the script looks. `--show` uses the desktop instead and opens a window for each recording.
+
+Recordings are looked for under the source tree (`resources/`, not in git) and then in the directory `$GTTY_RECORDINGS` names; `bench_rtty.py` does the same.
 
 ## Measuring the decoders on a simulated HF channel
 
@@ -184,11 +213,43 @@ build/tests/bench_channel --profiles mid-moderate --snr 0 --seeds 1 --messages 8
 - `--scenario text` is one long transmission; `contest` is short transmissions with noise between them, which also counts what is printed when nobody is sending. The default runs both.
 - The error rate is the edit distance between the text sent and the text printed, over the length of the text sent. Each seed is another stretch of fading and noise; with the default three seeds a point is about 1,650 characters, so differences under a point or two are not significant. Raise `--seeds` before believing a small one.
 - `--detail` adds, for the Correlator and the best guess, the rate with shift errors forgiven and with spaces ignored as well, which shows how much of the loss is not in the bits.
+- `--tone-down mark|space --by DB` takes one of the two tones down before the channel (30 dB without `--by`): a selective fade that stays on one tone, or a notch or a filter edge in the receiver. The fading profiles take both tones down together most of the time and do not show what a decoder does on one tone alone.
 - `--show` prints the text sent and what each column printed; `--csv` writes one line per point and engine.
 
 It is not run by `ctest`: it measures, it does not pass or fail. Run it with the same arguments before and after a change to the decoders or the vote.
 
 `gtty-cli channel in.wav out.wav --profile mid-moderate --snr 0` puts any recording through the same channel, for listening, for the waterfall, or to hand the same file to another program and score its output with `tools/bench_rtty.py --score-file`.
+
+## Keying a simulated TinyFSK adapter
+
+`tests/tinyfsk_sim.h` is the TinyFSK 1.1.0 sketch (K0SM) on a pseudo-terminal: its own functions line for line, run on a simulated clock with what the board gives them. That is the UART (a receive buffer of 63 that overflows, bytes in and out at 9600 baud), the half-bit timer, the EEPROM, the boot loader that is deaf for a while after a reset, and the PTT and FSK pins. A receiver on the FSK pin reads the characters back, so a test can ask what a printer would have shown and not only what the adapter was told. `tests/test_tinyfsk_keyer.cpp` runs the keyer and the transmitter against it under `ctest`, with the adapter's clock ten times fast.
+
+`build/tests/tinyfsk_sim` is the same adapter at its real speed, for `gtty-cli` or the window to key (the reset when the port is opened has been tried on Linux only):
+
+```
+build/tests/tinyfsk_sim --link /tmp/tinyfsk --wav keyed.wav
+build/src/cli/gtty-cli tinyfsk /tmp/tinyfsk --text "RYRY DE N0CALL 599 001 K"
+build/src/cli/gtty-cli decode keyed.wav          # after Ctrl-C in the simulator
+```
+
+In the window: **Preferences > Transmit**, method **TinyFSK (serial)**, and the port as **FSK serial device**. Nothing is transmitted: there is no radio on the other end. For each transmission it prints the time, the codes keyed, the characters the sketch took and the characters the receiver printed from the pin:
+
+```
+[    2.475] PTT on
+[    8.395] PTT off after 5.920 s: 35 codes (7 shifts, 0 idles); lead 150.0 ms, first start bit 0.75 bits, shortest stop 1.24 bits
+    took     "RYRY DE N0CALL 599 001 001 K"
+    printed  "RYRY DE N0CALL 599 001 001 K"
+```
+
+- `--wav FILE` writes the FSK pin as AFSK audio (mark 2125 Hz, space 2295 Hz; `--mark`, `--shift`), which `gtty-cli decode` and other programs read. The pauses between transmissions are cut to half a second.
+- `--radio-mark-low` is a radio that takes LOW as mark, for **Invert FSK polarity**. Without it, text keyed with the polarity inverted prints as garbage, as it would on the air.
+- `--eeprom FILE` keeps the speed and polarity between runs, as the adapter's EEPROM does.
+- The board resets each time the port is opened and spends `--boot-ms` (1500) in its boot loader; `--no-reset` is a board with that disabled. `--silent` is an adapter that writes nothing back, and `--at-once` delivers what is written to its serial buffer with no 9600 baud in between.
+- `--codes` prints every Baudot code as it is keyed, and `--speedup N` runs the adapter's clock faster.
+
+Two things in its output are the firmware's and not gtty's. The first start bit of a transmission is between half a bit and one bit long, because the sketch's timer runs on through the 150 ms it waits after keying PTT; a receiver that times from the start bit's edge sees it as a short stop after the first code. And PTT drops as the last stop bit ends: the sketch's 25 ms tail comes after it has let go.
+
+What the simulator does not have: the levels and edges of real pins, a USB serial chip's buffering, and what an AVR does when the sketch writes outside its arrays. The send buffer's counter is one byte, so 256 characters waiting in the adapter lose all of them; the simulator counts that, and the keyer never has more than 32 waiting.
 
 ## Architecture
 

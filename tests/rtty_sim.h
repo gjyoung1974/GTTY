@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 gtty contributors
 // Shared RTTY simulation helpers for the modem tests:
 // modulator -> channel (noise, offset, resampling) -> demodulator.
 #pragma once

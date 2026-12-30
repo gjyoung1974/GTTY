@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 gtty contributors
 // The radio's own RTTY decoder, read from a serial port.
 //
 // Some radios print what their built-in decoder reads as plain characters on a

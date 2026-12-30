@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 gtty contributors
 // Minimal XML-RPC over HTTP server, compatible with the clients that talk to
 // fldigi (CQRLOG, TLF, Not1MM, ...). One server thread serves all connections
 // side by side; the handler is invoked on that thread, one request at a time.

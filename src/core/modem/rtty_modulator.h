@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 gtty contributors
 // AFSK RTTY modulator: queues 5-bit Baudot codes and generates a
 // phase-continuous two-tone FSK audio signal with start/stop framing.
 // queueCode() may be called from one thread while generate() runs in the

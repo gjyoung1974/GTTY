@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 gtty contributors
 // PSK Reporter (https://pskreporter.info) client: reports the stations gtty
 // decodes so they appear on the PSK Reporter map, as WSJT-X and fldigi do.
 //

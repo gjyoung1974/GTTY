@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 gtty contributors
 cmake_minimum_required(VERSION 3.20)
 
 # The version comes from git (the tag, or the tag and commit): see cmake/GttyVersion.cmake.
@@ -15,7 +17,7 @@ set(GTTY_VERSION_SCRIPT_ARGS -DSOURCE_DIR=${CMAKE_SOURCE_DIR} -DOUT_DIR=${GTTY_G
 execute_process(COMMAND ${CMAKE_COMMAND} ${GTTY_VERSION_SCRIPT_ARGS} COMMAND_ERROR_IS_FATAL ANY)
 add_custom_target(gtty_version ALL
   COMMAND ${CMAKE_COMMAND} ${GTTY_VERSION_SCRIPT_ARGS}
-  BYPRODUCTS ${GTTY_GENERATED_DIR}/gtty_version.h ${GTTY_GENERATED_DIR}/gtty.1 ${GTTY_GENERATED_DIR}/gtty-cli.1
+  BYPRODUCTS ${GTTY_GENERATED_DIR}/gtty_version.h ${GTTY_GENERATED_DIR}/gtty_authors.h ${GTTY_GENERATED_DIR}/gtty.1 ${GTTY_GENERATED_DIR}/gtty-cli.1
              ${GTTY_GENERATED_DIR}/changelog ${GTTY_GENERATED_DIR}/io.github.gtty.metainfo.xml
   COMMENT "Checking the version in git" VERBATIM)
 # The package version below is fixed when CMake runs; re-run it when HEAD moves.

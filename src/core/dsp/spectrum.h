@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 gtty contributors
 // Windowed power spectrum for the waterfall display (FFTW, single precision).
 #pragma once
 #include <complex>

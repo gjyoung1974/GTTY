@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 gtty contributors
 // PSK31 / PSK63 modulator: queues ASCII characters and generates BPSK or QPSK at 31.25 or
 // 62.5 baud, each symbol fading into the next along a cosine so the signal stays as wide
 // as its symbol rate. In BPSK a reversal is a 0 and no reversal a 1; characters go out in

@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 gtty contributors
 // Uploads to the online logbooks: the requests as text, the answers read, the logbook's
 // record of what has been uploaded, and the whole path against stand-ins: a small HTTP
 // server here for QRZ.com, Wavelog and World Radio League, a shell script for TQSL. Nothing leaves the machine.

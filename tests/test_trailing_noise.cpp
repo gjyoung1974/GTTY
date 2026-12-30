@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 gtty contributors
 // The noise after a transmission is set apart from its last word.
 #include "core/modem/trailing_noise.h"
 #include "core/events.h"

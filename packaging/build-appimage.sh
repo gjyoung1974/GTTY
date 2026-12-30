@@ -1,4 +1,6 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 gtty contributors
 # Build an AppImage of gtty.
 # Expects a configured and built tree in $BUILD_DIR (default: build) on a host with
 # the runtime libraries installed. Uses linuxdeploy for shared-library collection and
@@ -9,6 +11,10 @@
 # has neither). There the script collects the libraries itself and puts the AppDir behind
 # the uruntime static runtime; this needs patchelf and mksquashfs (squashfs-tools).
 # BUNDLER=builtin forces that path on any architecture.
+#
+# The licence of every bundled library goes into usr/share/doc/<package>/copyright, from
+# the Debian or Ubuntu package the library belongs to. Hamlib is built from source for
+# the AppImage, so its licence comes from that source tree: $HAMLIB_SRC (default ./hamlib).
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 BUILD_DIR="${BUILD_DIR:-$ROOT/build}"
@@ -41,6 +47,65 @@ libdir() {  # first existing multiarch or plain lib dir containing $1
     [ -e "$d/$1" ] && { echo "$d/$1"; return 0; }
   done
   return 1
+}
+
+# --- The licences of what is bundled. The libraries are LGPL, GPL, MIT and BSD, and each
+# of those asks that its text goes where the library goes. A file that no package owns
+# and that is not Hamlib's stops the build: the bundle would lack its licence.
+HAMLIB_SRC="${HAMLIB_SRC:-$ROOT/hamlib}"
+host_path() {  # where on this system the bundled library $1 (a file name) came from
+  local p
+  p="$(PATH="$PATH:/sbin:/usr/sbin" ldconfig -p 2>/dev/null | awk -v n="$1" '$1 == n { print $NF; found = 1 } found { exit }')" || true
+  [ -n "$p" ] && [ -e "$p" ] && { echo "$p"; return 0; }
+  libdir "$1" && return 0
+  # a library its owner keeps out of the search path (libpulsecommon in pulseaudio/)
+  p="$(find -L /usr/lib /usr/lib64 /usr/local/lib -maxdepth 4 -name "$1" -print -quit 2>/dev/null)" || true
+  [ -n "$p" ] && { echo "$p"; return 0; }
+  return 1
+}
+licence_of() {  # host file: copy the copyright file of the package that owns it
+  local file="$1" real pkg
+  real="$(readlink -f "$file")"
+  pkg="$(dpkg-query -S "$real" 2>/dev/null | head -1 | cut -d: -f1)" || true
+  [ -n "$pkg" ] || pkg="$(dpkg-query -S "$file" 2>/dev/null | head -1 | cut -d: -f1)" || true
+  if [ -z "$pkg" ]; then
+    case "$(basename "$file")" in
+      libhamlib*|hamlib-*)
+        [ -f "$HAMLIB_SRC/COPYING.LIB" ] || { echo "error: no Hamlib source in $HAMLIB_SRC for its licence (set HAMLIB_SRC)" >&2; exit 1; }
+        mkdir -p "$APPDIR/usr/share/doc/hamlib"
+        cp "$HAMLIB_SRC/COPYING" "$HAMLIB_SRC/COPYING.LIB" "$HAMLIB_SRC/AUTHORS" "$APPDIR/usr/share/doc/hamlib/"
+        return 0 ;;
+    esac
+    echo "error: no package owns $file, so the bundle would lack its licence" >&2
+    exit 1
+  fi
+  [ -f "$APPDIR/usr/share/doc/$pkg/copyright" ] && return 0
+  [ -f "/usr/share/doc/$pkg/copyright" ] || { echo "error: package $pkg ($file) has no /usr/share/doc/$pkg/copyright" >&2; exit 1; }
+  mkdir -p "$APPDIR/usr/share/doc/$pkg"
+  cp -L "/usr/share/doc/$pkg/copyright" "$APPDIR/usr/share/doc/$pkg/copyright"
+}
+deploy_licences() {
+  command -v dpkg-query >/dev/null || { echo "error: dpkg-query is needed to find the bundled libraries' licences" >&2; exit 1; }
+  local f src
+  cp "$ROOT/LICENSE" "$APPDIR/usr/share/doc/gtty/"
+  for f in "$APPDIR"/usr/lib/*.so*; do
+    [ -f "$f" ] || continue
+    src="$(host_path "$(basename "$f")")" || { echo "error: $(basename "$f") is bundled but not found on this system" >&2; exit 1; }
+    licence_of "$src"
+  done
+  for f in "$APPDIR"/usr/lib/hamlib/*.so*; do
+    [ -f "$f" ] || continue
+    for src in /usr/lib/*/hamlib/"$(basename "$f")" /usr/local/lib/hamlib/"$(basename "$f")"; do
+      [ -e "$src" ] && { licence_of "$src"; break; }
+    done
+  done
+  for f in "$PIXBUF_MODDIR"/*.so; do
+    [ -e "$f" ] && licence_of "$f"
+  done
+  licence_of "$QUERY"
+  [ -f /usr/share/icons/Adwaita/index.theme ] && licence_of /usr/share/icons/Adwaita/index.theme
+  [ -f /usr/share/icons/hicolor/index.theme ] && licence_of /usr/share/icons/hicolor/index.theme
+  echo "licences of $(ls "$APPDIR/usr/share/doc" | wc -l) packages in $APPDIR/usr/share/doc"
 }
 
 # --- GSettings schemas (GTK4 reads org.gtk.gtk4.Settings.*)
@@ -116,6 +181,7 @@ if [ "$BUNDLER" = linuxdeploy ]; then
     --executable "$APPDIR/usr/bin/gtty" --executable "$APPDIR/usr/bin/gtty-cli" \
     --executable "$APPDIR/usr/bin/gdk-pixbuf-query-loaders" \
     --deploy-deps-only "$APPDIR/usr/lib/gdk-pixbuf-2.0/2.10.0/loaders"
+  deploy_licences
   set_diricon
   APPIMAGE_EXTRACT_AND_RUN=1 "$TOOLS/linuxdeploy" --appdir "$APPDIR" --output appimage
   check_diricon
@@ -175,6 +241,7 @@ for f in "$APPDIR"/usr/bin/* "$LOADERS"/*.so "$APPDIR"/usr/lib/hamlib/*.so*; do
   is_elf "$f" && deploy_deps "$f"
 done
 ls "$APPDIR"/usr/lib/*.so* >/dev/null   # nothing collected means ldd gave no usable output
+deploy_licences
 
 set_rpath() {  # rpath file...
   local rpath="$1" f; shift

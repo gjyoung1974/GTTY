@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 gtty contributors
 // SQLite logbook with ADIF export and dupe checking.
 #pragma once
 #include <cstdint>
@@ -38,7 +40,16 @@ class Logbook {
   bool isOpen() const { return db_ != nullptr; }
 
   bool add(Qso& q, std::string& err);  // fills q.id
+  // The QSO with q.id, as q has it now. What the online logbooks were sent stays as it was:
+  // an upload is not sent again because the QSO was corrected.
+  bool update(const Qso& q, std::string& err);
+  // The QSO and the note of where it was uploaded, both or neither.
+  bool remove(int64_t qsoId, std::string& err);
+  // "YYYY-MM-DD HH:MM:SS" with a date and time that can be: what the exports, the uploads
+  // and the contest's start date take a QSO's time to be.
+  static bool isTimeUtc(const std::string& s);
   std::vector<Qso> recent(int limit) const;
+  std::vector<Qso> search(const std::string& query, int limit = 500) const;
   std::vector<Qso> find(const std::string& call) const;
   // Worked before on this band and in this mode. In a contest (setContest) only that
   // contest's QSOs count, and the mode does not: a station is worked once a band.

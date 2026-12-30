@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 gtty contributors
 // Appending received text to a GtkTextBuffer without disturbing a selection.
 //
 // The buffer's insert and selection-bound marks follow text inserted where they stand,

@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 gtty contributors
 // Telnet spot feed: gtty as a small DX cluster node. Loggers connect to it as
 // they would to a cluster or to a CW Skimmer and receive a "DX de" line for
 // every station the skimmer identifies, so their band maps fill from the

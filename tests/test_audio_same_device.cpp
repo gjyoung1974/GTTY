@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 gtty contributors
 // Receiving and transmitting on one sound device: the input has to keep delivering after the
 // output opens. On macOS it did not on devices where the two asked for different buffer sizes
 // (issue #91, aggregate devices). This opens a real device, so it is opt-in:

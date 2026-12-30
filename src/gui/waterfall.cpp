@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 gtty contributors
 #include "waterfall.h"
 
 #include "core/dsp/signal_center.h"
@@ -119,6 +121,12 @@ void Waterfall::setCarrierMode(bool on) {
   gtk_widget_queue_draw(area_);
 }
 
+void Waterfall::setHoverBand(bool on) {
+  if (on == hoverBand_) return;
+  hoverBand_ = on;
+  gtk_widget_queue_draw(area_);
+}
+
 double Waterfall::signalCenterNear(double hz, double widthHz) const {
   return gtty::signalCenterNear(avgPower_, binHz_, hz, std::pow(10.f, floorDb_ / 10.f), widthHz);
 }
@@ -179,12 +187,14 @@ void Waterfall::addSpectrum(const std::vector<float>& db, double binHz) {
   double dt = lastSpectrumUs_ ? (now - lastSpectrumUs_) / 1e6 : 0.0;
   lastSpectrumUs_ = now;
   if (dt > 0 && dt < 2) rowsPerSec_ = rowsPerSec_ > 0 ? 0.9 * rowsPerSec_ + 0.1 / dt : 1 / dt;
-  if (!txHold_.update(transmitting_, now / 1e6)) {
+  float peak = *std::max_element(db.begin() + b0, db.begin() + b1);
+  // Also skip pure digital silence (-120 dB) so muted frames racing ahead of/behind
+  // transmitting_ cannot collapse the noise floor tracker.
+  if (!txHold_.update(transmitting_, now / 1e6) && peak > -115.f) {
     if (avgPower_.size() != db.size()) avgPower_.assign(db.size(), 0.f);
     for (size_t k = 0; k < db.size(); ++k) avgPower_[k] += 0.1f * (std::pow(10.f, db[k] / 10.f) - avgPower_[k]);
     float fl = noise_.update(db.data() + b0, b1 - b0, binHz, dt);
     floorDb_ = 0.95f * floorDb_ + 0.05f * fl;
-    float peak = *std::max_element(db.begin() + b0, db.begin() + b1);
     float desired = std::max(30.f, peak - floorDb_ + 6.f);
     rangeDb_ = 0.95f * rangeDb_ + 0.05f * desired;
   }
@@ -344,6 +354,28 @@ void Waterfall::draw(GtkDrawingArea*, cairo_t* cr, int w, int h, gpointer p) {
   cursor(self->mark_, 1, 0.3, 0.3, false);
   if (self->carrierMode_) cursor(self->space_, 1, 0.3, 0.3, false);
   else cursor(self->space_, 0.3, 0.6, 1, false);
+  // Hover split-band preview in Lock mode: shows where a click will land.
+  if (self->hoverBand_ && !self->carrierMode_ && self->hoverHz_ >= 0 && !self->dragging_) {
+    double half = std::fabs(self->nomSpace_ - self->nomMark_) / 2.0;
+    double hMark = self->nomMark_ > self->nomSpace_ ? self->hoverHz_ + half : self->hoverHz_ - half;
+    double hSpace = self->nomMark_ > self->nomSpace_ ? self->hoverHz_ - half : self->hoverHz_ + half;
+    double xa = self->hzToX(std::min(hMark, hSpace), w);
+    double xb = self->hzToX(std::max(hMark, hSpace), w);
+    cairo_set_source_rgba(cr, 1, 1, 1, 0.08);
+    cairo_rectangle(cr, xa, 0, xb - xa, h);
+    cairo_fill(cr);
+    double d[] = {4, 3};
+    cairo_set_dash(cr, d, 2, 0);
+    cairo_set_line_width(cr, 1.0);
+    cairo_set_source_rgba(cr, 1, 0.45, 0.45, 0.75);
+    cairo_move_to(cr, self->hzToX(hMark, w), 0);
+    cairo_line_to(cr, self->hzToX(hMark, w), h);
+    cairo_stroke(cr);
+    cairo_set_source_rgba(cr, 0.45, 0.7, 1, 0.75);
+    cairo_move_to(cr, self->hzToX(hSpace, w), 0);
+    cairo_line_to(cr, self->hzToX(hSpace, w), h);
+    cairo_stroke(cr);
+  }
   cairo_set_dash(cr, nullptr, 0, 0);
   // Time stamps and dial changes, clipped to the waterfall.
   if (!self->marks_.empty()) {

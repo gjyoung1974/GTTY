@@ -1,4 +1,7 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 gtty contributors
 // MainWindow: WSJT-X UDP (GridTracker2), fllog and Xlog forwarding.
+#include <cstdio>
 #include "main_window_impl.h"
 
 namespace gtty {
@@ -84,7 +87,17 @@ void MainWindow::gtReportLine(const std::string& line) {
 void MainWindow::gtReportQso(const Qso& q) {
   if (!gt_.isOpen() || !settings_.gtSendLogged) return;
   WsjtxQso w;
+  // The time the log gave the contact, not the time now: the clock may have moved on a
+  // second since, and the ADIF record of the same contact carries the logged time. A
+  // program that takes both (QLog, WaveLogGate) must find them alike.
   int64_t now = static_cast<int64_t>(g_get_real_time() / G_USEC_PER_SEC);
+  int y, mo, d, h, mi, sec;
+  if (std::sscanf(q.timeUtc.c_str(), "%d-%d-%d %d:%d:%d", &y, &mo, &d, &h, &mi, &sec) == 6) {
+    if (GDateTime* t = g_date_time_new_utc(y, mo, d, h, mi, sec)) {
+      now = g_date_time_to_unix(t);
+      g_date_time_unref(t);
+    }
+  }
   w.timeOffUnix = now;
   w.timeOnUnix = now;
   w.dxCall = q.call;

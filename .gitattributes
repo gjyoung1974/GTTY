@@ -1,2 +1,7 @@
 # Lets a source tarball ("git archive", GitHub downloads) know its own version.
 .git_archival.txt export-subst
+
+# Line feeds in the working tree on every system, whatever core.autocrlf says. Git for
+# Windows turns them into CR LF by default; MSYS2's git, which the Windows build runs,
+# does not, and then calls every file changed: the version came out as "0.6.5-dirty".
+* text=auto eol=lf

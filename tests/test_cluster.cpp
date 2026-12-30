@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 gtty contributors
 // DX cluster spot-line parsing and the RTTY filter.
 #include "core/net/cluster_client.h"
 #include "check.h"

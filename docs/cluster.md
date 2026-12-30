@@ -42,4 +42,4 @@ The entry at the bottom of the Cluster page sends a command to the node when you
 
 ## Showing and hiding
 
-The sidebar button in the header bar, **Band map** in the menu and the arrow button in the sidebar header show or hide the sidebar. Its state is kept in the configuration. Turning the Skimmer on opens the sidebar on the Skimmer page.
+The sidebar button in the header bar, **Band map** in the menu and the arrow button in the sidebar header show or hide the sidebar. Its state is kept in the configuration. The sidebar is on the right of the window, or on the left with *Preferences → Station → Sidebar on the left*. Turning the Skimmer on opens the sidebar on the Skimmer page.

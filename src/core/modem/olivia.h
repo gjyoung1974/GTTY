@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 gtty contributors
 // Olivia and Contestia (Pawel Jalocha SP9VRC; Contestia by Nick Fedoseev UT2UZ): the
 // block code under the tones.
 // An Olivia block is 64 symbols and carries one 7-bit character per bit of a symbol (three

@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 gtty contributors
 // The radio's built-in decoder read from a serial port. A pseudo-terminal stands in
 // for the radio's port: what is written to its master side is what the radio would
 // send. The real thing (an Icom's "RTTY Decode" port) is not covered here.

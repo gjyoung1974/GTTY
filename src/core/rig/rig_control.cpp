@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 gtty contributors
 #include "core/rig/rig_control.h"
 
 #include <hamlib/rig.h>
@@ -131,6 +133,9 @@ void RigControl::pollLoop() {
     {
       std::lock_guard<std::mutex> lk(mu_);
       if (rig_) {
+        ptt_t p = RIG_PTT_OFF;
+        if (pttPort_.isOpen()) state_.ptt = pttPort_.get();
+        else if (rig_get_ptt(rig_, RIG_VFO_CURR, &p) == RIG_OK) state_.ptt = p != RIG_PTT_OFF;
         freq_t f = 0;
         int rc = rig_get_freq(rig_, RIG_VFO_CURR, &f);
         if (rc == RIG_OK) { state_.freqHz = f; state_.error.clear(); }
@@ -140,17 +145,19 @@ void RigControl::pollLoop() {
         state_.widthRefusedHz = 0;
         if (rig_get_mode(rig_, RIG_VFO_CURR, &m, &w) == RIG_OK) {
           state_.mode = rig_strrmode(m);
-          state_.widthHz = static_cast<int>(w);
-          state_.widthRefusedHz = widthCheck_.polled(state_.widthHz, WidthCheck::Clock::now());
+          // Some rigs report 0 or a TX passband width while transmitting; keep the RX width.
+          if (!state_.ptt) {
+            state_.widthHz = static_cast<int>(w);
+            state_.widthRefusedHz = widthCheck_.polled(state_.widthHz, WidthCheck::Clock::now());
+          }
         }
-        ptt_t p = RIG_PTT_OFF;
-        if (pttPort_.isOpen()) state_.ptt = pttPort_.get();
-        else if (rig_get_ptt(rig_, RIG_VFO_CURR, &p) == RIG_OK) state_.ptt = p != RIG_PTT_OFF;
-        if (sinceIfShift <= 0) {
-          readIfShift();
-          sinceIfShift = std::max(1, 1000 / std::max(1, cfg_.pollMs));
+        if (!state_.ptt) {
+          if (sinceIfShift <= 0) {
+            readIfShift();
+            sinceIfShift = std::max(1, 1000 / std::max(1, cfg_.pollMs));
+          }
+          --sinceIfShift;
         }
-        --sinceIfShift;
       }
       snapshot = state_;
     }

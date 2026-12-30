@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 gtty contributors
 // The serial ports offered in Preferences, listed from a fake /dev and /sys.
 #include <unistd.h>
 

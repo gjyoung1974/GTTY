@@ -5,7 +5,7 @@ nav_order: 4
 
 # The main window
 
-From top to bottom the window holds the header bar, the waterfall and tuning scope, the receive panes, the transmit pane, the band buttons, the macro buttons, the log row, the control row and a status line. A sidebar on the right holds the DX cluster band map and the Skimmer list.
+From top to bottom the window holds the header bar, the waterfall and tuning scope, the receive panes, the transmit pane, the band buttons, the macro buttons, the log row, the control row and a status line. A sidebar on the right holds the DX cluster band map and the Skimmer list; *Preferences → Station → Sidebar on the left* moves it to the left.
 
 The dividers between the waterfall, the receive panes and the transmit pane can be dragged.
 
@@ -18,7 +18,7 @@ The dividers between the waterfall, the receive panes and the transmit pane can 
 | Mode | The rig's mode and filter width, *manual* when rig control is off, *rig offline* when it is on but the rig did not answer |
 | RX / TX / TUNE / ID | What the transmitter is doing. Green while receiving, red while keyed |
 | Sidebar button | Shows or hides the band map and Skimmer sidebar |
-| ☰ menu | Preferences, Configurations, Band map, Skimmer, Send CW ID, Reset AFC, Clear RX, Clear all text, Clear notches, Export ADIF, Export Cabrillo, Upload QSOs, Help, About |
+| ☰ menu | Preferences, Configurations, Band map, Skimmer, Detach XY scope, Send CW ID, Reset AFC, Clear RX, Clear all text, Clear notches, Export ADIF, Export Cabrillo, Upload QSOs, Help, About |
 
 The window title shows the name of the active configuration when it is not *Default*.
 
@@ -36,7 +36,7 @@ Mouse actions are described under [Tuning](tuning.md).
 
 To the right of the waterfall:
 
-- **XY scope**: the classic crossed-ellipse tuning display. Mark drives one axis, space the other. A well tuned signal shows two ellipses at right angles.
+- **XY scope**: the classic "crossed bananas" oscilloscope tuning display. Mark drives one axis, space the other, and the trace glows and fades as on a tube. A well tuned signal shows two ellipses at right angles. Double-click it for a window of its own (see [Tuning](tuning.md#the-xy-scope)).
 - **AFC readout**: how far the AFC has pulled the decoder from the nominal tones, with **SQL** appended while the squelch is closed.
 - **Quality bar**: the primary decoder's signal quality, 0 to 1. With the squelch on, a red line marks the gate and the shaded part to its left is the muted range: the fill is green while text passes and grey while it is muted.
 - **Level bar**: audio input level. Keep it out of the top band.
@@ -71,6 +71,8 @@ When a station stops sending, the decoders go on printing what the band noise sp
 - a number goes to **Exch rcvd**,
 - a word of letters goes to **Name**.
 
+**Double-click a word** to report it to a contest logger as well, when one reads gtty's [click feed](integrations.md#contest-logger-click-feed-and-literal-transmit).
+
 **A word in the wrong shift.** Baudot sends letters and figures on the same codes and switches between them with a shift character. When noise swallows that character the rest of the word prints in the wrong case: the serial number `126` arrives as `QWY`, since the digits share their codes with the top row of letters, and a call can arrive as `DF7:?`. Rest the pointer on such a word and a hint shows the other reading. Right-click it and choose **Change "QWY" to "126"** to rewrite it in that pane, after which it can be clicked like any other word. The hint appears for words made only of the letters Q W E R T Y U I O P and for words with punctuation in them; it is a suggestion, and ordinary words such as `TU` get one too.
 
 Received text is kept to about 200 000 characters per pane; older text is dropped.
@@ -89,7 +91,9 @@ Each band remembers where the dial last was, for RTTY, for PSK and for Olivia se
 
 ## Modem-only view
 
-When a contest logger such as TLF drives gtty over XML-RPC, the logger has its own band switching, macros and log entry. The modem-only view hides the band buttons, the macro buttons, the log row and the sidebar, leaving the waterfall, the receive panes, the transmit pane and the control row. It is on by default; turn it off under *Preferences → Station → Modem-only view*, or switch it with **Ctrl+M**, to use gtty's own band buttons, macros and log. The band map and Skimmer sidebar is hidden too; its button in the header bar opens it when you want the Skimmer list, without changing whether it shows in the full view. The F-key macros still work while hidden. The choice is saved with the configuration.
+When a contest logger such as TLF drives gtty over XML-RPC, the logger has its own band switching, macros and log entry. The modem-only view hides the band buttons, the macro buttons and the log row, leaving the waterfall, the receive panes, the transmit pane and the control row. It is on by default; turn it off under *Preferences → Station → Modem-only view*, or switch it with **Ctrl+M**, to use gtty's own band buttons, macros and log. The band map and Skimmer sidebar shows in both views until you hide it with its button in the header bar. The F-key macros still work while hidden. The choice is saved with the configuration.
+
+![gtty in the modem-only view: waterfall, XY scope, receive panes, transmit pane, control row and the Skimmer sidebar](screenshot-modem.png)
 
 ## Macro buttons
 
@@ -109,6 +113,7 @@ Twelve buttons in two rows, tied to **F1–F12**. Click or press the key to run 
 | QSO count | Total QSOs in the logbook |
 | **Log QSO** | Logs the QSO (**Ctrl+L**) |
 | **Clear** | Clears the fields |
+| **Logbook** | Opens the [logbook window](logging.md#the-logbook-window) |
 
 ## Control row
 
@@ -123,15 +128,17 @@ The controls sit in one row when the window is wide enough and wrap onto further
 | **Mode** | **RTTY**, **PSK31**, **PSK63**, **QPSK31**, **QPSK63**, or one of seven **OLIVIA** and seven **CONTESTIA** modes (tones/bandwidth). The band buttons, the macros, the log and the rig mode on TX follow it: see [Tuning](tuning.md#psk31-and-psk63) and [Olivia and Contestia](tuning.md#olivia-and-contestia) |
 | **Zoom** | Show the whole waterfall range (1×) or a half, a quarter or an eighth of it around the signal tuned in. Ctrl + scroll wheel on the waterfall does the same |
 | **Baud** | 45.45, 50, 75 or 100 baud |
-| **Shift/Tones ⋮** | Opens **Shift** (170, 200, 425, 450 or 850 Hz) and **Tones** (mark/space presets; *Custom* when the tones were set freely in Preferences). The menu closes when a value is chosen |
+| **Shift** | 170, 200, 425, 450 or 850 Hz; the mark tone stays where it is |
+| **Tones** | Mark/space presets; *Custom* when the tones were set freely in Preferences |
 | **AFC** | Automatic frequency control follows the signal within the AFC range |
 | **ATC** | Automatic threshold control normalizes the mark and space levels |
 | **Rev** | Reverse mark and space, for a station that sends reversed. With rig control the tones already follow the rig's sideband (see [Tuning](tuning.md)) |
 | **Net** | Transmit on the AFC-tracked receive tones rather than the nominal ones |
+| **Lock** | Keep the RTTY tones fixed and QSY the connected rig on left-click, scroll wheel and Skimmer clicks (see [Tuning](tuning.md#lock)) |
 | **Auto RX** | Return to receive automatically once the transmit buffer has been empty for the configured delay |
 | **Auto CQ** | Repeat the CQ macro with a pause between calls until a callsign is entered. Not shown in modem-only view, where the logger sends the CQs |
 
-In PSK, Olivia and Contestia the row shows only what applies: **Baud**, **Shift/Tones**, **ATC** and **Rev** are put away. **Tune** keys a steady carrier and **Net** transmits where AFC has the received signal. The macro buttons show the set for these modes. A warning beside the frequency in the header bar stays for as long as the rig is in a mode that takes no audio (RTTY, CW), or no audio output device is open. In RTTY the same warning reads *AFSK in RTTY* when the tones go out as audio and the rig is in its RTTY (FSK) mode, where most rigs take none.
+In PSK, Olivia and Contestia the row shows only what applies: **Baud**, **Shift**, **Tones**, **ATC**, **Rev** and **Lock** are put away. **Tune** keys a steady carrier and **Net** transmits where AFC has the received signal. The macro buttons show the set for these modes. A warning beside the frequency in the header bar stays for as long as the rig is in a mode that takes no audio (RTTY, CW), or no audio output device is open. In RTTY the same warning reads *AFSK in RTTY* when the tones go out as audio and the rig is in its RTTY (FSK) mode, where most rigs take none.
 
 ## Status line
 

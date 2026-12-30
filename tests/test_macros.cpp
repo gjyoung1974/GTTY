@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 gtty contributors
 #include "core/macros.h"
 #include "check.h"
 
@@ -26,6 +28,18 @@ int main() {
   auto t3 = extractTxControls("5^2 ^");
   CHECK_EQ(t3.text, std::string("5^2 ^"));
   CHECK(!t3.returnToRx);
+  // The station's frequency, mode and band, the exchanges, and fldigi's time tags.
+  ctx.freqHz = 14085500; ctx.mode = "RTTY"; ctx.band = "20m"; ctx.exchSent = "05"; ctx.exchRcvd = "14";
+  auto f = expandMacro("QRG <FREQ> <mode> <BAND> <XOUT>/<XIN>", ctx);
+  CHECK_EQ(f.size(), size_t(1));
+  CHECK_EQ(f[0].text, std::string("QRG 14085.50 RTTY 20m 05/14"));
+  ctx.freqHz = 0;
+  CHECK_EQ(expandMacro("<FREQ>", ctx).size(), size_t(0));
+  auto zt = expandMacro("<ZT>|<ZD>|<IZDT>|<LT>|<LD>|<LDT>|<ILDT>|<VER>", ctx)[0].text;
+  CHECK_EQ(zt.find('<'), std::string::npos);
+  CHECK(zt.size() > 5 && zt[4] == 'Z');                      // HHMMZ
+  CHECK_EQ(zt.substr(6, 12).back(), 'Z');                    // YYYY-MM-DD Z
+  CHECK_EQ(zt.substr(19, 17)[10], 'T');                      // YYYY-MM-DDTHH:MMZ
   auto d = defaultMacros();
   CHECK_EQ(d.size(), size_t(12));
   TEST_MAIN_END();

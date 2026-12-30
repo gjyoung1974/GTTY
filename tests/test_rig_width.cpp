@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 gtty contributors
 // Setting the rig's filter width: Hamlib reports success whether or not the radio took
 // the width, so gtty reads it back once Hamlib's cache has expired and reports a rig that
 // is on another width.

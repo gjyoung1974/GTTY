@@ -1,8 +1,16 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 gtty contributors
 // Character error rate of each engine and of the best-guess stream on simulated HF
 // channels (core/dsp/hf_channel.h), over a range of signal-to-noise ratios.
 //
 //   bench_channel [--profiles awgn,mid-moderate,...] [--snr -6,0,6] [--seeds N]
 //                 [--messages N] [--scenario text|contest|both] [--jobs N] [--csv] [--show] [--detail]
+//                 [--tone-down mark|space --by DB]
+//
+// --tone-down takes one of the two tones down by --by dB (30 without it) before the
+// channel: a selective fade that stays on one tone, or a notch or filter edge in the
+// receiver. The ITU channels fade both tones together most of the time and do not show
+// what a decoder does on one tone alone.
 //
 // Two scenarios, because they fail differently:
 //   text     one long transmission. Measures copy through the fades.
@@ -185,6 +193,8 @@ struct Job {
   size_t detail[2][2] = {{0, 0}, {0, 0}};
 };
 
+int gToneDown = 0;        // --tone-down: 1 mark, 2 space
+double gToneDownDb = 30;  // --by
 bool gShow = false;   // --show: print what was sent and what each column printed
 
 void runJob(Job& j, int messages) {
@@ -206,6 +216,7 @@ void runJob(Job& j, int messages) {
     x.insert(x.end(), static_cast<size_t>(kFs * 1.0), 0.f);
   }
   ref = normalize(ref);
+  if (gToneDown) x = attenuateTone(x, kFs, gToneDown == 1 ? p.markFreq : p.spaceFreq(), gToneDownDb);
   x = applyHfChannel(x, kFs, *j.profile, 7919u * j.seed + 13u);
   addWhiteNoise(x, kFs, j.snr, 104729u * j.seed + 71u);
 
@@ -247,13 +258,20 @@ int main(int argc, char** argv) {
     else if (a == "--csv") csv = true;
     else if (a == "--show") gShow = true;
     else if (a == "--detail") detail = true;
+    else if (a == "--tone-down") {
+      const std::string s = next();
+      gToneDown = s == "mark" ? 1 : s == "space" ? 2 : 0;
+      if (!gToneDown) { std::fprintf(stderr, "--tone-down takes mark or space\n"); return 2; }
+    }
+    else if (a == "--by") gToneDownDb = atof(next().c_str());
     else if (a == "--scenario") {
       const std::string s = next();
       text = s == "text" || s == "both";
       contest = s == "contest" || s == "both";
     } else {
       std::fprintf(stderr, "usage: bench_channel [--profiles a,b] [--snr -6,0,6] [--seeds N] [--messages N]\n"
-                           "                     [--scenario text|contest|both] [--jobs N] [--csv] [--show] [--detail]\nprofiles:");
+                           "                     [--scenario text|contest|both] [--jobs N] [--csv] [--show] [--detail]\n"
+                           "                     [--tone-down mark|space --by DB]\nprofiles:");
       for (const auto& p : hfChannelProfiles()) std::fprintf(stderr, " %s", p.key);
       std::fprintf(stderr, "\n");
       return 2;
@@ -300,8 +318,10 @@ int main(int argc, char** argv) {
       continue;
     }
     if (first.snr == snrs.front()) {
-      std::printf("\n%s: %s (%.1f ms, %.1f Hz), %s, %zu characters per point\n", first.profile->key, first.profile->name,
+      std::printf("\n%s: %s (%.1f ms, %.1f Hz), %s, %zu characters per point", first.profile->key, first.profile->name,
                   first.profile->delayMs, first.profile->dopplerHz, scenario, refLen);
+      if (gToneDown) std::printf(", %s down %g dB", gToneDown == 1 ? "mark" : "space", gToneDownDb);
+      std::printf("\n");
       std::printf("  SNR dB");
       for (int c = 0; c < kColumns; ++c) std::printf(" %10s", kColumnNames[c]);
       if (detail) std::printf("   | Correlator: no shift errs, and no spaces | Best guess: no shift errs, and no spaces");

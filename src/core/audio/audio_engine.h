@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 gtty contributors
 // PortAudio-based audio I/O. Input and output are separate streams so they
 // may come from different devices / host APIs. The RX callback pushes mono
 // float samples into a lock-free ring; the TX callback pulls from a TxSource.

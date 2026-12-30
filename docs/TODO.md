@@ -75,6 +75,24 @@ decoder items, none of this is started.
 - [ ] **Decoder test set**: the ML engine's thresholds were chosen on two
       recordings of one beacon. Add recordings of other stations: selective
       fading, a strong neighbour, hand-typed contest exchanges.
+      Added 2026-12-26 to `tools/bench_rtty.py`, from recordings that were
+      lying unused: a clean 850 Hz test tape with a known text (the scorer
+      now takes a whole transcript, `--ref-file`), and two ten-minute
+      captures of two steady tones, which are not RTTY and should print
+      nothing. Neither is a second station on the air. Four more files
+      (`random170`, `random850`, `Afsk22msPerBit`, `spiceaudio`) are a random
+      bit stream at 45.45 baud with no start or stop bits: no use for a
+      character error rate.
+  - [x] On the test tape the ML engine garbled the first fifteen characters
+        of the line after the heading (`THE QUICK BROWN` came out as
+        `TGTD))/+'492,`). The cause was the character period being learned too
+        slowly, as in `test_ml` on a clean signal with one stop bit; with that
+        fixed the tape is read without an error (2026-12-27).
+  - [x] **The recordings were run again** on 2026-12-27 with the changes of
+        2026-12-26 (the ML engine's two filters, one tone alone in all four
+        engines, B's Selective preset): Measurements in `docs/ARCHITECTURE.md`
+        and the table in `docs/decoders.md`. 40 m as it was, 20 m a little
+        better, nothing printed on the two steady tones.
 - [x] **HF channel simulator and benchmark** (`core/dsp/hf_channel`,
       `tests/bench_channel.cpp`, `gtty-cli channel`): error rate per engine on
       the ITU-R F.1487 channels, the same on every run. See
@@ -97,6 +115,64 @@ decoder items, none of this is started.
       2.4 points there: a stretch that only the ML engine reads is taken for
       the end of the transmission. The mean over all points is unchanged
       (15.5 %).
+- [ ] **From the comparison with fldigi's receiver** (2026-12-26, Against
+      fldigi's receiver in `docs/ARCHITECTURE.md`). Done: the ML engine's long
+      filter, its reading of one tone alone, B as the narrow engine. Open:
+  - [ ] On the three fastest-fading channels at +6 and +10 dB the ML engine
+        and the best guess are about a point worse than before: the long
+        filter is in use until the start and stop bits have shown that the
+        short one reads better.
+  - [ ] The best guess still trails the ML engine at -9 to -3 dB in
+        continuous text (55.0 % against 50.7 % at -9 dB), the item above
+        this one; it is where fldigi is still ahead of the best guess at 5
+        of 70 points. A, B and the Correlator are 3 dB and more behind the ML
+        engine there, so it reads alone and the gate takes that for the end
+        of the transmission. Halved on 2026-12-27 by voting on the cube of
+        the confidence (at -6 dB 33.5 % to 31.9 % against the ML engine's
+        30.4 %, at -3 dB 20.3 % to 18.9 % against 18.1 %; ahead of it from
+        0 dB up). What is left is the gate's price: letting the ML engine
+        carry a character alone at a strength of 0.3 gained 0.2 points in
+        text and cost 1.8 in contest traffic, where it prints noise after
+        each transmission.
+  - [x] Contest traffic on the high-latitude disturbed channel was worse
+        with the ML engine's long filter (28.2 % to 29.1 %). 27.5 % with the
+        vote on the cube of the confidence; single points are still up to
+        3 points worse than before the long filter (+3 dB, three seeds).
+  - [ ] What is known about the text, first step done: in figures a digit
+        is believed before a rare sign where engines disagree
+        (`Voter::prior`, 14.1 % to 13.8 %). Open: the same inside the ML
+        engine, on its soft bits, and words (callsigns from MASTER.SCP, the
+        shape of an exchange) in place of single characters. Blank and the
+        figures shift as unlikely were tried and cost more than they gave.
+  - [ ] A one-bit filter in the Correlator (0.5 bit now) with an acceptance
+        score of 0.36 read weak signals better (its mean error in continuous
+        text 35.1 % to 31.3 %) and strong ones in contest traffic worse (8.7 %
+        to 13.1 % at +10 dB); the best guess gained and lost the same. Not
+        taken. Two filters as in the ML engine might give both.
+  - [x] A, B and the Correlator did not read a signal with one tone gone.
+        They do since #127 (their ATC goes over to each tone against half its
+        own level when the levels have stayed apart, and AFC keeps to a tone
+        that is there). With the space tone 30 dB down at 0 dB in white noise:
+        A 4.2 %, B 1.0 %, the Correlator 7.5 %, the ML engine 0.5 %, the best
+        guess 0.1 %, fldigi 44.3 %.
+  - [ ] The benchmark holds a tone down steadily (`--tone-down`). A fade
+        that sweeps over one tone and back would be the truer test, and no
+        recording here has one.
+  - [ ] fldigi shapes its AFSK: two oscillators, each keyed through a sinc
+        low-pass (`SymbolShaper`, 150 baud), so the envelope dips at each
+        transition and the amplifier has to be linear. MMTTY band-passes a
+        hard-keyed tone instead (envelope ripple about 4 %). gtty does neither
+        (power beyond 500 Hz from the middle: -40 dB, -70 dB with MMTTY's
+        filter). It also has pseudo-FSK (a keying tone on the right channel),
+        which gtty has not.
+  - [ ] fldigi's AFC is not better than gtty's; its signal search
+        (`searchUp`, `searchDown`: the next pair of peaks a shift apart in the
+        spectrum) is something gtty has only in the Skimmer.
+  - [ ] Not from fldigi, and what would put gtty past every decoder of its
+        kind: a decision over the sequence of characters and not one at a
+        time. The shift state, the unshift on space and what a callsign or a
+        contest exchange can look like (MASTER.SCP is already loaded) are
+        known beforehand, and none of the engines uses any of it.
 - [ ] **Contest support**, first part done: a contest is set under
       Preferences → Contest (three known by name: CQ WW RTTY, CQ WPX RTTY,
       ARRL RTTY Roundup; any other by its Cabrillo name), with the exchange
@@ -230,6 +306,8 @@ ADIF. Missing:
 ## 6. CI and packaging
 
 Written on 2026-12-05. What is ticked has run on GitHub's runners (#85).
+Since 2026-12-28 (#142) the two macOS jobs run on the project's own Mac, a
+self-hosted runner; a pull request from a fork still runs on GitHub's.
 
 - [x] **macOS arm64: `test_ml` and `test_olivia` failed** in the `test-macos`
       job, on `main` as well. The tests' noise came from
@@ -257,8 +335,8 @@ Written on 2026-12-05. What is ticked has run on GitHub's runners (#85).
 - [x] `test_secret_store` runs in CI, in the `test` job's D-Bus session with a
       `gnome-keyring-daemon` unlocked for it and an empty data directory, and
       fails the job if it reports "skipped".
-- [ ] **macOS Intel**: no `.dmg` is built (arm64 only), and the x86_64 build
-      and test job runs only on a manual workflow run. Left as it is.
+- [ ] **macOS Intel**: not built or tested in CI, and no `.dmg` is built
+      (arm64 only). Left as it is.
 - [ ] **macOS signing and notarization**: the app is unsigned, so the first
       launch needs Control-click, Open, or `xattr`. Needs an Apple Developer
       ID and its certificate as repository secrets.

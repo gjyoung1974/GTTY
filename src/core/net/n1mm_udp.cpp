@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 gtty contributors
 #include "core/net/n1mm_udp.h"
 
 #include "core/log/contest.h"

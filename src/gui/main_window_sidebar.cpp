@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 gtty contributors
 // MainWindow: the Skimmer list, the band map and cluster, the spot feed, PSK Reporter.
 #include "main_window_impl.h"
 
@@ -8,8 +10,6 @@ namespace gtty {
 GtkWidget* MainWindow::buildBandMap() {
   bandMapBox_ = gtk_box_new(GTK_ORIENTATION_VERTICAL, 4);
   gtk_widget_set_size_request(bandMapBox_, 260, -1);
-  gtk_widget_set_margin_start(bandMapBox_, 4);
-  gtk_widget_set_margin_end(bandMapBox_, 6);
   gtk_widget_set_margin_bottom(bandMapBox_, 4);
   GtkWidget* head = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
   sideStack_ = gtk_stack_new();
@@ -26,7 +26,7 @@ GtkWidget* MainWindow::buildBandMap() {
     self->bandMapDirty_ = true;
   }), this);
   gtk_box_append(GTK_BOX(head), bandMapThisBandCheck_);
-  GtkWidget* collapse = gtk_button_new_from_icon_name("pan-end-symbolic");
+  GtkWidget* collapse = sidebarCollapse_ = gtk_button_new_from_icon_name("pan-end-symbolic");
   gtk_widget_add_css_class(collapse, "flat");
   gtk_actionable_set_action_name(GTK_ACTIONABLE(collapse), "win.bandmap");
   gtk_widget_set_tooltip_text(collapse, "Collapse the band map (reopen with the sidebar button in the header bar)");
@@ -104,7 +104,7 @@ void MainWindow::onSkimmerToggled(GSimpleAction*, GVariant*, gpointer p) {
   self->settings_.skimmerEnabled = !self->settings_.skimmerEnabled;
   self->applyDecoderSettings();
   if (self->settings_.skimmerEnabled) {
-    (self->settings_.modemOnly ? self->modemSidebar_ : self->settings_.bandMapVisible) = true;
+    self->settings_.bandMapVisible = true;
     self->setBandMapVisible(true);
     gtk_stack_set_visible_child_name(GTK_STACK(self->sideStack_), "skimmer");
   }
@@ -175,6 +175,12 @@ void MainWindow::labelSkimmed(const std::string& text, double markHz) {
 void MainWindow::tuneToSkimmed(double markHz, const std::string& call) {
   if (audioMode()) {
     setPskCarrier(markHz, true);   // the carrier, in PSK
+  } else if (fixedToneRtty()) {
+    if (tx_.transmitting()) { toast("Not while transmitting"); return; }
+    if (!rigState_.connected || rigState_.freqHz <= 0) { toast("Waiting for rig frequency"); return; }
+    double delta = markHz - activeRtty().markFreq;
+    if (std::fabs(delta) >= 1.0) setDial(std::round(rigState_.freqHz + (lsbLike() ? -delta : delta)));
+    rx_.resetAfc();
   } else {
     settings_.rtty = settings_.rtty.withMarkInUse(std::round(markHz), sidebandSwap());
     applyRttyParams(true);
@@ -326,15 +332,23 @@ void MainWindow::onSkimActivated(GtkListBox*, GtkListBoxRow* row, gpointer p) {
   SkimEntry s = self->skim_[idx];
   if (self->settings_.skimmerCqOnly && !s.runner.empty()) s.call = s.runner;   // the call the row shows
   const double markHz = self->radioFrequencyAudioMark(s.rfHz);
-  if (markHz >= self->settings_.waterfallLoHz && markHz <= self->settings_.waterfallHiHz) {
+  if (!self->fixedToneRtty() && markHz >= self->settings_.waterfallLoHz && markHz <= self->settings_.waterfallHiHz) {
     self->tuneToSkimmed(markHz, s.call);
     return;
   }
-  // Heard before a QSY and out of the audio now: put the dial where it lands on the tones in use.
+  // Heard before a QSY and out of the audio now (or fixed-tone FSK): put the dial where it lands on the tones in use.
   if (self->tx_.transmitting()) { self->toast("Not while transmitting"); return; }
   const double tone = self->audioMode() ? self->settings_.pskCarrierHz : self->activeRtty().markFreq;
   self->setDial(dialForMarkRadioFrequency(s.rfHz, self->rigState_.connected ? self->rigState_.mode : "", self->lsbLike(), tone));
-  self->tuneToSkimmed(tone, s.call);
+  if (self->fixedToneRtty()) {
+    self->rx_.resetAfc();
+    if (!s.call.empty()) {
+      gtk_editable_set_text(GTK_EDITABLE(self->callEntry_), s.call.c_str());
+      self->setAutoCq(false);
+    }
+  } else {
+    self->tuneToSkimmed(tone, s.call);
+  }
 }
 
 void MainWindow::openCluster() {
@@ -360,6 +374,37 @@ void MainWindow::openCluster() {
   openUploads();
 }
 
+// The sidebar sits at the end of the window or, with "Sidebar on the left", at the start.
+// The main column is the child that takes up a change in the window's width either way.
+void MainWindow::placeSidebar() {
+  GtkPaned* paned = GTK_PANED(sidePaned_);
+  const bool left = settings_.sidebarLeft;
+  GtkWidget* start = left ? bandMapBox_ : mainBox_;
+  GtkWidget* end = left ? mainBox_ : bandMapBox_;
+  if (gtk_paned_get_start_child(paned) != start) {
+    // A divider that was dragged keeps the sidebar's width on the other side.
+    gboolean dragged = FALSE;
+    g_object_get(paned, "position-set", &dragged, nullptr);
+    const int total = gtk_widget_get_width(sidePaned_);
+    const int position = gtk_paned_get_position(paned);
+    g_object_ref(mainBox_);
+    g_object_ref(bandMapBox_);
+    gtk_paned_set_start_child(paned, nullptr);
+    gtk_paned_set_end_child(paned, nullptr);
+    gtk_paned_set_start_child(paned, start);
+    gtk_paned_set_end_child(paned, end);
+    g_object_unref(mainBox_);
+    g_object_unref(bandMapBox_);
+    if (dragged && total > 0 && gtk_widget_get_visible(bandMapBox_)) gtk_paned_set_position(paned, total - position - 1);
+  }
+  gtk_paned_set_resize_start_child(paned, !left);
+  gtk_paned_set_resize_end_child(paned, left);
+  gtk_widget_set_margin_start(bandMapBox_, left ? 6 : 4);
+  gtk_widget_set_margin_end(bandMapBox_, left ? 4 : 6);
+  if (sidebarButton_) gtk_button_set_icon_name(GTK_BUTTON(sidebarButton_), left ? "sidebar-show-symbolic" : "sidebar-show-right-symbolic");
+  if (sidebarCollapse_) gtk_button_set_icon_name(GTK_BUTTON(sidebarCollapse_), left ? "pan-start-symbolic" : "pan-end-symbolic");
+}
+
 void MainWindow::setBandMapVisible(bool on) {
   gtk_widget_set_visible(bandMapBox_, on);
   if (bandMapAction_) g_simple_action_set_state(bandMapAction_, g_variant_new_boolean(on));
@@ -367,15 +412,12 @@ void MainWindow::setBandMapVisible(bool on) {
 
 // Modem-only view: when a contest logger drives gtty over XML-RPC it has its
 // own band switching, macros and log entry, so those rows are only clutter.
-// The band map / Skimmer sidebar is hidden as well; the header-bar button still
-// opens it for the session (modemSidebar_) without changing the saved choice
-// for the full view.
+// The band map / Skimmer sidebar stays as it is: it shows until it is hidden by hand.
 void MainWindow::setModemOnly(bool on) {
   // Auto CQ repeats a macro of gtty's own; with a logger in charge the logger does that.
   for (GtkWidget* w : {bandBar_, macroBar_, logRow_, autoCqCheck_})
     if (w) gtk_widget_set_visible(w, !on);
   if (modemOnlyAction_) g_simple_action_set_state(modemOnlyAction_, g_variant_new_boolean(on));
-  setBandMapVisible(on ? modemSidebar_ : settings_.bandMapVisible);
 }
 
 void MainWindow::onModemOnlyToggled(GSimpleAction*, GVariant*, gpointer p) {
@@ -386,9 +428,8 @@ void MainWindow::onModemOnlyToggled(GSimpleAction*, GVariant*, gpointer p) {
 
 void MainWindow::onBandMapToggled(GSimpleAction*, GVariant*, gpointer p) {
   auto* self = static_cast<MainWindow*>(p);
-  bool& shown = self->settings_.modemOnly ? self->modemSidebar_ : self->settings_.bandMapVisible;
-  shown = !shown;
-  self->setBandMapVisible(shown);
+  self->settings_.bandMapVisible = !self->settings_.bandMapVisible;
+  self->setBandMapVisible(self->settings_.bandMapVisible);
 }
 
 void MainWindow::addSpot(const Spot& s) {

@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 gtty contributors
 // One logged QSO as an ADIF record, for the programs gtty reports QSOs to.
 #pragma once
 #include <string>

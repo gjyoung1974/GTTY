@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 gtty contributors
 #include "core/net/fldigi_rpc.h"
 
 #include <algorithm>
@@ -33,6 +35,7 @@ const std::vector<std::string>& FldigiRpc::methods() {
       "main.get_sideband", "main.set_sideband", "main.run_macro", "main.get_max_macro_id", "main.get_status1",
       "main.get_status2", "main.get_lock", "main.set_lock", "main.get_rsid", "main.set_rsid",
       "text.get_rx_length", "text.get_rx", "text.clear_rx", "text.add_tx", "text.add_tx_bytes", "text.clear_tx",
+      "gtty.get_contest_clicks", "gtty.transmit_text",
       "log.get_call", "log.set_call", "log.get_name", "log.set_name", "log.get_rst_in", "log.set_rst_in",
       "log.get_rst_out", "log.set_rst_out", "log.get_exchange", "log.set_exchange", "log.get_serial_number",
       "log.set_serial_number", "log.get_serial_number_sent", "log.get_frequency", "log.get_date_on", "log.get_date_off", "log.get_time_on",
@@ -75,6 +78,16 @@ xmlrpc::Value FldigiRpc::call(const std::string& m, const std::vector<xmlrpc::Va
     return V::array(std::move(v));
   }
   if (m == "fldigi.terminate") return V::nil();
+  if (m == "gtty.get_contest_clicks") return V::string(h.contestClicks(arg(0).asString()));
+  if (m == "gtty.transmit_text") {
+    if (p.size() != 1 || arg(0).type != V::Type::String || arg(0).s.empty())
+      throw std::runtime_error("Expected non-empty transmit text");
+    if (arg(0).s.find('\0') != std::string::npos) throw std::runtime_error("Text contains a NUL byte");
+    if (h.mode() != ModemMode::Rtty) throw std::runtime_error("Modem is not in RTTY mode");
+    if (h.transmitting() || h.hasUnsentTx()) throw std::runtime_error("Transmitter or TX buffer is busy");
+    h.transmitContestText(arg(0).s);
+    return V::nil();
+  }
 
   // The modem by fldigi's names: RTTY, BPSK31, BPSK63, OLIVIA-8/250 ... get_mode and get_submode are ADIF's.
   const ModemMode mode = h.mode();

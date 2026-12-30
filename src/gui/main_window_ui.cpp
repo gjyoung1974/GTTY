@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 gtty contributors
 // MainWindow: building the widgets, actions, shortcuts and CSS.
 #include "core/version.h"
 #include "main_window_impl.h"
@@ -58,12 +60,12 @@ void MainWindow::buildUi(AdwApplication* app) {
   gtk_box_append(GTK_BOX(vbox), buildStatusBar());
 
   GtkWidget* hpaned = gtk_paned_new(GTK_ORIENTATION_HORIZONTAL);
-  gtk_paned_set_start_child(GTK_PANED(hpaned), vbox);
-  gtk_paned_set_end_child(GTK_PANED(hpaned), buildBandMap());
-  gtk_paned_set_resize_start_child(GTK_PANED(hpaned), TRUE);
-  gtk_paned_set_resize_end_child(GTK_PANED(hpaned), FALSE);
+  sidePaned_ = hpaned;
+  mainBox_ = vbox;
+  buildBandMap();
   gtk_paned_set_shrink_start_child(GTK_PANED(hpaned), FALSE);
   gtk_paned_set_shrink_end_child(GTK_PANED(hpaned), FALSE);
+  placeSidebar();
 
   // A banner, not a toast, for audio trouble: without an input stream nothing
   // decodes and a four-second toast at start-up is easy to miss.
@@ -85,6 +87,7 @@ void MainWindow::buildUi(AdwApplication* app) {
 
   wf_.onClickTune = [this](double hz) {
     if (audioMode()) { setPskCarrier(hz, true); return; }
+    if (fixedToneRtty()) return;
     double half = settings_.rtty.shift / 2.0;
     double mark = settings_.rtty.reverse ? hz + half : hz - half;
     double lo = 100 + half, hi = Receiver::kInternalRate / 2 - 100 - half;
@@ -99,6 +102,7 @@ void MainWindow::buildUi(AdwApplication* app) {
   wf_.onClick = [this](double hz) {
     if (isPsk(settings_.rxMode)) setPskCarrier(wf_.signalCenterNear(hz, pskBaud(settings_.rxMode)), true);
     else if (isOlivia(settings_.rxMode)) setPskCarrier(wf_.bandCenterNear(hz, modemWidthHz(settings_.rxMode)), true);
+    else if (fixedToneRtty()) wf_.onRightClickTune(hz);
     else wf_.onClickTune(hz);
   };
   wf_.onMiddleClick = [this](double hz) { toggleNotch(hz); };
@@ -107,14 +111,22 @@ void MainWindow::buildUi(AdwApplication* app) {
   wf_.onLabelClick = [this](double markHz, const std::string& call) { tuneToSkimmed(markHz, call); };
   wf_.onNudge = [this](double deltaHz) {
     if (audioMode()) { setPskCarrier(settings_.pskCarrierHz + deltaHz / 5.0, true); return; }   // 2 Hz steps
+    if (fixedToneRtty()) {
+      if (tx_.transmitting()) { toast("Not while transmitting"); return; }
+      if (!rigState_.connected || rigState_.freqHz <= 0) { toast("Waiting for rig frequency"); return; }
+      queueQsy(std::round(rigState_.freqHz + (lsbLike() ? -deltaHz : deltaHz)));
+      rx_.resetAfc();
+      return;
+    }
     settings_.rtty.markFreq = std::round(settings_.rtty.markFreq + deltaHz);
     applyRttyParams(true);
   };
   wf_.onRightClickTune = [this](double hz) {
     if (!rig_.isOpen()) { toast("Rig not connected"); return; }
+    if (tx_.transmitting()) { toast("Not while transmitting"); return; }
+    if (!rigState_.connected || rigState_.freqHz <= 0) { toast("Waiting for rig frequency"); return; }
     double delta = hz - (audioMode() ? settings_.pskCarrierHz : settings_.rtty.centerFreq());
-    double f = rigState_.freqHz + (lsbLike() ? -delta : delta);
-    rig_.setFreq(std::round(f));
+    queueQsy(std::round(rigState_.freqHz + (lsbLike() ? -delta : delta)));
     rx_.resetAfc();
   };
 }
@@ -147,11 +159,13 @@ GtkWidget* MainWindow::buildHeader() {
   g_menu_append_submenu(menu, "Con_figurations", G_MENU_MODEL(profilesMenu_));
   g_menu_append(menu, "Band _map", "win.bandmap");
   g_menu_append(menu, "S_kimmer", "win.skimmer");
+  g_menu_append(menu, "Detach _XY scope", "win.detach-xy-scope");
   g_menu_append(menu, "Send CW _ID", "win.cw-id");
   g_menu_append(menu, "Reset _AFC", "win.reset-afc");
   g_menu_append(menu, "_Clear RX", "win.clear-rx");
   g_menu_append(menu, "Clear all _text", "win.clear-text");
   g_menu_append(menu, "Clear _notches", "win.clear-notches");
+  g_menu_append(menu, "_Logbook…", "win.logbook");
   g_menu_append(menu, "_Export ADIF…", "win.export-adif");
   g_menu_append(menu, "Export Cab_rillo…", "win.export-cabrillo");
   g_menu_append(menu, "_Upload QSOs…", "win.upload-log");
@@ -163,8 +177,8 @@ GtkWidget* MainWindow::buildHeader() {
   adw_header_bar_pack_end(ADW_HEADER_BAR(header), mb);
 
   // Band map (spots) sidebar toggle; mirrors the stateful win.bandmap action.
-  GtkWidget* bmBtn = gtk_toggle_button_new();
-  gtk_button_set_icon_name(GTK_BUTTON(bmBtn), "sidebar-show-right-symbolic");
+  GtkWidget* bmBtn = sidebarButton_ = gtk_toggle_button_new();
+  gtk_button_set_icon_name(GTK_BUTTON(bmBtn), settings_.sidebarLeft ? "sidebar-show-symbolic" : "sidebar-show-right-symbolic");
   gtk_actionable_set_action_name(GTK_ACTIONABLE(bmBtn), "win.bandmap");
   gtk_widget_set_tooltip_text(bmBtn, "Show or hide the band map (DX cluster spots)");
   adw_header_bar_pack_end(ADW_HEADER_BAR(header), bmBtn);
@@ -378,8 +392,15 @@ GtkWidget* MainWindow::buildRxPanes() {
     keepSelectionOnAppend(buf);
 
     GtkGesture* click = gtk_gesture_click_new();
+    gtk_event_controller_set_propagation_phase(GTK_EVENT_CONTROLLER(click), GTK_PHASE_CAPTURE);
     g_signal_connect(click, "pressed", G_CALLBACK(onRxClicked), this);
     gtk_widget_add_controller(view, GTK_EVENT_CONTROLLER(click));
+    GtkGesture* rclick = gtk_gesture_click_new();
+    gtk_gesture_single_set_button(GTK_GESTURE_SINGLE(rclick), GDK_BUTTON_SECONDARY);
+    gtk_event_controller_set_propagation_phase(GTK_EVENT_CONTROLLER(rclick), GTK_PHASE_CAPTURE);
+    g_signal_connect(rclick, "pressed", G_CALLBACK(onRxRightClickEnter), this);
+    gtk_widget_add_controller(view, GTK_EVENT_CONTROLLER(rclick));
+
     // A word left in the wrong Baudot shift ("QWY" for 126): hovering shows the other
     // reading, the context menu rewrites it. The tooltip is asked for by GTK when the
     // pointer rests, never set from the poll loop (that would stop every tooltip).
@@ -482,13 +503,12 @@ void MainWindow::onBandClicked(GtkButton* b, gpointer p) {
 
 void MainWindow::setDial(double hz) {
   if (rig_.isOpen()) {
-    if (!rig_.setFreq(hz)) { toast("Rig QSY failed: " + rig_.state().error); return; }
-    rigState_.freqHz = hz;
+    queueQsy(hz);
   } else {
     settings_.manualDialHz = hz;
+    updateFreqDisplay(rigState_);
   }
   rx_.resetAfc();
-  updateFreqDisplay(rigState_);
   updateDupe();
 }
 
@@ -561,6 +581,10 @@ GtkWidget* MainWindow::buildLogRow() {
   GtkWidget* clrBtn = gtk_button_new_with_label("Clear");
   gtk_actionable_set_action_name(GTK_ACTIONABLE(clrBtn), "win.clear-qso");
   gtk_box_append(GTK_BOX(row), clrBtn);
+  GtkWidget* bookBtn = gtk_button_new_with_label("Logbook");
+  gtk_actionable_set_action_name(GTK_ACTIONABLE(bookBtn), "win.logbook");
+  gtk_widget_set_tooltip_text(bookBtn, "Open the logbook window: search, correct or delete QSOs, and open or start another logbook file");
+  gtk_box_append(GTK_BOX(row), bookBtn);
   return row;
 }
 
@@ -633,21 +657,11 @@ GtkWidget* MainWindow::buildControlRow() {
   baudDrop_ = gtk_drop_down_new_from_strings(kBauds);
   g_signal_connect(baudDrop_, "notify::selected", G_CALLBACK(onControlNotify), this);
   gtk_box_append(GTK_BOX(row), baudDrop_);
-  // Shift and tones are set once for a station and then left alone, so they sit behind
-  // a button instead of taking room in the row (they are in Preferences → RTTY as well).
-  GtkWidget* more = gtk_grid_new();
-  gtk_grid_set_row_spacing(GTK_GRID(more), 6);
-  gtk_grid_set_column_spacing(GTK_GRID(more), 8);
-  auto moreRow = [&](int r, const char* label, GtkWidget* w) {
-    GtkWidget* l = gtk_label_new(label);
-    gtk_label_set_xalign(GTK_LABEL(l), 0.f);
-    gtk_grid_attach(GTK_GRID(more), l, 0, r, 1, 1);
-    gtk_widget_set_hexpand(w, TRUE);
-    gtk_grid_attach(GTK_GRID(more), w, 1, r, 1, 1);
-  };
+  gtk_box_append(GTK_BOX(row), gtk_label_new("Shift"));
   shiftDrop_ = gtk_drop_down_new_from_strings(kShifts);
   g_signal_connect(shiftDrop_, "notify::selected", G_CALLBACK(onControlNotify), this);
-  moreRow(0, "Shift", shiftDrop_);
+  gtk_box_append(GTK_BOX(row), shiftDrop_);
+  gtk_box_append(GTK_BOX(row), gtk_label_new("Tones"));
   {
     std::vector<const char*> names;
     for (const auto& tp : tonePresets()) names.push_back(tp.name);
@@ -655,19 +669,8 @@ GtkWidget* MainWindow::buildControlRow() {
     tonesDrop_ = gtk_drop_down_new_from_strings(names.data());
     gtk_widget_set_tooltip_text(tonesDrop_, "Mark / space tone preset (edit freely in Preferences → RTTY)");
     g_signal_connect(tonesDrop_, "notify::selected", G_CALLBACK(onTonesNotify), this);
-    moreRow(1, "Tones", tonesDrop_);
+    gtk_box_append(GTK_BOX(row), tonesDrop_);
   }
-  shiftTonesPop_ = gtk_popover_new();
-  gtk_popover_set_child(GTK_POPOVER(shiftTonesPop_), more);
-  // Connected after the handlers that apply the choice: a choice made here closes the menu.
-  g_signal_connect(shiftDrop_, "notify::selected", G_CALLBACK(onShiftTonesChosen), this);
-  g_signal_connect(tonesDrop_, "notify::selected", G_CALLBACK(onShiftTonesChosen), this);
-  gtk_box_append(GTK_BOX(row), gtk_label_new("Shift/Tones"));
-  GtkWidget* moreBtn = gtk_menu_button_new();
-  gtk_menu_button_set_icon_name(GTK_MENU_BUTTON(moreBtn), "view-more-symbolic");
-  gtk_menu_button_set_popover(GTK_MENU_BUTTON(moreBtn), shiftTonesPop_);
-  gtk_widget_set_tooltip_text(moreBtn, "Shift and tones");
-  gtk_box_append(GTK_BOX(row), moreBtn);
 
   group();
   auto check = [&](const char* label, const char* tip) {
@@ -683,6 +686,7 @@ GtkWidget* MainWindow::buildControlRow() {
                            "Unticked (default): space above mark, 2125 / 2295, as heard on the lower sideband; "
                            "with the rig in USB the two are swapped automatically (Preferences → RTTY)");
   netCheck_ = check("Net", "Transmit on the AFC-tracked receive tones");
+  lockCheck_ = check("Lock", "Keep RTTY tones fixed: left-click, scroll wheel and Skimmer clicks QSY the rig instead of moving the audio tone window");
   autoRxCheck_ = check("Auto RX", "Return to receive automatically after the TX buffer empties (delay in Preferences)");
   autoCqCheck_ = gtk_check_button_new_with_label("Auto CQ");
   gtk_widget_set_tooltip_text(autoCqCheck_, "Repeat the CQ macro with a pause between calls; stops when a callsign is entered or TX is aborted");
@@ -723,8 +727,9 @@ GtkWidget* MainWindow::buildStatusBar() {
 }
 
 void MainWindow::installActions() {
+  g_action_map_add_action(G_ACTION_MAP(window_), scope_.detachAction());
   struct A { const char* name; };
-  static const char* names[] = {"prefs", "reset-afc", "clear-rx", "export-adif", "export-cabrillo", "upload-log", "about",
+  static const char* names[] = {"prefs", "reset-afc", "clear-rx", "logbook", "export-adif", "export-cabrillo", "upload-log", "about",
                                 "log-qso", "clear-qso", "abort-tx", "start-tx", "stop-tx", "clear-notches",
                                 "clear-text", "profile-clone", "profile-rename", "profile-delete",
                                 "profile-reset", "cw-id", "help", "other-shift", "close", nullptr};

@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 gtty contributors
 // Serial ports present on this machine, offered as suggestions where a device is typed in.
 #pragma once
 #include <string>

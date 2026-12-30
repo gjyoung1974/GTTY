@@ -12,7 +12,7 @@ gtty runs several demodulators on the same audio and lets them vote. Each engine
 | Engine | What it is | Default |
 |---|---|---|
 | **A: matched filter** | An MMTTY-style decoder: complex mixers at mark and space, matched filters, per-tone ATC, soft start and stop bit decisions, AFC | Normal mode, pane shown, votes |
-| **B: matched filter** | A second instance of the same decoder with different settings, so two views of a fading signal are available at once | Flutter mode, pane shown, votes |
+| **B: matched filter** | A second instance of the same decoder with different settings, so two views of a fading signal are available at once | Selective mode, pane shown, votes |
 | **Correlator** | A joint-timing character decoder in the Gritty style. It correlates whole 7-bit characters against all 32 Baudot templates and picks the best start instant, so it has no separate bit clock to lose in a fade | Enabled, pane hidden, votes |
 | **ML** | A maximum-likelihood character decoder that keeps its timing through fades. A machine sends its characters back to back, so after one character it knows when the next starts and reads it there, however weak it is. The other engines look for each start bit anew and lose more characters than the fade lasted. It prints next to nothing on noise | Enabled, pane hidden, votes |
 | **codec2 FSK** | The FSK demodulator from libcodec2, as a comparison engine. Only present when gtty was built with libcodec2 | Disabled |
@@ -21,12 +21,12 @@ On the W6IWI off-air beacon recordings used for tuning, the engines measure as f
 
 | Engine | 40 m, weak with deep fading | 20 m, fading |
 |---|---:|---:|
-| A, Normal | 5.4 % | 1.5 % |
-| B, Flutter | 6.7 % | 1.8 % |
+| A, Normal | 5.5 % | 1.5 % |
+| B, Selective | 7.3 % | 1.4 % |
 | Correlator | 3.3 % | 1.8 % |
-| ML | 2.1 % | 0.8 % |
+| ML | 2.3 % | 0.7 % |
 | codec2 | 9.2 % | 2.3 % |
-| Best guess (vote of A, B, Correlator, ML) | 2.0 % | 0.8 % |
+| Best guess (vote of A, B, Correlator, ML) | 2.0 % | 0.7 % |
 
 These are two recordings of one station, and the ML engine's settings were chosen on them, so take the order of the engines from the table and not the last digit. On a simulated signal that drops 15 dB for 0.4 s every 2.5 s, the Correlator loses 9 % of the characters and the ML engine none.
 
@@ -47,6 +47,8 @@ The three custom values are:
 - **Filter window**: boxcar is the true matched filter for rectangular FSK; Hann rejects adjacent signals better.
 - **ATC time constant** in seconds (0.02 to 3.0).
 
+All the engines read a signal that has lost one of its two tones, to a selective fade that lasts, a notch or the edge of the receiver's filter: when the tones have stayed at different levels for about a second, each is read on its own, and AFC follows only a tone that is there.
+
 Running A in Normal and B in Selective or Flutter is the usual arrangement: when one pane prints garbage in a fade the other often still reads.
 
 ## Per-engine switches
@@ -61,7 +63,7 @@ codec2 decides about half a second later than the others, so letting it vote del
 
 ## Best guess
 
-The engines' characters are aligned in time and each position is decided by a confidence-weighted vote. The ML engine's opinion counts three times: it is the one that still reads in a fade, where the others are silent or wrong together. Between transmissions the engines print different noise, so the vote only starts printing when the engines agree with confidence, holds back a doubtful character inside a transmission until a sound one follows, and drops a run of doubtful ones. Engines A and B are one decoder with two filters and make the same mistakes, so they count as one witness between them: it takes two witnesses agreeing to start a transmission, one of A and B with the Correlator or the ML engine, or those two with each other. What a single witness reads without being sure of it, as the ML engine does in a fade and for a few characters after a transmission, is held back in the same way: it is printed when the signal comes back and dropped when it does not. When nothing sound has been decoded for about three characters the transmission is taken to be over, and one space sets the next one apart. The pane therefore shows less noise than the engine panes, and a weak character can appear a moment later than it does in them. The merged stream appears in the **Best guess** pane and feeds GridTracker, the XML-RPC server, the session file and callsign reporting. The pane can be hidden under *Preferences → Decoders* if you prefer to read the engines directly.
+The engines' characters are aligned in time and each position is decided by a confidence-weighted vote, in which an engine that is sure of a character outvotes two that are half sure. The ML engine's opinion counts four times: it is the one that still reads in a fade, where the others are silent or wrong together. Where engines disagree in figures, a digit is believed before BELL or a sign that is hardly ever sent. Between transmissions the engines print different noise, so the vote only starts printing when the engines agree with confidence, holds back a doubtful character inside a transmission until a sound one follows, and drops a run of doubtful ones. Engines A and B are one decoder with two filters and make the same mistakes, so they count as one witness between them: it takes two witnesses agreeing to start a transmission, one of A and B with the Correlator or the ML engine, or those two with each other. What a single witness reads without being sure of it, as the ML engine does in a fade and for a few characters after a transmission, is held back in the same way: it is printed when the signal comes back and dropped when it does not. When nothing sound has been decoded for about three characters the transmission is taken to be over, and one space sets the next one apart. The pane therefore shows less noise than the engine panes, and a weak character can appear a moment later than it does in them. The merged stream appears in the **Best guess** pane and feeds GridTracker, the XML-RPC server, the session file and callsign reporting. The pane can be hidden under *Preferences → Decoders* if you prefer to read the engines directly.
 
 During the first second of a new signal only one engine may have an opinion, so the merged pane can miss the first characters while the engine panes show them.
 
@@ -131,7 +133,7 @@ This was written from a description of the Icom ports and tested against a simul
 
 *Preferences → RTTY* also holds:
 
-- **Stop bits (TX)**: 1.5 or 2. Receive tolerates either.
+- **Stop bits (TX)**: 1, 1.5 or 2. Receive reads all three. 1.5 is what amateurs send; 1 is a little faster and leaves a mechanical teleprinter or a receiver in a fade less to find its place by.
 - **Character set**: ITA2 (international) or US-TTY.
 - **Unshift on space**: return to letters after a space, as most amateur stations expect.
 - **AFC range** in Hz.

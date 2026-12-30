@@ -9,7 +9,7 @@ RTTY is sent as two audio tones, mark and space, 170 Hz apart in the usual amate
 
 ## Tones, shift and polarity
 
-The tone pair is set by the **Tones** preset behind the **⋮** button in the control row, or directly under *Preferences → RTTY* with the **Mark tone** and **Space tone** fields. Shift and polarity follow from the two tones: with space above mark the signal is "normal"; with space below mark it is "reversed", shown by the **Rev** box in the control row.
+The tone pair is set by the **Tones** preset in the control row, or directly under *Preferences → RTTY* with the **Mark tone** and **Space tone** fields. Shift and polarity follow from the two tones: with space above mark the signal is "normal"; with space below mark it is "reversed", shown by the **Rev** box in the control row.
 
 Presets:
 
@@ -21,7 +21,7 @@ Presets:
 | 1275 / 1105 (low, reversed) | low tones, reversed |
 | 2125 / 2975 (850 Hz shift) | wide shift, used by some utility stations |
 
-The **Shift** dropdown, behind the **⋮** button in the control row, offers 170, 200, 425, 450 and 850 Hz and keeps the mark tone. **Baud** offers 45.45 (amateur standard), 50, 75 and 100.
+The **Shift** dropdown in the control row offers 170, 200, 425, 450 and 850 Hz and keeps the mark tone. **Baud** offers 45.45 (amateur standard), 50, 75 and 100.
 
 The default tones, mark below space, are how an RTTY signal sounds with the receiver on the lower sideband (LSB, or the rig's RTTY mode), which is the amateur convention. On the upper sideband the audio is mirrored and mark is the higher tone.
 
@@ -46,13 +46,25 @@ Mouse actions on the waterfall:
 
 Right-click tuning is the contester's way: the signal lands on the nominal tones, so the rig's narrow filter and the decoders agree, and **Net** has nothing to correct.
 
+### Lock
+
+Ticking **Lock** in the control row keeps the configured RTTY mark and space tones fixed instead of moving them on the waterfall. With a rig connected, left-clicks, scroll-wheel nudges and Skimmer clicks QSY the rig to bring the signal onto those tones (the same as right-click tuning), dragging on the waterfall is ignored, and QSY is refused while transmitting. Without a rig connected, those gestures fall back to moving the audio tones as usual.
+
+**Lock** keeps whatever tones and shift are currently configured (for example 1275/1445 low tones or 850 Hz shift) and is off by default (`lock_tones` under `[rtty]` in the configuration file). It is hidden in PSK, Olivia and Contestia.
+
 The direction of the waterfall follows the rig's sideband by default, so in RTTY-L the display reads like the rig's own scope with higher audio frequencies on the left. *Preferences → Station → Waterfall direction* can fix it to low-on-the-left or low-on-the-right. The displayed range (300–3000 Hz by default) is set on the same page; the Skimmer searches the same range.
 
 The waterfall sets its own brightness from the band noise inside the rig's passband, so a narrow receiver filter does not wash it out. While transmitting, whether gtty keys the rig or the rig reports it is keyed by something else, the waterfall keeps scrolling but holds that level, so the muted receiver is not learned as the band and the display is right as soon as you are back on receive.
 
 ## The XY scope
 
-The scope plots the filtered mark channel against the filtered space channel. A tuned signal draws two ellipses at right angles: one lights while mark is sent, the other while space is sent. When the pattern is tilted or one ellipse is missing, the signal is off the tones or the shift is wrong. The mark and space levels also set the brightness of the two ellipses.
+The scope is the oscilloscope tuning display of a terminal unit, the "crossed bananas". The audio through a tuned circuit on the mark tone moves the beam sideways, and through one on the space tone moves it up and down; the screen glows where the beam has been and the glow dies away in about the time of one character. A tuned signal draws two ellipses at right angles, one lying flat while mark is sent and one standing upright while space is sent. When the ellipses lean, grow fat or shrink, the signal is off the tones; when one of them is missing or they do not stand at right angles, the shift is wrong. Noise is a dim cloud in the middle. The circuits follow AFC, so with AFC on the display shows the signal as the decoders have it. The bars under the screen are the mark and space levels.
+
+*Preferences → Station → RTTY tuning scope* chooses between this display (**Oscilloscope**) and **Lines**, which joins the samples of the first decoder's own narrow filters: two thin crossed lines, in a circle, that change little when the signal is off the tones.
+
+Double-click the scope, or use **Detach XY scope** in the application menu, to move the scope into a resizable window. A double click in that window, or on the note left in the scope's place, brings it back.
+Close that window or turn off the menu option to return the scope to the main window.
+The detached display follows the current RTTY, PSK or Olivia mode.
 
 ## AFC
 
@@ -61,6 +73,13 @@ The scope plots the filtered mark channel against the filtered space channel. A 
 **Reset AFC** in the menu returns the decoders to the nominal tones. The AFC also resets whenever the tones are changed, a band button is pressed or a rig retune is made from the waterfall.
 
 With **Net** ticked, the transmitter uses the AFC-tracked tones rather than the nominal ones, so you answer a station exactly on its frequency even if it is a little off yours. Untick Net when you run a frequency and want to stay put.
+
+**Experimental spectral AFC acquisition**, under *Preferences → RTTY → Decoder*, looks
+for a pair of tones within the AFC range before ordinary AFC takes over. It waits for
+three consistent spectra and rejects competing pairs, but can still select another
+station or two unrelated carriers. It searches again after Reset AFC or a retune; the
+codec2 comparison engine uses its own estimator. It is off by default. Check the
+waterfall and AFC offset before transmitting, especially with Net enabled.
 
 ## ATC
 
@@ -73,6 +92,13 @@ The **Squelch** slider mutes decoder output while the signal quality is below th
 ## Notches
 
 Up to four notch filters can be placed on the waterfall with a middle click; they are drawn as marks on the display and removed with another middle click or with **Clear notches** in the menu. Use them on a carrier or a neighboring signal that sits inside the receiver passband. Placing a fifth notch drops the oldest.
+
+The optional **Experimental adaptive interference filter** in *Preferences → RTTY →
+Decoder* uses a delayed LMS predictor to suppress steady carriers. It affects all RTTY
+decoders, the RTTY Skimmer and the waterfall, and is off by default. It can also
+suppress the wanted tones or worsen decoding, even when interference is present:
+compare the received text with it off and prefer a manual notch when possible. It
+has only been tested on simulated signals, not off-air recordings.
 
 ## PSK31 and PSK63
 

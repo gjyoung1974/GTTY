@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 gtty contributors
 // The country file (cty.dat, by AD1C, from country-files.com): which DXCC entity, continent
 // and zones a callsign belongs to. Contest scoring goes by it, and so does everything
 // that says where a station is.

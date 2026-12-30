@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 gtty contributors
 // Skimmer: a bank of narrow decoders stepped across the audio passband so
 // every RTTY signal in the receiver's bandwidth is decoded at once.
 #pragma once

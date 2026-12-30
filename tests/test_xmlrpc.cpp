@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 gtty contributors
 #include <cmath>
 #include <vector>
 
@@ -39,6 +41,11 @@ int main() {
   CHECK_EQ(method, std::string("main.rx"));
   CHECK(params.empty());
   CHECK(parseRequest("<methodCall><methodName>main.tx</methodName></methodCall>", method, params, err));
+  CHECK(parseRequest("<methodCall><methodName>gtty.get_contest_clicks</methodName>"
+                     "<params><param><value><string/></value></param></params></methodCall>",
+                     method, params, err));
+  CHECK_EQ(params.size(), size_t(1));
+  CHECK_EQ(params[0].asString(), std::string(""));
   CHECK(!parseRequest("<nonsense/>", method, params, err));
 
   // Serialize + base64 round trip.

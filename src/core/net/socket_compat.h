@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 gtty contributors
 // BSD sockets as the system has them: its own on Linux and macOS, Winsock on Windows.
 // Included in place of <sys/socket.h> and its company; what differs is wrapped here.
 //

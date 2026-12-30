@@ -1,11 +1,15 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 gtty contributors
 // Text arriving in a receive pane must leave a selection as it was: a selection that
 // reaches the end of the text must not grow, and the primary selection must not be
 // claimed again (on Wayland a claim made without user input loses it).
-// Needs a display; skipped (exit 77) without one.
+// Needs a display with a screen; skipped (exit 77) without one.
 #include <gtk/gtk.h>
 
 #include <string>
 
+#include "core/net/contest_clicks.h"
+#include "rx_word.h"
 #include "text_append.h"
 #include "check.h"
 
@@ -24,10 +28,35 @@ std::string selected(GtkTextBuffer* buf) {
   g_free(t);
   return s;
 }
+
+bool wordAtCell(GtkTextView* view, int offset, int numerator, RxWord& word) {
+  GtkTextIter it;
+  gtk_text_buffer_get_iter_at_offset(gtk_text_view_get_buffer(view), &it, offset);
+  GdkRectangle cell;
+  gtk_text_view_get_iter_location(view, &it, &cell);
+  int x, y;
+  gtk_text_view_buffer_to_window_coords(view, GTK_TEXT_WINDOW_WIDGET,
+                                        cell.x + cell.width * numerator / 4,
+                                        cell.y + cell.height / 2, &x, &y);
+  return rxWordAt(view, x, y, word);
+}
 }  // namespace
 
 int main() {
   if (!gtk_init_check()) { std::printf("no display, skipped\n"); return 77; }
+  // A Mac without a screen (a headless build machine) has a display to GTK, and AppKit
+  // aborts when the window is made: skipped there too.
+  GListModel* monitors = gdk_display_get_monitors(gdk_display_get_default());
+  bool screen = false;
+  for (guint i = 0; i < g_list_model_get_n_items(monitors); ++i) {
+    auto* monitor = static_cast<GdkMonitor*>(g_list_model_get_item(monitors, i));
+    GdkRectangle area;
+    gdk_monitor_get_geometry(monitor, &area);
+    std::printf("monitor %u: %dx%d at %d,%d\n", i, area.width, area.height, area.x, area.y);
+    if (area.width > 0 && area.height > 0) screen = true;
+    g_object_unref(monitor);
+  }
+  if (!screen) { std::printf("no screen, skipped\n"); return 77; }
   GtkWidget* win = gtk_window_new();
   GtkWidget* view = gtk_text_view_new();
   gtk_text_view_set_editable(GTK_TEXT_VIEW(view), FALSE);
@@ -86,5 +115,29 @@ int main() {
   gtk_text_buffer_select_range(buf, &b, &a);
   settle();
   CHECK(g_claims > claims);
+
+  gtk_text_buffer_set_text(buf, "599 123 123 K\n599123 ", -1);
+  settle();
+  RxWord word;
+  CHECK(wordAtCell(GTK_TEXT_VIEW(view), 11, 1, word));
+  CHECK_EQ(word.text, std::string("123"));
+  CHECK_EQ(contestClickAt("599 123 ", word.text, word.offset).kind, std::string("exchange"));
+  CHECK_EQ(contestClickAt("599 123 ", word.text, word.offset).word, std::string("123"));
+  CHECK(wordAtCell(GTK_TEXT_VIEW(view), 11, 3, word));
+  CHECK_EQ(word.text, std::string("K"));
+  CHECK_EQ(contestClickAt("599 123 123 ", word.text, word.offset).kind, std::string(""));
+  CHECK(wordAtCell(GTK_TEXT_VIEW(view), 14, 3, word));
+  CHECK_EQ(contestClickAt("", word.text, word.offset).kind, std::string(""));
+  CHECK(wordAtCell(GTK_TEXT_VIEW(view), 17, 1, word));
+  CHECK_EQ(contestClickAt("", word.text, word.offset).word, std::string("123"));
+  CHECK(wordAtCell(GTK_TEXT_VIEW(view), 20, 1, word));
+  CHECK_EQ(contestClickAt("", word.text, word.offset).word, std::string("123"));
+  gtk_text_buffer_set_text(buf, "SP6ABC  ", -1);
+  settle();
+  CHECK(wordAtCell(GTK_TEXT_VIEW(view), 6, 1, word));
+  CHECK_EQ(contestClickAt("", word.text, word.offset).kind, std::string("call"));
+  CHECK_EQ(contestClickAt("", word.text, word.offset).word, std::string("SP6ABC"));
+  CHECK(!wordAtCell(GTK_TEXT_VIEW(view), 7, 1, word));
+
   TEST_MAIN_END();
 }

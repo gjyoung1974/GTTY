@@ -1,4 +1,6 @@
 #!/bin/sh
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 gtty contributors
 # Make <build>/gtty-<version>-windows-x64.zip: a folder "gtty" holding gtty.exe,
 # gtty-cli.exe and everything of GTK, Hamlib and the other libraries they need, to be
 # unpacked anywhere on a Windows 10 or 11 PC and run from there. Experimental.

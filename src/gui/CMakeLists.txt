@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 gtty contributors
 add_executable(gtty
   main.cpp
   settings.cpp
@@ -11,9 +13,13 @@ add_executable(gtty
   main_window_rpc.cpp
   main_window_gridtracker.cpp
   main_window_upload.cpp
+  log_dialog.cpp
   prefs_dialog.cpp
 )
 target_link_libraries(gtty PRIVATE gttycore PkgConfig::GTK4 PkgConfig::ADW)
+# The About window's names: gtty_authors.h, which the gtty_version target writes from AUTHORS.
+target_include_directories(gtty PRIVATE ${GTTY_GENERATED_DIR})
+add_dependencies(gtty gtty_version)
 # The callbook password goes to the system keyring where there is one to build against:
 # the Secret Service (libsecret) on Linux, the Keychain on macOS. Without, it stays in
 # the configuration file.

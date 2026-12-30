@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 gtty contributors
 // Line endings as RTTY stations send them. The convention is CR LF (often CR CR LF),
 // but some stations and contest programs send a bare CR, a bare LF, or LF CR. Printing
 // only on LF runs the lines of a CR-only station together; printing on both gives blank

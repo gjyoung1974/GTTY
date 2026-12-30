@@ -1,9 +1,46 @@
 Format: https://www.debian.org/doc/packaging-manuals/copyright-format/1.0/
 Upstream-Name: gtty
-Source: https://github.com/gjyoung1974/gtty
+Upstream-Contact: Gordon Young <gjyoung1974@gmail.com>
+Source: https://github.com/gjyoung1974/GTTY
+Comment:
+ All of the source is gtty's own: no file is taken from another program. The
+ modes and protocols it implements are other people's designs, written here
+ from their published descriptions: Olivia by Pawel Jalocha, SP9VRC, and
+ Contestia by Nick Fedoseev, UT2UZ; PSK31 and its Varicode by Peter Martinez,
+ G3PLX; the automatic threshold correction of Kok Chen, W7AY. The XML-RPC
+ interface answers the method names of fldigi (W1HKJ and others), and the UDP
+ messages follow the formats WSJT-X and N1MM Logger+ document.
+ .
+ The libraries gtty links to (GTK, libadwaita, Hamlib, FFTW, PortAudio,
+ libsamplerate, libsndfile, SQLite, libcurl, codec2 and others) are not part
+ of this source. The AppImage, the macOS application and the Windows packages
+ bundle them, each with its own licence beside it.
 
 Files: *
-Copyright: 2026 gtty contributors
+Copyright: 2026 Gordon Young
+           2026 Christoph Berg
+           2026 Stephane Montpetit
+           2026 zcsahok
+License: GPL-3.0+
+
+Files: data/io.github.gtty.metainfo.xml.in
+Copyright: 2026 Gordon Young
+License: CC0-1.0
+ To the extent possible under law, the author has waived all copyright and
+ related or neighboring rights to this file.
+ .
+ On Debian systems, the complete text of the CC0 1.0 Universal license can be
+ found in "/usr/share/common-licenses/CC0-1.0".
+
+Files: packaging/licenses/*
+Copyright: 1989, 1991, 1999, 2007 Free Software Foundation, Inc.
+License: FSF-licence-text
+ Everyone is permitted to copy and distribute verbatim copies of this license
+ document, but changing it is not allowed.
+Comment:
+ The texts of the GNU licences, for the macOS application to carry beside a
+ bundled library whose Homebrew formula installs no licence file.
+
 License: GPL-3.0+
  This program is free software: you can redistribute it and/or modify
  it under the terms of the GNU General Public License as published by

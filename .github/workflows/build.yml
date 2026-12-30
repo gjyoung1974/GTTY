@@ -1,10 +1,21 @@
 name: build
 
+# A change to nothing but the manual, the other Markdown files or the benchmark scripts
+# builds nothing: none of them is compiled or tested here (wiki.yml publishes docs/).
+# The filter is not applied to tags, so a release is always built in full.
 on:
   push:
     branches: [main, master]
     tags: ['v*']
+    paths-ignore:
+      - 'docs/**'
+      - '**.md'
+      - 'tools/bench_*.py'
   pull_request:
+    paths-ignore:
+      - 'docs/**'
+      - '**.md'
+      - 'tools/bench_*.py'
   workflow_dispatch:
 
 # A newer push to the same branch or pull request replaces the run in progress. Runs on
@@ -20,24 +31,35 @@ env:
 
 jobs:
   test:
-    name: Build and test (Ubuntu 24.04)
+    name: Build and test (Debian 13)
+    # GitHub has no Debian runners: the job runs in a Debian container on the Ubuntu one.
     runs-on: ubuntu-24.04
+    container: debian:trixie
+    env:
+      DEBIAN_FRONTEND: noninteractive
     steps:
-      - uses: actions/checkout@v4
-        with:
-          fetch-depth: 0   # all tags: the version is taken from git describe
       - name: Install dependencies
+        # Before the checkout, which without git fetches an archive with no tags in it.
         run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends build-essential cmake ninja-build pkg-config \
-            libgtk-4-dev libadwaita-1-dev libhamlib-dev portaudio19-dev libfftw3-dev \
+          apt-get update
+          apt-get install -y --no-install-recommends build-essential cmake ninja-build pkg-config \
+            git ca-certificates libgtk-4-dev libadwaita-1-dev libhamlib-dev portaudio19-dev libfftw3-dev \
             libsamplerate0-dev libsndfile1-dev libsqlite3-dev libcurl4-openssl-dev libcodec2-dev libpulse-dev libsecret-1-dev \
             xvfb xauth dbus-daemon adwaita-icon-theme libhamlib-utils python3 appstream desktop-file-utils \
             pulseaudio pulseaudio-utils libasound2-plugins gnome-keyring
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0   # all tags: the version is taken from git describe
+      - name: Unprivileged user for the build and the tests
+        # A job in a container runs as root: PulseAudio does not start for root, and a test
+        # of what a user may not do proves nothing there.
+        run: |
+          useradd --create-home ci
+          chown -R ci: .
       - name: Configure
-        run: cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
+        run: runuser -u ci -- cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
       - name: Build
-        run: cmake --build build
+        run: runuser -u ci -- cmake --build build
       - name: Test
         # Under a virtual display, so that the GTK text test runs instead of reporting
         # "skipped", and with a GNOME Keyring of its own for test_secret_store: a new one
@@ -46,13 +68,13 @@ jobs:
           GTTY_TEST_KEYRING: 1
         run: |
           set -o pipefail   # a failing ctest must not hide behind tee
-          export XDG_DATA_HOME="$RUNNER_TEMP/keyring-data"
-          mkdir -p -m 700 "$XDG_DATA_HOME"
-          xvfb-run -a dbus-run-session -- sh -c '
+          export XDG_DATA_HOME=/home/ci/keyring-data
+          install -d -m 700 -o ci -g ci "$XDG_DATA_HOME"
+          runuser -u ci -- xvfb-run -a dbus-run-session -- sh -c '
             printf %s gtty-ci | gnome-keyring-daemon --unlock --components=secrets >/dev/null &&
             ctest --test-dir build --output-on-failure
           ' | tee ctest.log
-          if grep -E "(test_text_append|test_secret_store) .*(Skipped|Not Run)" ctest.log; then
+          if grep -E "(test_text_append|test_xyscope|test_secret_store) .*(Skipped|Not Run)" ctest.log; then
             echo "::error::a test that needs the display or the keyring did not run"; exit 1
           fi
       - name: Integration tests (TLF, CQRLOG, log forwarding, online logbooks)
@@ -64,9 +86,9 @@ jobs:
           GTTY_INTEGRATION: 1
         run: |
           set -o pipefail   # a failing ctest must not hide behind tee
-          export XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-$RUNNER_TEMP/xdg}"
-          mkdir -p -m 700 "$XDG_RUNTIME_DIR"
-          xvfb-run -a dbus-run-session -- sh -c '
+          export XDG_RUNTIME_DIR=/home/ci/xdg
+          install -d -m 700 -o ci -g ci "$XDG_RUNTIME_DIR"
+          runuser -u ci -- xvfb-run -a dbus-run-session -- sh -c '
             pulseaudio --start --exit-idle-time=-1 && pactl info &&
             ctest --test-dir build --output-on-failure --no-tests=error \
               -R "^(tlf_integration|cqrlog_integration|log_forwarding|online_logs|spot_feed)\$"
@@ -77,62 +99,83 @@ jobs:
           fi
       - name: Validate the AppStream metainfo and the desktop entry
         run: |
-          appstreamcli validate --no-net build/generated/io.github.gtty.metainfo.xml
-          desktop-file-validate data/io.github.gtty.desktop
+          runuser -u ci -- appstreamcli validate --no-net build/generated/io.github.gtty.metainfo.xml
+          runuser -u ci -- desktop-file-validate data/io.github.gtty.desktop
 
   sanitizers:
-    name: Tests under ${{ matrix.sanitizer.name }}
+    name: Tests under ${{ matrix.sanitizer.name }} (Debian 13)
     runs-on: ubuntu-24.04
+    container:
+      image: debian:trixie
+      # Docker's seccomp profile refuses the personality() call behind "setarch -R" below.
+      options: --security-opt seccomp=unconfined
+    env:
+      DEBIAN_FRONTEND: noninteractive
     strategy:
       fail-fast: false
       matrix:
         sanitizer:
           # address: AddressSanitizer with UndefinedBehaviorSanitizer and leak detection.
           - { name: ASan and UBSan, value: address, exclude: "" }
-          # thread: without the GTK text test, which is single-threaded and runs inside
+          # thread: without the GTK tests, which are single-threaded and run inside
           # libraries that are not instrumented.
-          - { name: TSan, value: thread, exclude: "-E test_text_append" }
+          - { name: TSan, value: thread, exclude: "-E 'test_text_append|test_xyscope'" }
     steps:
+      - name: Install dependencies
+        # Before the checkout, which without git fetches an archive with no tags in it.
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends build-essential cmake ninja-build pkg-config \
+            git ca-certificates libgtk-4-dev libadwaita-1-dev libhamlib-dev portaudio19-dev libfftw3-dev \
+            libsamplerate0-dev libsndfile1-dev libsqlite3-dev libcurl4-openssl-dev libcodec2-dev libpulse-dev libsecret-1-dev
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0   # all tags: the version is taken from git describe
-      - name: Install dependencies
+      - name: Unprivileged user for the build and the tests
+        # A job in a container runs as root: a test of what a user may not do proves nothing
+        # there.
         run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends build-essential cmake ninja-build pkg-config \
-            libgtk-4-dev libadwaita-1-dev libhamlib-dev portaudio19-dev libfftw3-dev \
-            libsamplerate0-dev libsndfile1-dev libsqlite3-dev libcurl4-openssl-dev libcodec2-dev libpulse-dev libsecret-1-dev
+          useradd --create-home ci
+          chown -R ci: .
       - name: Configure
-        run: cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo -DGTTY_SANITIZE=${{ matrix.sanitizer.value }}
+        run: runuser -u ci -- cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo -DGTTY_SANITIZE=${{ matrix.sanitizer.value }}
       - name: Build
-        run: cmake --build build
+        run: runuser -u ci -- cmake --build build
       - name: Test
         env:
           ASAN_OPTIONS: detect_leaks=1
           UBSAN_OPTIONS: print_stacktrace=1
-          LSAN_OPTIONS: suppressions=${{ github.workspace }}/tests/lsan.supp:print_suppressions=0
-          TSAN_OPTIONS: suppressions=${{ github.workspace }}/tests/tsan.supp
         run: |
+          # Not from github.workspace: in a container job that is the path on the runner,
+          # not the one the workspace is mounted at.
+          export LSAN_OPTIONS="suppressions=$GITHUB_WORKSPACE/tests/lsan.supp:print_suppressions=0"
+          export TSAN_OPTIONS="suppressions=$GITHUB_WORKSPACE/tests/tsan.supp"
           # ThreadSanitizer cannot map its shadow memory with the runner's address-space
           # randomisation: run the tests without it.
-          setarch "$(uname -m)" -R ctest --test-dir build --output-on-failure --timeout 1800 ${{ matrix.sanitizer.exclude }}
+          runuser -u ci -- setarch "$(uname -m)" -R ctest --test-dir build --output-on-failure --timeout 1800 ${{ matrix.sanitizer.exclude }}
 
+  # On the project's own Mac (self-hosted, macOS, ARM64) for a push and for a pull request
+  # from a branch of this repository. A pull request from a fork runs on GitHub's runner:
+  # its code is somebody else's, and a self-hosted runner is a machine it would stay on.
   test-macos:
     name: Build and test (macOS ${{ matrix.arch }})
-    runs-on: ${{ matrix.runner }}
+    runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted", "macOS", "ARM64"]') || matrix.runner }}
     strategy:
       fail-fast: false
       matrix:
-        # arm64 runs on every trigger; x86_64 only on a manual run
-        # (Actions tab -> build -> Run workflow, or `gh workflow run build`).
-        include: >-
-          ${{ fromJSON(github.event_name == 'workflow_dispatch'
-          && '[{"arch":"arm64","runner":"macos-15"},{"arch":"x86_64","runner":"macos-13"}]'
-          || '[{"arch":"arm64","runner":"macos-15"}]') }}
+        include:
+          - { arch: arm64, runner: macos-15 }   # the runner for a pull request from a fork
     steps:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0   # all tags: the version is taken from git describe
+      - name: Find Homebrew
+        # A self-hosted runner started as a service has the system's PATH, without Homebrew.
+        run: |
+          for dir in /opt/homebrew/bin /usr/local/bin; do
+            if [ -x "$dir/brew" ]; then echo "$dir" >> "$GITHUB_PATH"; exit 0; fi
+          done
+          echo "::error::Homebrew is not installed on this runner (https://brew.sh)"; exit 1
       - name: Install dependencies
         run: |
           # Not fatal: "brew update" also fetches taps the runner image came with, and one
@@ -161,15 +204,14 @@ jobs:
   deb:
     name: Package (${{ matrix.distro.tag }} ${{ matrix.arch.name }})
     runs-on: ${{ matrix.arch.runner }}
-    continue-on-error: ${{ matrix.distro.tag == 'debian14' }}
+    continue-on-error: ${{ contains(fromJSON('["debian14", "ubuntu24.04", "ubuntu26.04"]'), matrix.distro.tag) }}
     strategy:
       fail-fast: false
       matrix:
-        distro:
-          - { image: "debian:trixie", tag: debian13 }
-          - { image: "debian:forky", tag: debian14 }
-          - { image: "ubuntu:24.04", tag: ubuntu24.04 }
-          - { image: "ubuntu:26.04", tag: ubuntu26.04 }
+        # A pull request builds the Debian 13 package only, on both architectures: it is
+        # the one whose failure fails the run. The other three are built on main and for
+        # a tag, where a distribution that has moved on shows up a merge later.
+        distro: ${{ fromJSON(github.event_name == 'pull_request' && '[{"image":"debian:trixie","tag":"debian13"}]' || '[{"image":"debian:trixie","tag":"debian13"},{"image":"debian:forky","tag":"debian14"},{"image":"ubuntu:24.04","tag":"ubuntu24.04"},{"image":"ubuntu:26.04","tag":"ubuntu26.04"}]') }}
         arch:
           - { name: amd64, runner: ubuntu-24.04 }
           - { name: arm64, runner: ubuntu-24.04-arm }
@@ -208,8 +250,7 @@ jobs:
           path: build/*.deb
 
   # Off for now: test_fsk_keyer failed under emulation on the v0.5.5 tag run. Nothing in the
-  # release comes from this job (its .deb is an artifact only); the riscv64 AppImage job
-  # below is the one the release publishes. Uncomment to bring it back.
+  # release comes from this job (its .deb is an artifact only). Uncomment to bring it back.
   # riscv64:
   #   name: Build, test and package (debian13 riscv64, emulated)
   #   # GitHub has no riscv64 runners: the build runs in a riscv64 container under QEMU
@@ -259,9 +300,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - { arch: x86_64, runner: ubuntu-24.04 }
-          - { arch: aarch64, runner: ubuntu-24.04-arm }
+        # A pull request builds the x86_64 AppImage only; aarch64 as well on main and
+        # for a tag (the Debian 13 package is still built for arm64 in every run).
+        include: ${{ fromJSON(github.event_name == 'pull_request' && '[{"arch":"x86_64","runner":"ubuntu-24.04"}]' || '[{"arch":"x86_64","runner":"ubuntu-24.04"},{"arch":"aarch64","runner":"ubuntu-24.04-arm"}]') }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -301,93 +342,112 @@ jobs:
           APPIMAGE_EXTRACT_AND_RUN=1 ./gtty-*.AppImage --appimage-extract >/dev/null
           ./squashfs-root/usr/bin/gtty-cli rigs "ft-710" | head -2
           ls squashfs-root/usr/lib | head -40
+          # the bundled libraries' licences travel with them
+          test -f squashfs-root/usr/share/doc/gtty/LICENSE
+          test -f squashfs-root/usr/share/doc/hamlib/COPYING.LIB
+          ls squashfs-root/usr/share/doc/libgtk-4-1*/copyright squashfs-root/usr/share/doc/libfftw3-*/copyright
+          ls squashfs-root/usr/share/doc
       - uses: actions/upload-artifact@v4
         with:
           name: gtty-appimage-${{ matrix.arch }}
           path: gtty-*.AppImage
 
-  appimage-riscv64:
-    name: AppImage (riscv64, emulated)
-    # No riscv64 runners, and no riscv64 release of linuxdeploy or the AppImage runtime:
-    # the build runs in a riscv64 ubuntu:24.04 container (the base the other AppImages are
-    # built on) under QEMU user emulation, and build-appimage.sh bundles the libraries itself.
-    # For now it runs for a release tag only (the release publishes its AppImage), not on
-    # pushes and pull requests.
-    if: startsWith(github.ref, 'refs/tags/v')
-    runs-on: ubuntu-24.04
-    timeout-minutes: 180
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          fetch-depth: 0   # all tags: the version is taken from git describe
-      - uses: docker/setup-qemu-action@v3
-        with:
-          platforms: riscv64
-      - name: Cache the Hamlib 4.7.2 build (slow under emulation)
-        uses: actions/cache@v4
-        with:
-          path: hamlib-riscv64
-          key: hamlib-4.7.2-riscv64-ubuntu24.04-v1
-      - name: Build and smoke test the AppImage in a riscv64 container
-        run: |
-          docker run --rm --platform linux/riscv64 \
-            -e DEBIAN_FRONTEND=noninteractive \
-            -v "$PWD:/src" -w /src ubuntu:24.04 bash -euxc '
-              uname -m
-              apt-get update
-              apt-get install -y --no-install-recommends build-essential cmake ninja-build pkg-config \
-                ca-certificates curl file git patchelf squashfs-tools \
-                libgtk-4-dev libadwaita-1-dev portaudio19-dev libfftw3-dev libsamplerate0-dev \
-                libsndfile1-dev libsqlite3-dev libcurl4-openssl-dev libcodec2-dev libpulse-dev libsecret-1-dev libusb-1.0-0-dev \
-                libgdk-pixbuf2.0-dev libglib2.0-dev-bin librsvg2-common adwaita-icon-theme
-              # Hamlib 4.7.2 (newer than the distro package; adds recent rigs), as in the other AppImages
-              if [ ! -d hamlib-riscv64/usr ]; then
-                curl -fsSL -o hamlib.tar.gz https://github.com/Hamlib/Hamlib/releases/download/4.7.2/hamlib-4.7.2.tar.gz
-                mkdir hamlib && tar -xzf hamlib.tar.gz -C hamlib --strip-components=1
-                (cd hamlib && ./configure --prefix=/usr --without-cxx-binding --disable-static \
-                  && make -j"$(nproc)" && make install DESTDIR=/src/hamlib-riscv64)
-              fi
-              cp -a hamlib-riscv64/. /
-              ldconfig
-              pkg-config --modversion gtk4 libadwaita-1 hamlib portaudio-2.0 fftw3f samplerate sndfile sqlite3
-              cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DGTTY_BUILD_TESTS=OFF -DCMAKE_INSTALL_PREFIX=/usr
-              cmake --build build
-              ./packaging/build-appimage.sh
-              # smoke test: the CLI inside the bundle, running against the bundled libraries
-              file gtty-riscv64.AppImage | grep -q "RISC-V"
-              # The AppImage cannot be executed here: its "AI\x02" magic sits in ELF header
-              # bytes 8-10, which the qemu-user binfmt_misc mask requires to be zero, so the
-              # kernel answers "Exec format error". Unpack the payload after the runtime instead.
-              runtime_size="$(stat -c %s packaging/tools/uruntime-*-riscv64)"
-              unsquashfs -o "$runtime_size" -d squashfs-root gtty-riscv64.AppImage >/dev/null
-              test -x squashfs-root/AppRun
-              # ldd reports $ORIGIN/../lib paths unnormalised: squashfs-root/usr/bin/../lib/...
-              ldd squashfs-root/usr/bin/gtty | grep -E "squashfs-root/usr/(bin/\.\./)?lib/libgtk-4"
-              ldd squashfs-root/usr/bin/gtty-cli | grep -E "squashfs-root/usr/(bin/\.\./)?lib/libhamlib"
-              ./squashfs-root/usr/bin/gtty-cli rigs "ft-710" | head -2
-              ./squashfs-root/usr/bin/gtty-cli encode "CQ CQ DE N0CALL K" /tmp/cq.wav
-              ./squashfs-root/usr/bin/gtty-cli decode /tmp/cq.wav | tee /tmp/decoded.txt
-              grep -q "CQ CQ DE N0CALL K" /tmp/decoded.txt
-              ls squashfs-root/usr/lib | head -40
-              rm -rf squashfs-root
-            '
-      - uses: actions/upload-artifact@v4
-        with:
-          name: gtty-appimage-riscv64
-          path: gtty-*.AppImage
+  # Off: the riscv64 AppImage is made by build-appimage.sh's own bundler (there is no
+  # linuxdeploy for riscv64), which copies the shared libraries without their licence
+  # texts when this job was switched off. build-appimage.sh copies them now, but that has
+  # not been run on riscv64. To bring it back: uncomment this job, check the licences in
+  # the unpacked image as the appimage job does, and add it to the release job's needs.
+  # appimage-riscv64:
+  #   name: AppImage (riscv64, emulated)
+  #   # No riscv64 runners, and no riscv64 release of linuxdeploy or the AppImage runtime:
+  #   # the build runs in a riscv64 ubuntu:24.04 container (the base the other AppImages are
+  #   # built on) under QEMU user emulation, and build-appimage.sh bundles the libraries itself.
+  #   # For now it runs for a release tag only (the release publishes its AppImage), not on
+  #   # pushes and pull requests.
+  #   if: startsWith(github.ref, 'refs/tags/v')
+  #   runs-on: ubuntu-24.04
+  #   timeout-minutes: 180
+  #   steps:
+  #     - uses: actions/checkout@v4
+  #       with:
+  #         fetch-depth: 0   # all tags: the version is taken from git describe
+  #     - uses: docker/setup-qemu-action@v3
+  #       with:
+  #         platforms: riscv64
+  #     - name: Cache the Hamlib 4.7.2 build (slow under emulation)
+  #       uses: actions/cache@v4
+  #       with:
+  #         path: hamlib-riscv64
+  #         key: hamlib-4.7.2-riscv64-ubuntu24.04-v1
+  #     - name: Build and smoke test the AppImage in a riscv64 container
+  #       run: |
+  #         docker run --rm --platform linux/riscv64 \
+  #           -e DEBIAN_FRONTEND=noninteractive \
+  #           -v "$PWD:/src" -w /src ubuntu:24.04 bash -euxc '
+  #             uname -m
+  #             apt-get update
+  #             apt-get install -y --no-install-recommends build-essential cmake ninja-build pkg-config \
+  #               ca-certificates curl file git patchelf squashfs-tools \
+  #               libgtk-4-dev libadwaita-1-dev portaudio19-dev libfftw3-dev libsamplerate0-dev \
+  #               libsndfile1-dev libsqlite3-dev libcurl4-openssl-dev libcodec2-dev libpulse-dev libsecret-1-dev libusb-1.0-0-dev \
+  #               libgdk-pixbuf2.0-dev libglib2.0-dev-bin librsvg2-common adwaita-icon-theme
+  #             # Hamlib 4.7.2 (newer than the distro package; adds recent rigs), as in the other AppImages
+  #             if [ ! -d hamlib-riscv64/usr ]; then
+  #               curl -fsSL -o hamlib.tar.gz https://github.com/Hamlib/Hamlib/releases/download/4.7.2/hamlib-4.7.2.tar.gz
+  #               mkdir hamlib && tar -xzf hamlib.tar.gz -C hamlib --strip-components=1
+  #               (cd hamlib && ./configure --prefix=/usr --without-cxx-binding --disable-static \
+  #                 && make -j"$(nproc)" && make install DESTDIR=/src/hamlib-riscv64)
+  #             fi
+  #             cp -a hamlib-riscv64/. /
+  #             ldconfig
+  #             pkg-config --modversion gtk4 libadwaita-1 hamlib portaudio-2.0 fftw3f samplerate sndfile sqlite3
+  #             cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DGTTY_BUILD_TESTS=OFF -DCMAKE_INSTALL_PREFIX=/usr
+  #             cmake --build build
+  #             ./packaging/build-appimage.sh
+  #             # smoke test: the CLI inside the bundle, running against the bundled libraries
+  #             file gtty-riscv64.AppImage | grep -q "RISC-V"
+  #             # The AppImage cannot be executed here: its "AI\x02" magic sits in ELF header
+  #             # bytes 8-10, which the qemu-user binfmt_misc mask requires to be zero, so the
+  #             # kernel answers "Exec format error". Unpack the payload after the runtime instead.
+  #             runtime_size="$(stat -c %s packaging/tools/uruntime-*-riscv64)"
+  #             unsquashfs -o "$runtime_size" -d squashfs-root gtty-riscv64.AppImage >/dev/null
+  #             test -x squashfs-root/AppRun
+  #             # ldd reports $ORIGIN/../lib paths unnormalised: squashfs-root/usr/bin/../lib/...
+  #             ldd squashfs-root/usr/bin/gtty | grep -E "squashfs-root/usr/(bin/\.\./)?lib/libgtk-4"
+  #             ldd squashfs-root/usr/bin/gtty-cli | grep -E "squashfs-root/usr/(bin/\.\./)?lib/libhamlib"
+  #             ./squashfs-root/usr/bin/gtty-cli rigs "ft-710" | head -2
+  #             ./squashfs-root/usr/bin/gtty-cli encode "CQ CQ DE N0CALL K" /tmp/cq.wav
+  #             ./squashfs-root/usr/bin/gtty-cli decode /tmp/cq.wav | tee /tmp/decoded.txt
+  #             grep -q "CQ CQ DE N0CALL K" /tmp/decoded.txt
+  #             ls squashfs-root/usr/lib | head -40
+  #             rm -rf squashfs-root
+  #           '
+  #     - uses: actions/upload-artifact@v4
+  #       with:
+  #         name: gtty-appimage-riscv64
+  #         path: gtty-*.AppImage
 
+  # On the project's own Mac, as test-macos is and with the same exception for a pull
+  # request from a fork. A release's disk image is built there.
   macos-app:
     name: macOS app (${{ matrix.arch }})
-    runs-on: ${{ matrix.runner }}
+    runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted", "macOS", "ARM64"]') || matrix.runner }}
     strategy:
       fail-fast: false
       matrix:
         include:
-          - { arch: arm64, runner: macos-15 }
+          - { arch: arm64, runner: macos-15 }   # the runner for a pull request from a fork
     steps:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0   # all tags: the version is taken from git describe
+      - name: Find Homebrew
+        # A self-hosted runner started as a service has the system's PATH, without Homebrew.
+        run: |
+          for dir in /opt/homebrew/bin /usr/local/bin; do
+            if [ -x "$dir/brew" ]; then echo "$dir" >> "$GITHUB_PATH"; exit 0; fi
+          done
+          echo "::error::Homebrew is not installed on this runner (https://brew.sh)"; exit 1
       - name: Install dependencies
         run: |
           # Not fatal: "brew update" also fetches taps the runner image came with, and one
@@ -405,6 +465,8 @@ jobs:
         run: ./packaging/build-macos-app.sh
       - name: Smoke test the bundle (CLI inside the mounted disk image)
         run: |
+          # A run that stopped half way leaves the image mounted on a runner that is kept.
+          hdiutil detach -force /tmp/gtty-dmg 2>/dev/null || true
           hdiutil attach -nobrowse -readonly -mountpoint /tmp/gtty-dmg gtty-*.dmg
           ls /tmp/gtty-dmg/gtty.app/Contents/Frameworks | head -60
           cli=/tmp/gtty-dmg/gtty.app/Contents/MacOS/gtty-cli
@@ -412,16 +474,18 @@ jobs:
           "$cli" decode /tmp/cq.wav | tee /tmp/decoded.txt
           grep -q "CQ CQ DE N0CALL K" /tmp/decoded.txt
           "$cli" rigs "ft-710" | head -2
-          hdiutil detach /tmp/gtty-dmg
+          # On a Mac in use something (Spotlight, for one) may still have the volume open.
+          hdiutil detach /tmp/gtty-dmg || { sleep 3; hdiutil detach -force /tmp/gtty-dmg; }
       - uses: actions/upload-artifact@v4
         with:
           name: gtty-macos-${{ matrix.arch }}
           path: gtty-*.dmg
 
-  # Experimental, and not part of a release: nothing waits for this job, and its failing
-  # does not fail the run. It is the only place the Windows build runs on Windows (it is
-  # developed by cross-compiling from Linux and running under Wine: see
-  # docs/development.md), so what it uploads is also what there is to hand to a tester.
+  # Experimental: its failing does not fail the run, and does not hold back a release.
+  # The release job waits for it and publishes its .zip and installer when every step
+  # here passed; when one failed, the release goes out without a Windows package. It is
+  # the only place the Windows build runs on Windows (it is developed by cross-compiling
+  # from Linux and running under Wine: see docs/development.md).
   windows:
     name: Build, test and package (Windows x86_64, experimental)
     runs-on: windows-latest
@@ -448,8 +512,21 @@ jobs:
             mingw-w64-ucrt-x86_64-codec2 mingw-w64-ucrt-x86_64-libusb
             mingw-w64-ucrt-x86_64-adwaita-icon-theme mingw-w64-ucrt-x86_64-librsvg
             mingw-w64-ucrt-x86_64-nsis
+      - name: Cache the Hamlib build (seven minutes of the job without it)
+        # The script holds the version, its checksum and the configure options, so a
+        # change to any of them is a new key.
+        uses: actions/cache@v4
+        with:
+          path: hamlib-win
+          key: hamlib-win-ucrt64-${{ hashFiles('packaging/build-win-hamlib.sh') }}-v1
       - name: Hamlib (MSYS2 has no package of it)
-        run: packaging/build-win-hamlib.sh
+        run: HAMLIB_STAGE="$PWD/hamlib-win" packaging/build-win-hamlib.sh
+      - name: What git says has changed
+        # The version is taken from git describe, which adds "dirty" when a tracked file
+        # differs from the commit: this shows which, and with what line endings.
+        run: |
+          git -c safe.directory='*' status --short --untracked-files=no | head -20
+          git -c safe.directory='*' ls-files --eol | awk '{print $1, $2}' | sort | uniq -c
       - name: Configure
         run: cmake -S . -B build-win -G Ninja -DCMAKE_BUILD_TYPE=Release
       - name: Build
@@ -501,10 +578,19 @@ jobs:
           if (-not (Test-Path "$env:ProgramData\Microsoft\Windows\Start Menu\Programs\gtty.lnk")) { throw "no Start menu entry" }
           Start-Process -Wait -FilePath "$dir\uninstall.exe" -ArgumentList '/S', "_?=$dir"
           if (Test-Path "$dir\gtty.exe") { throw "the uninstaller left gtty.exe" }
+      # Two names, so that the release takes the packages of a passing job only: what a
+      # failed job built is kept for looking at, under a name the release does not read.
       - uses: actions/upload-artifact@v4
-        if: always()
         with:
-          name: gtty-windows-x64-experimental
+          name: gtty-windows-x64
+          path: |
+            build-win/gtty-*-windows-x64.zip
+            build-win/gtty-*-windows-x64-setup.exe
+            gtty-windows.png
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: gtty-windows-x64-failed
           path: |
             build-win/gtty-*-windows-x64.zip
             build-win/gtty-*-windows-x64-setup.exe
@@ -513,7 +599,9 @@ jobs:
   release:
     name: Publish release assets
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: [test, deb, appimage, appimage-riscv64, macos-app]
+    # windows has continue-on-error, so its failing does not stop this job: there is
+    # then no gtty-windows-x64 artifact, and the release has no Windows files.
+    needs: [test, deb, appimage, macos-app, windows]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -521,10 +609,19 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           path: dist
+      - name: The Windows packages are where the release looks for them
+        # The artifact keeps the folders of what was uploaded (build-win/ here, since
+        # the picture beside it is one level up). When the artifact is there, a pattern
+        # that matches nothing is a mistake in this file, not a failed Windows build.
+        run: |
+          [ -d dist/gtty-windows-x64 ] || { echo "no Windows artifact: the windows job failed"; exit 0; }
+          ls -l dist/gtty-windows-x64/build-win/*.zip dist/gtty-windows-x64/build-win/*-setup.exe
       - uses: softprops/action-gh-release@v2
         with:
           files: |
             dist/gtty-deb-*/*.deb
             dist/gtty-appimage-*/*.AppImage
             dist/gtty-macos-*/*.dmg
+            dist/gtty-windows-x64/build-win/*.zip
+            dist/gtty-windows-x64/build-win/*-setup.exe
           generate_release_notes: true

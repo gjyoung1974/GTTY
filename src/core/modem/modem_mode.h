@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 gtty contributors
 // The mode the modem works in, shared by the receiver and the transmitter, and what
 // each mode is called by the programs gtty talks to.
 #pragma once

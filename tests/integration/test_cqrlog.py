@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 gtty contributors
 """Integration tests: gtty polled the way CQRLOG polls fldigi.
 
 CQRLOG (https://github.com/ok2cqr/cqrlog) is a Lazarus program with a MySQL

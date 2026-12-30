@@ -9,6 +9,10 @@ gtty is an amateur radio RTTY terminal for the Linux and macOS desktop. It decod
 
 ![gtty in dark mode decoding a 20 m RTTY band](screenshot.png)
 
+The [modem-only view](main-window.md#modem-only-view), for when a contest logger drives gtty:
+
+![gtty in the modem-only view, without the band buttons, macros or log row](screenshot-modem.png)
+
 ## Where to start
 
 | If you want to… | Read |
@@ -26,6 +30,7 @@ gtty is an amateur radio RTTY terminal for the Linux and macOS desktop. It decod
 | Use DX cluster spots | [DX cluster band map](cluster.md) |
 | Connect GridTracker, CQRLOG, TLF and friends | [Integrations](integrations.md) |
 | Contest with the TLF logger | [Using gtty with TLF](integrations.md#using-gtty-with-tlf) |
+| Contest with the Not1MM logger | [Using gtty with Not1MM](integrations.md#using-gtty-with-not1mm) |
 | Decode recordings or test from a terminal | [gtty-cli](gtty-cli.md) |
 | Fix a problem | [Troubleshooting](troubleshooting.md) |
 | Look up a shortcut, a file path or a default | [Reference](reference.md) |

@@ -1,9 +1,13 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 gtty contributors
 // Thread-safe Hamlib wrapper with a background poller for frequency/mode.
 #pragma once
 #include <atomic>
 #include <chrono>
+#include <cmath>
 #include <functional>
 #include <mutex>
+#include <optional>
 #include <string>
 #include <thread>
 #include <vector>
@@ -74,6 +78,62 @@ class WidthCheck {
  private:
   int askedHz_ = 0;
   Clock::time_point due_{};
+};
+
+// Holds an asynchronously requested dial frequency across stale RigControl polls
+// until a poll reports the target (within 1 Hz) or a timeout elapses after the
+// rig_set_freq call returns, and remembers the previous frequency to revert on failure.
+class QsyHold {
+ public:
+  using Clock = std::chrono::steady_clock;
+  static constexpr std::chrono::milliseconds kTimeout{2000};
+
+  void request(double targetHz, double currentHz) {
+    if (!targetHz_) revertHz_ = currentHz;
+    targetHz_ = targetHz;
+    inFlight_ = true;
+  }
+
+  std::optional<double> finished(double hz, bool ok, Clock::time_point now) {
+    if (ok) revertHz_ = hz;
+    if (!targetHz_ || std::fabs(*targetHz_ - hz) >= 0.5) return std::nullopt;
+    inFlight_ = false;
+    if (ok) {
+      deadline_ = now + kTimeout;
+      return std::nullopt;
+    }
+    auto rev = revertHz_;
+    clear();
+    return rev;
+  }
+
+  std::optional<double> polled(bool connected, double reportedHz, Clock::time_point now) {
+    if (!targetHz_) return std::nullopt;
+    if (!connected) {
+      clear();
+      return std::nullopt;
+    }
+    if (inFlight_) return targetHz_;
+    if (std::fabs(reportedHz - *targetHz_) < 1.0 || now >= deadline_) {
+      clear();
+      return std::nullopt;
+    }
+    return targetHz_;
+  }
+
+  void clear() {
+    targetHz_.reset();
+    revertHz_.reset();
+    inFlight_ = false;
+  }
+
+  bool active() const { return targetHz_.has_value(); }
+
+ private:
+  std::optional<double> targetHz_;
+  std::optional<double> revertHz_;
+  bool inFlight_ = false;
+  Clock::time_point deadline_{};
 };
 
 class RigControl {

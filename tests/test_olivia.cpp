@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 gtty contributors
 // Olivia: the block code against vectors from fldigi, the modulator and the demodulator
 // on simulated signals in every mode, and the receiver's Olivia modes.
 #include <chrono>

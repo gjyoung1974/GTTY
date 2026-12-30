@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 gtty contributors
 """End-to-end test: an operator working RTTY in Not1MM with gtty as the modem.
 
 The real Not1MM main window is started (in this process, with its own empty

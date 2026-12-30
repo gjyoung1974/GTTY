@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 gtty contributors
 // Passwords and keys (the callbook password, the QRZ.com logbook key, the Wavelog token, the
 // World Radio League key) in
 // the system's keyring: the Secret Service (GNOME Keyring,

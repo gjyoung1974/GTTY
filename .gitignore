@@ -44,3 +44,6 @@ tlfmarkers
 *.zip
 /gtty-windows.png
 /unpacked/
+
+# Claude Code worktrees of other sessions
+.claude/worktrees/

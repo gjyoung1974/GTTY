@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 gtty contributors
 #include "core/dsp/hf_channel.h"
 
 #include <algorithm>
@@ -153,6 +155,37 @@ std::vector<float> applyHfChannel(const std::vector<float>& x, double fs, const 
     cd v = g1[i] * cd(x[i], q[i]);
     if (i >= delay) v += g2[i] * cd(x[i - delay], q[i - delay]);
     y[i] = static_cast<float>(pathGain * v.real());
+  }
+  return y;
+}
+
+std::vector<float> attenuateTone(const std::vector<float>& x, double fs, double toneHz, double db) {
+  // The tone is picked out by mixing it to zero, a low-pass with no delay (a symmetric
+  // windowed sinc, run centered) and mixing it back; the share to lose is then subtracted.
+  const double cutoff = 70.0;
+  const int half = static_cast<int>(std::lround(2.0 * fs / cutoff));
+  std::vector<double> h(2 * half + 1);
+  double sum = 0;
+  for (int i = -half; i <= half; ++i) {
+    const double t = 2.0 * cutoff / fs * i;
+    const double sinc = i == 0 ? 1.0 : std::sin(M_PI * t) / (M_PI * t);
+    h[i + half] = sinc * (0.5 + 0.5 * std::cos(M_PI * i / (half + 1.0)));
+    sum += h[i + half];
+  }
+  for (auto& v : h) v /= sum;
+  const long n = static_cast<long>(x.size());
+  const double w = 2.0 * M_PI * toneHz / fs;
+  std::vector<cd> base(x.size());
+  for (long i = 0; i < n; ++i) base[static_cast<size_t>(i)] = static_cast<double>(x[static_cast<size_t>(i)]) * cd(std::cos(w * i), -std::sin(w * i));
+  const double lose = 1.0 - std::pow(10.0, -db / 20.0);
+  std::vector<float> y(x.size());
+  for (long i = 0; i < n; ++i) {
+    cd acc{};
+    const long lo = std::max(0L, i - half), hi = std::min(n - 1, i + half);
+    for (long j = lo; j <= hi; ++j) acc += h[static_cast<size_t>(j - i + half)] * base[static_cast<size_t>(j)];
+    // Twice the real part: the low-pass kept one of the tone's two sidebands.
+    const double tone = 2.0 * (acc * cd(std::cos(w * i), std::sin(w * i))).real();
+    y[static_cast<size_t>(i)] = static_cast<float>(x[static_cast<size_t>(i)] - lose * tone);
   }
   return y;
 }

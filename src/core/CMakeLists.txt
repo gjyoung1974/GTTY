@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 gtty contributors
 add_library(gttycore STATIC
   baudot.cpp
   version.cpp
@@ -36,6 +38,7 @@ add_library(gttycore STATIC
   log/scoring.cpp
   net/wsjtx_udp.cpp
   net/xmlrpc_server.cpp
+  net/contest_clicks.cpp
   net/fldigi_rpc.cpp
   net/cluster_client.cpp
   net/fllog_client.cpp
@@ -53,6 +56,7 @@ if(WIN32)
   target_sources(gttycore PRIVATE
     rig/serial_win.cpp
     rig/fsk_keyer_win.cpp
+    rig/tinyfsk_keyer_win.cpp
     rig/serial_ptt_win.cpp
     rig/rig_decode_port_win.cpp
     rig/serial_ports_win.cpp
@@ -61,6 +65,7 @@ if(WIN32)
 else()
   target_sources(gttycore PRIVATE
     rig/fsk_keyer.cpp
+    rig/tinyfsk_keyer.cpp
     rig/serial_ptt.cpp
     rig/rig_decode_port.cpp
     rig/serial_ports.cpp)

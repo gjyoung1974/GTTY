@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 gtty contributors
 // Second-order IIR sections (RBJ cookbook). Used for manual notch filters.
 #pragma once
 #include <cmath>

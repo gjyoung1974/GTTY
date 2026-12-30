@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 gtty contributors
 // Serial ports on Windows, for the *_win.cpp files in this directory.
 //
 // Windows opens a COM port for one user at a time, where Linux and macOS let the FSK

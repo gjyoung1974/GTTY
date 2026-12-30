@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 gtty contributors
 // Contests and the Cabrillo log: the sent exchange, the WPX prefix, the QSO line as the
 // CQ WW RTTY and CQ WPX RTTY robots show it, the header, and the logbook's part in it
 // (which QSOs belong to a contest, and what a dupe is while one is on).

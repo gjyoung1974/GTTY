@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 gtty contributors
 // The sample-rate converter, the waterfall's spectrum, and reading and writing sound files.
 #include <unistd.h>
 
@@ -6,11 +8,15 @@
 #include <cmath>
 #include <filesystem>
 #include <numeric>
+#include <random>
 #include <string>
 #include <vector>
 
 #include "core/audio/wav_file.h"
+#include "core/dsp/adaptive_notch.h"
 #include "core/dsp/resampler.h"
+#include "core/dsp/sliding_window.h"
+#include "core/dsp/rtty_acquisition.h"
 #include "core/dsp/spectrum.h"
 #include "check.h"
 
@@ -43,6 +49,66 @@ size_t peakBin(const std::vector<float>& db) {
 }  // namespace
 
 int main() {
+  // The recursive windows must match direct convolution, including startup and reset.
+  for (size_t length : {size_t{8}, size_t{73}, size_t{264}}) {
+    for (bool hann : {false, true}) {
+      SlidingWindow filter;
+      filter.configure(length, hann);
+      std::vector<std::complex<float>> history;
+      std::mt19937 rng(42);
+      std::uniform_real_distribution<float> random(-1.f, 1.f);
+      for (size_t n = 0; n < 20000; ++n) {
+        if (n == 10000) { filter.reset(); history.clear(); }
+        std::complex<float> x(random(rng), random(rng));
+        history.push_back(x);
+        std::complex<double> expected{};
+        for (size_t k = 0; k < std::min(length, history.size()); ++k) {
+          double w = hann ? 0.5 - 0.5 * std::cos(2 * M_PI * (k + 0.5) / length) : 1.0;
+          expected += static_cast<std::complex<double>>(history[history.size() - 1 - k]) * w;
+        }
+        expected *= (hann ? 4.0 : 2.0) / length;
+        CHECK(std::abs(static_cast<std::complex<double>>(filter.process(x)) - expected) < 1e-6);
+      }
+    }
+  }
+  {
+    SlidingWindow filter;
+    filter.configure(264, true);
+    std::complex<float> result;
+    for (int i = 0; i < 1000000; ++i) result = filter.process({0.75f, -0.5f});
+    CHECK(std::abs(result - std::complex<float>{1.5f, -1.0f}) < 1e-5f);
+  }
+  {
+    const double binHz = 2.0;
+    RttyParams p;
+    p.markFreq = 1000;
+    p.shift = 170;
+    std::vector<float> db(1501, -80.f);
+    double offset = 0;
+    CHECK(!findRttyOffset(db, binHz, p, 200, offset));
+    db[550] = -30; db[635] = -30;
+    CHECK(findRttyOffset(db, binHz, p, 200, offset));
+    CHECK(std::fabs(offset - 100) < 3);
+    db[450] = -30; db[535] = -30;
+    CHECK(!findRttyOffset(db, binHz, p, 200, offset));
+    std::fill(db.begin(), db.end(), -80.f);
+    db[550] = -30;
+    CHECK(!findRttyOffset(db, binHz, p, 200, offset));
+    p.reverse = true;
+    std::fill(db.begin(), db.end(), -80.f);
+    db[550] = -30; db[465] = -30;
+    CHECK(findRttyOffset(db, binHz, p, 200, offset));
+    CHECK(std::fabs(offset - 100) < 3);
+  }
+  {
+    AdaptiveNotch notch;
+    auto x = tone(1500, 12000, 2.0);
+    std::vector<float> y;
+    for (float sample : x) y.push_back(notch.process(sample));
+    CHECK(rms(y, 12000, y.size()) < 0.1 * rms(x, 12000, x.size()));
+    notch.reset();
+    CHECK(std::fabs(notch.process(x[1]) - x[1]) < 1e-6);
+  }
   // ----------------------------------------------- resampler
   for (double inRate : {48000.0, 44100.0, 8000.0, 96000.0}) {
     const double outRate = 12000.0;

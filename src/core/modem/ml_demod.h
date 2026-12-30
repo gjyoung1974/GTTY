@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 gtty contributors
 // Maximum-likelihood character decoder that keeps its timing through fades.
 //
 // The matched-filter engines and the correlator find every character on its own: a
@@ -7,10 +9,14 @@
 // not a row of unrelated characters, though: a machine sends them back to back, each
 // one a fixed time after the last. This engine uses that.
 //
-//   front end   complex mixers at mark and space, one-bit Hann filters computed 16 times
-//               a bit; the outputs are kept in a ring, so a bit can be read at any instant
+//   front end   complex mixers at mark and space and two Hann filters on each, a long one
+//               that reads deep into the noise and a short one that follows flutter,
+//               computed 16 times a bit; the outputs are kept in rings, so a bit can be
+//               read at any instant. The start and stop bits say which filter to use
 //   bit         mark envelope minus space envelope over the bit. No threshold control:
-//               nothing is compared with a level remembered from before the fade
+//               nothing is compared with a level remembered from before the fade. Only
+//               when one tone has stayed well under the other is each read against its
+//               own level, so that the tone that is there decides alone
 //   character   the start bit must be space and the stop bit mark; of the 32 codes the
 //               likeliest is the sign of each data bit. Its score is the sum over the
 //               seven bits, its quality the score over the energy in them: about 0.2 on
@@ -49,16 +55,35 @@ class MlDemod : public RttyDemodulator {
   void process(const float* in, size_t n) override;
   void reset() override;
   void resetAfc() override;
+  void setAfcOffset(double offset) override;
   DemodStatus status() const override;
   void takeScope(std::vector<ScopePoint>& out) override;
   // A character is decided once the half bit after it and the latest instant tried for
   // it have been filtered.
-  uint64_t latencySamples() const override { return static_cast<uint64_t>(1.25 * spb_); }
+  uint64_t latencySamples() const override { return static_cast<uint64_t>(1.25 * spb_ + delay_); }
 
   // Thresholds are on the quality of a character (see above). Measured with
   // tools/bench_rtty.py on the W6IWI recordings and on ten minutes of noise; the
   // numbers are in docs/ARCHITECTURE.md.
   struct Tuning {
+    // Each tone goes through two Hann filters, in bits. The long one has the noise
+    // bandwidth of a matched filter (1.5 / length: 45 Hz at 45.45 baud) and reads 2 to
+    // 3 dB deeper into the noise. The short one follows a signal that flutter spreads by
+    // tens of Hz, where the long one smears a bit into the next. tests/bench_channel,
+    // 2026-12-26, mean error of the engine over 30 points of continuous text: 26.0 % with
+    // one filter of 1 bit, 23.8 % of 1.25, 22.8 % of 1.5, 22.9 % of 1.75; but on the
+    // channels with 10 Hz of Doppler spread and more at +10 dB, 4.3 % with 1 bit and
+    // 10.0 % with 1.5, which is what the short one beside it is for.
+    double filterBits = 1.5;
+    double fastFilterBits = 1.0;
+    double filterChoiceGain = 0.1;    // how fast the fit of start and stop bits through each filter is averaged, per character
+    double filterChoiceMargin = 0.03; // the short filter is used while its fit is this much ahead of the long one's
+    // One tone gone (toneDecision): the weaker tone's level under apartFrom of the
+    // stronger's for about apartAfterBits, each tone starts to be read against its own
+    // level; under apartFull it is read so alone. 0 and 0: never.
+    double apartFrom = 0.5;
+    double apartFull = 0.2;
+    double apartAfterBits = 45;
     double acquire = 0.65;       // to start on a signal from nothing
     double reacquire = 0.40;     // a start edge after an idle gap inside a transmission
     double doubt = 0.35;         // below this a character is held back
@@ -99,10 +124,14 @@ class MlDemod : public RttyDemodulator {
   };
 
   void mix(Channel& ch, float x);
-  cf filter(const Channel& ch) const;
+  cf filter(const Channel& ch, const std::vector<float>& taps, size_t skip) const;
   bool available(double tau) const;
-  bool bit(double end, float& l, float& energy) const;
+  float toneDecision(float em, float es, float M, float S, float w) const;
+  bool bit(double end, float& l, float& energy, bool fast) const;
   bool evaluate(double tau, Eval& e) const;
+  bool evaluate(double tau, Eval& e, bool fast) const;
+  static float frameFit(const Eval& e);
+  void chooseFilter(double tau);
   bool startsHere(const Eval& e, double need) const;
   void refine(double& tau, Eval& e) const;
   bool sound(const Eval& e) const;
@@ -119,16 +148,20 @@ class MlDemod : public RttyDemodulator {
   const char* name_;
   DemodConfig cfg_;
   Tuning tune_;
-  std::vector<float> taps_;
+  std::vector<float> taps_, fastTaps_;
   Channel mark_, space_;
   double spb_ = 1;           // input samples per bit
+  double delay_ = 0;         // input samples from the end of a bit to the filter output that reads it
   size_t step_ = 1;          // input samples between filter outputs
   double afcOffset_ = 0;
 
   // Filter outputs, one every step_ input samples: entry g was computed after
   // (g + 1) * step_ input samples and covers the bit that ended there.
   static constexpr size_t kRing = 1 << 12;
-  std::vector<cf> zm_, zs_;
+  std::vector<cf> zm_, zs_, zmFast_, zsFast_;   // through the long filter and the short one
+  std::vector<float> lm_, ls_, lw_;   // at the same instants: the level of each tone, and how far one of them has gone (0 to 1)
+  float markLevel_ = 0, spaceLevel_ = 0, levelUp_ = 1, levelDown_ = 1;
+  float markSteady_ = 0, spaceSteady_ = 0, levelSteady_ = 1;
   uint64_t grid_ = 0;        // filter outputs computed so far
   uint64_t pos_ = 0;         // input samples processed
   size_t untilOutput_ = 0;
@@ -140,6 +173,10 @@ class MlDemod : public RttyDemodulator {
   double lastSound_ = 0;     // start of the last sound character
   bool lastWasSound_ = false;
   double period_ = 0;        // character period in input samples
+  bool useFast_ = false;     // the short filter reads this signal better
+  float fitLong_ = 0, fitFast_ = 0;
+  int periodN_ = 0;          // intervals it has been measured over since the last search
+  double lastTau_ = 0;       // where the last sound character was read
   int run_ = 0;              // characters accepted since the last search
   int doubtful_ = 0;         // characters in a row held back
   std::vector<uint8_t> held_;

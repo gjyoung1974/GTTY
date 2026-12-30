@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 gtty contributors
 // Where a narrow signal sits in a power spectrum: for tuning to a PSK signal that was
 // clicked near. The strongest bin will not do: an idling PSK signal is two lines one
 // symbol rate apart (31 Hz in PSK31) with nothing between them, and its carrier is the

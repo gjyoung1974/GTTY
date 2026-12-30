@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 gtty contributors
 #include "settings.h"
 
 #include <glib.h>
@@ -72,7 +74,7 @@ std::vector<BandPreset> defaultBands() {
 std::vector<DecoderSlotSettings> defaultDecoderSettings() {
   std::vector<DecoderSlotSettings> v(5);
   v[0].mode = 0;                                   // A: Normal
-  v[1].mode = 2; v[1].filterBits = 0.5; v[1].window = 1; v[1].atcTau = 0.3;    // B: Flutter
+  v[1].mode = 1; v[1].filterBits = 1.0; v[1].window = 1; v[1].atcTau = 0.25;   // B: Selective
   v[2].mode = 3; v[2].show = false;                // Correlator (no presets): runs and votes, pane off by default
   v[3].mode = 3; v[3].show = false;                // ML (no presets): runs and votes, pane off by default
   v[4].mode = 3; v[4].enabled = false; v[4].show = false; v[4].votes = false;  // codec2: opt in
@@ -289,6 +291,8 @@ bool Settings::loadFrom(const std::string& path) {
   rtty.unshiftOnSpace = boolean(kf, "rtty", "uos", rtty.unshiftOnSpace);
   afc = boolean(kf, "rtty", "afc", afc);
   atc = boolean(kf, "rtty", "atc", atc);
+  spectralAfc = boolean(kf, "rtty", "spectral_afc", spectralAfc);
+  adaptiveNotch = boolean(kf, "rtty", "adaptive_notch", adaptiveNotch);
   afcRangeHz = dbl(kf, "rtty", "afc_range", afcRangeHz);
   squelch = static_cast<float>(dbl(kf, "rtty", "squelch", squelch));
   netTx = boolean(kf, "rtty", "net_tx", netTx);
@@ -325,8 +329,10 @@ bool Settings::loadFrom(const std::string& path) {
   radioDecoderBaud = integer(kf, "decoders", "radio_baud", radioDecoderBaud);
 
   tx.method = static_cast<TxConfig::Method>(integer(kf, "tx", "method", static_cast<int>(tx.method)));
+  lockTones = boolean(kf, "rtty", "lock_tones", false);
   tx.fskDevice = str(kf, "tx", "fsk_device", tx.fskDevice);
   tx.fskInvert = boolean(kf, "tx", "fsk_invert", tx.fskInvert);
+  tx.tinyfskPtt = boolean(kf, "tx", "tinyfsk_ptt", tx.tinyfskPtt);
   tx.diddle = boolean(kf, "tx", "diddle", tx.diddle);
   tx.afskLevel = static_cast<float>(dbl(kf, "tx", "afsk_level", tx.afskLevel));
   tx.pttViaRig = boolean(kf, "tx", "ptt_via_rig", tx.pttViaRig);
@@ -338,6 +344,7 @@ bool Settings::loadFrom(const std::string& path) {
   tx.pskLevel = static_cast<float>(dbl(kf, "tx", "psk_level", tx.afskLevel));
   tx.oliviaEdgeTones = boolean(kf, "tx", "olivia_edge_tones", tx.oliviaEdgeTones);
   tx.ltrsPreamble = integer(kf, "tx", "preamble", tx.ltrsPreamble);
+  tx.wrapColumn = integer(kf, "tx", "wrap_column", tx.wrapColumn);
   tx.pttLeadMs = integer(kf, "tx", "ptt_lead_ms", tx.pttLeadMs);
   autoRx = boolean(kf, "tx", "auto_rx", autoRx);
   autoRxDelaySec = dbl(kf, "tx", "auto_rx_delay", autoRxDelaySec);
@@ -361,6 +368,7 @@ bool Settings::loadFrom(const std::string& path) {
   bandMapVisible = boolean(kf, "cluster", "bandmap_visible", bandMapVisible);
   bandMapThisBand = boolean(kf, "cluster", "bandmap_this_band", bandMapThisBand);
   modemOnly = boolean(kf, "ui", "modem_only", modemOnly);
+  sidebarLeft = boolean(kf, "ui", "sidebar_left", sidebarLeft);
   callbookProvider = integer(kf, "callbook", "provider", callbookProvider);
   callbookUser = str(kf, "callbook", "user", callbookUser);
   callbookPass = str(kf, "callbook", "password", callbookPass);
@@ -424,6 +432,7 @@ bool Settings::loadFrom(const std::string& path) {
   n1mmEnabled = boolean(kf, "n1mm", "enabled", n1mmEnabled);
   n1mmSendContacts = boolean(kf, "n1mm", "send_contacts", n1mmSendContacts);
   n1mmSendRadio = boolean(kf, "n1mm", "send_radio", n1mmSendRadio);
+  not1mmXdotool = boolean(kf, "n1mm", "xdotool_grab", not1mmXdotool);
   n1mmPort = integer(kf, "n1mm", "port", n1mmPort);
   lotwUpload = std::clamp(integer(kf, "lotw", "upload", lotwUpload), 0, 2);
   tqslPath = str(kf, "lotw", "tqsl", tqslPath);
@@ -450,6 +459,7 @@ bool Settings::loadFrom(const std::string& path) {
   waterfallLoHz = dbl(kf, "display", "wf_lo", waterfallLoHz);
   waterfallHiHz = dbl(kf, "display", "wf_hi", waterfallHiHz);
   waterfallDirection = integer(kf, "display", "wf_direction", waterfallDirection);
+  scopeStyle = integer(kf, "display", "scope_style", scopeStyle) == 1 ? 1 : 0;
   waterfallZoom = integer(kf, "display", "wf_zoom", waterfallZoom);
   waterfallZoom = waterfallZoom >= 8 ? 8 : waterfallZoom >= 4 ? 4 : waterfallZoom >= 2 ? 2 : 1;
   fontSize = integer(kf, "display", "font_size", fontSize);
@@ -496,9 +506,12 @@ bool Settings::saveTo(const std::string& path) const {
   g_key_file_set_boolean(kf, "rtty", "uos", rtty.unshiftOnSpace);
   g_key_file_set_boolean(kf, "rtty", "afc", afc);
   g_key_file_set_boolean(kf, "rtty", "atc", atc);
+  g_key_file_set_boolean(kf, "rtty", "spectral_afc", spectralAfc);
+  g_key_file_set_boolean(kf, "rtty", "adaptive_notch", adaptiveNotch);
   g_key_file_set_double(kf, "rtty", "afc_range", afcRangeHz);
   g_key_file_set_double(kf, "rtty", "squelch", squelch);
   g_key_file_set_boolean(kf, "rtty", "net_tx", netTx);
+  g_key_file_set_boolean(kf, "rtty", "lock_tones", lockTones);
   g_key_file_set_boolean(kf, "rtty", "follow_sideband", followRigSideband);
   g_key_file_set_string(kf, "modem", "mode", modemModeName(rxMode));
   g_key_file_set_double(kf, "psk", "carrier", pskCarrierHz);
@@ -529,6 +542,7 @@ bool Settings::saveTo(const std::string& path) const {
   g_key_file_set_integer(kf, "tx", "method", static_cast<int>(tx.method));
   g_key_file_set_string(kf, "tx", "fsk_device", tx.fskDevice.c_str());
   g_key_file_set_boolean(kf, "tx", "fsk_invert", tx.fskInvert);
+  g_key_file_set_boolean(kf, "tx", "tinyfsk_ptt", tx.tinyfskPtt);
   g_key_file_set_boolean(kf, "tx", "diddle", tx.diddle);
   g_key_file_set_double(kf, "tx", "afsk_level", tx.afskLevel);
   g_key_file_set_boolean(kf, "tx", "ptt_via_rig", tx.pttViaRig);
@@ -539,6 +553,7 @@ bool Settings::saveTo(const std::string& path) const {
   g_key_file_set_double(kf, "tx", "psk_level", tx.pskLevel);
   g_key_file_set_boolean(kf, "tx", "olivia_edge_tones", tx.oliviaEdgeTones);
   g_key_file_set_integer(kf, "tx", "preamble", tx.ltrsPreamble);
+  g_key_file_set_integer(kf, "tx", "wrap_column", tx.wrapColumn);
   g_key_file_set_integer(kf, "tx", "ptt_lead_ms", tx.pttLeadMs);
   g_key_file_set_boolean(kf, "tx", "auto_rx", autoRx);
   g_key_file_set_double(kf, "tx", "auto_rx_delay", autoRxDelaySec);
@@ -562,6 +577,7 @@ bool Settings::saveTo(const std::string& path) const {
   g_key_file_set_boolean(kf, "cluster", "bandmap_visible", bandMapVisible);
   g_key_file_set_boolean(kf, "cluster", "bandmap_this_band", bandMapThisBand);
   g_key_file_set_boolean(kf, "ui", "modem_only", modemOnly);
+  g_key_file_set_boolean(kf, "ui", "sidebar_left", sidebarLeft);
   g_key_file_set_integer(kf, "callbook", "provider", callbookProvider);
   g_key_file_set_string(kf, "callbook", "user", callbookUser.c_str());
   // In the keyring: not in the file as well.
@@ -626,6 +642,7 @@ bool Settings::saveTo(const std::string& path) const {
   g_key_file_set_boolean(kf, "n1mm", "enabled", n1mmEnabled);
   g_key_file_set_boolean(kf, "n1mm", "send_contacts", n1mmSendContacts);
   g_key_file_set_boolean(kf, "n1mm", "send_radio", n1mmSendRadio);
+  g_key_file_set_boolean(kf, "n1mm", "xdotool_grab", not1mmXdotool);
   g_key_file_set_integer(kf, "n1mm", "port", n1mmPort);
   g_key_file_set_integer(kf, "lotw", "upload", lotwUpload);
   g_key_file_set_string(kf, "lotw", "tqsl", tqslPath.c_str());
@@ -653,6 +670,7 @@ bool Settings::saveTo(const std::string& path) const {
   g_key_file_set_double(kf, "display", "wf_lo", waterfallLoHz);
   g_key_file_set_double(kf, "display", "wf_hi", waterfallHiHz);
   g_key_file_set_integer(kf, "display", "wf_direction", waterfallDirection);
+  g_key_file_set_integer(kf, "display", "scope_style", scopeStyle);
   g_key_file_set_integer(kf, "display", "wf_zoom", waterfallZoom);
   g_key_file_set_integer(kf, "display", "font_size", fontSize);
   g_key_file_set_integer(kf, "display", "theme", theme);

@@ -9,7 +9,7 @@ gtty keeps an SQLite logbook, checks for dupes, exports ADIF and Cabrillo, highl
 
 ## The log row
 
-The log row sits below the macro buttons: **Call**, **RST S**, **RST R**, **Exch rcvd**, **Name**, **Serial**, then the DUPE flag, an info label, the QSO count and the **Log QSO** and **Clear** buttons. See [The main window](main-window.md#log-row).
+The log row sits below the macro buttons: **Call**, **RST S**, **RST R**, **Exch rcvd**, **Name**, **Serial**, then the DUPE flag, an info label, the QSO count and the **Log QSO**, **Clear** and **Logbook** buttons. See [The main window](main-window.md#log-row).
 
 Fields are filled by:
 
@@ -24,6 +24,24 @@ Fields are filled by:
 **Ctrl+L**, the **Log QSO** button or the `<LOG>` macro tag records the QSO with the current UTC time, the dial frequency and band, mode RTTY, both reports, the received exchange, the sent serial number as the sent exchange (in a [contest](#contests-and-the-cabrillo-log), that contest's exchange), the name and, when known from the logbook, the callbook or GridTracker, the QTH and grid. The serial number then advances, the fields clear, and a toast confirms the call. The QSO is also reported to GridTracker when that is enabled.
 
 The logbook lives at `~/.local/share/gtty/logbook.sqlite` by default; the path is set under *Preferences → Station → Logbook database*. The count of QSOs appears next to the Log QSO button.
+
+## The logbook window
+
+The **Logbook** button in the log row, or *Menu → Logbook…*, opens the logbook in a window of its own, which stays open beside the main window and shows each QSO as it is logged. The newest QSOs are on top; click a column's heading to sort by it. The window shows the 2000 most recent QSOs, or the 2000 most recent that match the search.
+
+- **Search**: type part of a callsign, band, mode, contest, grid, name, QTH, received exchange or comment.
+- **Correct a QSO**: select its row, change the fields below the list, and press **Save** or Enter. The time must be written `YYYY-MM-DD HH:MM:SS`, in UTC. A QSO logged in the main window while you are typing does not disturb what you have typed.
+- **Delete a QSO**: select its row and press **Delete**; gtty asks first. A deleted QSO cannot be brought back.
+- **Open…** changes to another logbook file, and **New…** starts an empty one, for example one per contest. The window's title names the file in use. The choice is saved as *Preferences → Station → Logbook database*. A file chosen under **New…** that exists already is opened with the QSOs in it; it is never emptied.
+
+The QSO count, the contest score, the DUPE flag and the band map's colors follow a correction, a deletion or a change of logbook at once.
+
+Two things a correction does not do:
+
+- **Other programs are not told.** GridTracker, a logbook server, Xlog and the N1MM Logger+ broadcasts got the QSO as it was first logged. Correct or delete it there as well.
+- **Online logbooks are not sent the QSO again.** A QSO that LoTW, QRZ.com, Wavelog or World Radio League already has stays marked as uploaded; correct it on the service as well. A QSO that had not been uploaded yet goes out as corrected.
+
+If you change the logbook file while an upload is running, the upload finishes, but gtty does not note its QSOs as uploaded: the next *Upload QSOs…* with that logbook open offers them again, and the services answer that they have them.
 
 ## Dupe check and worked-before
 

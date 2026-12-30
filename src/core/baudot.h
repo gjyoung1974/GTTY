@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 gtty contributors
 // Baudot / ITA2 5-level code: encoder (ASCII -> 5-bit codes with LTRS/FIGS
 // shifts) and decoder (5-bit codes -> ASCII, honoring shift state and
 // optional unshift-on-space).

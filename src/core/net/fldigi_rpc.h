@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 gtty contributors
 // The fldigi XML-RPC methods loggers call (CQRLOG, TLF, Not1MM, ...), answered from
 // whatever implements FldigiHost. The window does; the tests use a stand-in, so the
 // method table is exercised without a display.
@@ -54,6 +56,9 @@ class FldigiHost {
   virtual void clearRx() = 0;
   virtual void addTx(const std::string& text) = 0;
   virtual void clearTx() = 0;
+  virtual bool hasUnsentTx() const = 0;
+  virtual void transmitContestText(const std::string& text) = 0;
+  virtual std::string contestClicks(const std::string& cursor) const = 0;
 
   // The log row.
   enum class Field { Call, Name, RstIn, RstOut, Exchange, Locator, Qth };

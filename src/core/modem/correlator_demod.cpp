@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 gtty contributors
 #include "core/modem/correlator_demod.h"
 
 #include <algorithm>
@@ -9,11 +11,13 @@ CorrelatorDemod::CorrelatorDemod(const DemodConfig& c, const char* name)
     : name_(name), baudot_(c.params.variant) {
   cumD_.assign(kRing, 0.0);
   cumF_.assign(kRing, 0.0);
+  cumFn_.assign(kRing, 0.0);
   configure(c);
 }
 
 void CorrelatorDemod::configure(const DemodConfig& c) {
   cfg_ = c;
+  atcDecision_.setSampleRate(cfg_.sampleRate);
   spb_ = cfg_.sampleRate / cfg_.params.baud;
   step_ = std::max<size_t>(1, static_cast<size_t>(spb_ / 8.0));
   peakDecay_ = static_cast<float>(std::exp(-1.0 / (std::max(0.02, cfg_.atcTauSec) * cfg_.sampleRate)));
@@ -34,8 +38,10 @@ void CorrelatorDemod::configure(const DemodConfig& c) {
 }
 
 void CorrelatorDemod::reset() {
+  atcDecision_.reset();
   std::fill(cumD_.begin(), cumD_.end(), 0.0);
   std::fill(cumF_.begin(), cumF_.end(), 0.0);
+  std::fill(cumFn_.begin(), cumFn_.end(), 0.0);
   pos_ = 0; cursor_ = 0;
   mark_.peak = space_.peak = 1e-3f;
   quality_ = 0;
@@ -45,9 +51,13 @@ void CorrelatorDemod::reset() {
 }
 
 void CorrelatorDemod::resetAfc() {
-  afcOffset_ = 0;
-  mark_.setFreq(cfg_.params.markFreq, cfg_.sampleRate);
-  space_.setFreq(cfg_.params.spaceFreq(), cfg_.sampleRate);
+  setAfcOffset(0);
+}
+
+void CorrelatorDemod::setAfcOffset(double offset) {
+  afcOffset_ = std::clamp(offset, -cfg_.afcRangeHz, cfg_.afcRangeHz);
+  mark_.setFreq(cfg_.params.markFreq + afcOffset_, cfg_.sampleRate);
+  space_.setFreq(cfg_.params.spaceFreq() + afcOffset_, cfg_.sampleRate);
 }
 
 DemodStatus CorrelatorDemod::status() const {
@@ -116,15 +126,19 @@ void CorrelatorDemod::process(const float* in, size_t n) {
     // Soft decision on the same +-1 scale as MatchedFilterDemod, so scores,
     // quality and the squelch threshold are comparable across engines.
     float d;
-    if (cfg_.atc) d = mark_.env / mark_.peak - space_.env / space_.peak;
+    if (cfg_.atc) d = atcDecision_(mark_.env, mark_.peak, space_.env, space_.peak);
     else d = (mark_.env - space_.env) / (std::max(mark_.peak, space_.peak) + 1e-9f);
     d = std::clamp(d, -1.f, 1.f);
-    // Instantaneous frequency error of whichever channel carries the tone.
-    double ferr = 0;
+    // Instantaneous frequency error of whichever channel carries the tone, if the tone is
+    // there (kAfcTonePresent); the samples it is not there for are left out of the mean.
+    double ferr = 0, fn = 0;
     {
       const cf& z = d >= 0 ? zm : zs;
       const cf& zl = d >= 0 ? mark_.last : space_.last;
-      if (std::abs(zl) > 0 && std::abs(z) > 0) ferr = std::arg(z * std::conj(zl)) * cfg_.sampleRate / (2.0 * M_PI);
+      if (std::abs(zl) > 0 && std::abs(z) >= kAfcTonePresent * std::max(mark_.peak, space_.peak)) {
+        ferr = std::arg(z * std::conj(zl)) * cfg_.sampleRate / (2.0 * M_PI);
+        fn = 1;
+      }
     }
     mark_.last = zm;
     space_.last = zs;
@@ -132,6 +146,7 @@ void CorrelatorDemod::process(const float* in, size_t n) {
     double prevF = pos_ == 0 ? 0.0 : cumF_[(pos_ - 1) % kRing];
     cumD_[pos_ % kRing] = prevD + d;
     cumF_[pos_ % kRing] = prevF + ferr;
+    cumFn_[pos_ % kRing] = (pos_ == 0 ? 0.0 : cumFn_[(pos_ - 1) % kRing]) + fn;
     ++pos_;
     // Search as we go so a large input block cannot outrun the history ring.
     if ((pos_ & 255) == 0) search();
@@ -195,8 +210,10 @@ void CorrelatorDemod::accept(uint64_t tau, uint8_t code, float score) {
   // AFC: mean frequency error over the character (all bits carry a tone).
   if (cfg_.afc) {
     uint64_t a = tau, b = tau + static_cast<uint64_t>(7.0 * spb_);
-    double err = sumFreq(a, b) / static_cast<double>(b - a);
-    if (std::fabs(err) <= cfg_.params.baud) {
+    const double measured = cumFn_[(b - 1) % kRing] - (a == 0 ? 0.0 : cumFn_[(a - 1) % kRing]);
+    double err = measured > 0 ? sumFreq(a, b) / measured : 0.0;
+    // Less than a bit's worth of samples says too little to move on.
+    if (measured >= spb_ && std::fabs(err) <= cfg_.params.baud) {
       afcOffset_ = std::clamp(afcOffset_ + cfg_.afcGain * err, -cfg_.afcRangeHz, cfg_.afcRangeHz);
       mark_.setFreq(cfg_.params.markFreq + afcOffset_, cfg_.sampleRate);
       space_.setFreq(cfg_.params.spaceFreq() + afcOffset_, cfg_.sampleRate);

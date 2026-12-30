@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 gtty contributors
 // MainWindow: the fldigi-compatible XML-RPC server.
 #include "main_window_impl.h"
 
@@ -125,7 +127,7 @@ class MainWindow::RpcHost : public FldigiHost {
     return "rig";
   }
   std::string rigMode() const override { return w_.rigState_.connected ? w_.rigState_.mode : "RTTY"; }
-  void setRigMode(const std::string& mode) override { if (w_.rig_.isOpen()) w_.rig_.setMode(mode); }
+  void setRigMode(const std::string& mode) override { w_.queueRigMode(mode); }
   int rigBandwidthHz() const override { return w_.rigState_.connected && w_.rigState_.widthHz > 0 ? w_.rigState_.widthHz : 0; }
   double notchHz() const override { return w_.notches_.empty() ? 0.0 : w_.notches_[0]; }
   void setNotch(double hz) override {
@@ -143,6 +145,15 @@ class MainWindow::RpcHost : public FldigiHost {
   void clearRx() override { w_.clearRx(); w_.rxTextLog_.clear(); }
   void addTx(const std::string& text) override { w_.insertLoggerTxText(text); }
   void clearTx() override { w_.clearUnsentTx(); }
+  bool hasUnsentTx() const override { return !w_.unsentTxText().empty(); }
+  void transmitContestText(const std::string& text) override {
+    w_.startTx();
+    if (!w_.tx_.transmitting()) throw std::runtime_error("Could not start transmitter");
+    w_.insertTxText(text);
+    w_.sendPendingTxText(true);
+    w_.rxWhenTxEmpty_ = true;
+  }
+  std::string contestClicks(const std::string& cursor) const override { return w_.contestClicks_.read(cursor); }
 
   std::string field(Field f) const override {
     if (f == Field::Locator) return w_.ctx_.grid;

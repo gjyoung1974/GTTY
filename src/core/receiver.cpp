@@ -1,7 +1,11 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 gtty contributors
 #include "core/receiver.h"
 
 #include <algorithm>
 #include <chrono>
+
+#include "core/dsp/rtty_acquisition.h"
 
 namespace gtty {
 
@@ -9,6 +13,7 @@ Receiver::Receiver(AudioEngine* engine, EventQueue* events)
     : engine_(engine), events_(events), spectrum_(4096, kInternalRate, 0.875) {
   cfg_.sampleRate = kInternalRate;
   addDefaultDecoders(bank_, cfg_);
+  tube_.configure(kInternalRate, cfg_.params.markFreq, cfg_.params.spaceFreq(), cfg_.params.baud);
   pendingText_.resize(bank_.size() + 1);   // + the voted stream
   trailing_.resize(bank_.size() + 1);
   lastConfidence_.assign(bank_.size(), 0.f);
@@ -114,8 +119,10 @@ void Receiver::rebuildVoter() {
   // to the vote's noise gate, or to two engines wrong in the same way. With three it
   // decides unless the others agree against it: on the W6IWI recordings the vote's
   // error rate is 2.2 % (40 m) and 0.9 % (20 m) with it, 3.1 % and 1.0 % with a weight of
-  // one, and ten minutes of noise still print one character.
-  voter_.setWeight(kSlotMl, 3.f);
+  // one, and ten minutes of noise still print one character. Four since the vote goes
+  // by the cube of the confidence (Voter::decide): 2.0 % and 0.7 % on those recordings,
+  // and more than five costs contest traffic what it gains on continuous text.
+  voter_.setWeight(kSlotMl, 4.f);
   // A and B are one decoder with two filters: one witness between them.
   if (bank_.size() > static_cast<size_t>(kSlotB)) voter_.setWitness(kSlotB, kSlotA);
 }
@@ -150,11 +157,39 @@ Receiver::~Receiver() { stop(); }
 
 void Receiver::configure(const DemodConfig& base) {
   std::lock_guard<std::mutex> lk(mu_);
+  if (base.params.markFreq != cfg_.params.markFreq || base.params.spaceFreq() != cfg_.params.spaceFreq() ||
+      base.params.baud != cfg_.params.baud || base.afcRangeHz != cfg_.afcRangeHz ||
+      base.spectralAfc != cfg_.spectralAfc || base.afc != cfg_.afc) {
+    acquisitionDone_ = false;
+    acquisitionStable_ = 0;
+  }
   cfg_ = base;
   cfg_.sampleRate = kInternalRate;
   bank_.configureAll(cfg_);
+  tube_.configure(kInternalRate, cfg_.params.markFreq, cfg_.params.spaceFreq(), cfg_.params.baud);
   rebuildVoter();
   if (skimmerOn_) skimmer_.configure(cfg_, skimLo_, skimHi_, skimStep_);
+}
+
+void Receiver::resetAfc() {
+  std::lock_guard<std::mutex> lk(mu_);
+  bank_.resetAfcAll();
+  psk_.resetAfc();
+  olivia_.resetAfc();
+  ++afcEpoch_;
+  acquisitionDone_ = false;
+  acquisitionStable_ = 0;
+}
+
+void Receiver::setScopeTube(bool on) {
+  std::lock_guard<std::mutex> lk(mu_);
+  tubeOn_ = on;
+}
+
+void Receiver::setAdaptiveNotch(bool enabled) {
+  std::lock_guard<std::mutex> lk(mu_);
+  if (adaptiveNotchOn_ != enabled) adaptiveNotch_.reset();
+  adaptiveNotchOn_ = enabled;
 }
 
 void Receiver::start() {
@@ -194,13 +229,19 @@ void Receiver::processSamples(const float* in, size_t n, double inRate) {
   }
   resampled_.clear();
   resampler_->process(in, n, resampled_);
-  processInternal(resampled_.data(), resampled_.size());
+  if (mode_ == RxMode::Rtty && cfg_.afc && cfg_.spectralAfc && !acquisitionDone_) {
+    for (size_t pos = 0; pos < resampled_.size(); pos += 512)
+      processInternal(resampled_.data() + pos, std::min<size_t>(512, resampled_.size() - pos));
+  } else {
+    processInternal(resampled_.data(), resampled_.size());
+  }
 }
 
 // Keying: everything decoded from the audio before it is printed now, ahead of the
 // transmitted text, instead of as the vote's hold time and the held characters run out.
 // Back on receive: what the vote and the trailing filters built on the silence is dropped.
 void Receiver::muteChanged(bool muted) {
+  adaptiveNotch_.reset();
   if (muted) {
     if (mode_ == RxMode::Rtty) {
       voter_.finish();
@@ -249,6 +290,11 @@ void Receiver::processInternal(const float* inConst, size_t n) {
       for (size_t i = 0; i < n; ++i) filtered_[i] = f.process(filtered_[i]);
     in = filtered_.data();
   }
+  if (adaptiveNotchOn_ && mode_ == RxMode::Rtty) {
+    if (in != filtered_.data()) filtered_.assign(in, in + n);
+    for (auto& sample : filtered_) sample = adaptiveNotch_.process(sample);
+    in = filtered_.data();
+  }
   if (isPsk(mode_)) {
     psk_.process(in, n);   // samplePos_ is the RTTY engines' clock and stands still with them
     if (skimmerOn_) pskSkimmer_.process(in, n);
@@ -256,6 +302,7 @@ void Receiver::processInternal(const float* inConst, size_t n) {
     olivia_.process(in, n);
   } else {
     bank_.process(in, n);
+    if (tubeOn_) tube_.process(in, n);
     samplePos_ += n;
     voter_.advance(samplePos_);
     double charSamples = cfg_.params.charPeriod() * kInternalRate;
@@ -263,6 +310,23 @@ void Receiver::processInternal(const float* inConst, size_t n) {
     if (skimmerOn_) skimmer_.process(in, n);
   }
   if (spectrum_.process(in, n, spectrumDb_)) {
+    if (mode_ == RxMode::Rtty && cfg_.afc && cfg_.spectralAfc && !acquisitionDone_ && !mutedNow_) {
+      double offset = 0;
+      if (findRttyOffset(spectrumDb_, spectrum_.binHz(), cfg_.params, cfg_.afcRangeHz, offset)) {
+        if (acquisitionStable_ && std::fabs(offset - acquisitionOffset_) <= 2 * spectrum_.binHz())
+          ++acquisitionStable_;
+        else
+          acquisitionStable_ = 1;
+        acquisitionOffset_ = offset;
+        if (acquisitionStable_ >= 3) {
+          for (size_t i = 0; i < bank_.size(); ++i)
+            bank_.slot(i).demod->setAfcOffset(offset);
+          acquisitionDone_ = true;
+        }
+      } else {
+        acquisitionStable_ = 0;
+      }
+    }
     if (skimmerOn_ && isPsk(mode_)) pskSkimmer_.scan(spectrumDb_, spectrum_.binHz());
     if (events_) events_->push(SpectrumEvent{spectrumDb_, spectrum_.binHz()});
   }
@@ -277,6 +341,7 @@ void Receiver::flushEvents() {
   if (!events_) return;
   if (mutedNow_) {   // decoded from the silence while transmitting: not reception
     for (auto& t : pendingText_) t.clear();
+    { std::vector<ScopePoint> unseen; tube_.take(unseen); }
     if (skimmerOn_) skimmer_.collect([](double, float, const std::string&) {});
     if (skimmerOn_) pskSkimmer_.collect([](double, float, const std::string&) {});
   }
@@ -314,8 +379,12 @@ void Receiver::flushEvents() {
     if (!bank_.slot(i).enabled) continue;
     std::vector<ScopePoint> pts;
     bank_.slot(i).demod->takeScope(pts);
+    // The tuning scope shows the tube's circuits in place of the first engine's filters.
+    if (tubeOn_ && static_cast<int>(i) == kStatusSlot) { pts.clear(); tube_.take(pts); }
     if (!pts.empty()) events_->push(ScopeEvent{static_cast<int>(i), std::move(pts)});
-    events_->push(DemodStatusEvent{static_cast<int>(i), bank_.slot(i).demod->status(), afcEpoch_.load()});
+    const DemodStatus st = bank_.slot(i).demod->status();
+    if (static_cast<int>(i) == kStatusSlot) tube_.setOffset(st.afcOffsetHz);
+    events_->push(DemodStatusEvent{static_cast<int>(i), st, afcEpoch_.load()});
   }
   if (engine_) events_->push(LevelEvent{engine_->inputPeak(), engine_->inputOverruns()});
 }

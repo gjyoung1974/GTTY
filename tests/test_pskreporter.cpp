@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 gtty contributors
 // PSK Reporter client: the IPFIX datagram layout from pskreporter.info/pskdev.html,
 // splitting into datagrams, and the reporter's de-duplication and pacing.
 #include "core/net/socket_compat.h"

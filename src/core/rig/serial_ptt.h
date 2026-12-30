@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 gtty contributors
 // PTT on a serial port's DTR or RTS line, keyed by gtty itself.
 //
 // Used when the PTT line is on a port of its own, not the rig's CAT port.

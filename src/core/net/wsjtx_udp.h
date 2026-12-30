@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 gtty contributors
 // WSJT-X UDP protocol client (the interface GridTracker2, JTAlert, logging
 // bridges etc. listen on). gtty reports status, decoded callsigns and logged
 // QSOs, and accepts Reply / HaltTx / FreeText / Clear from the other side.

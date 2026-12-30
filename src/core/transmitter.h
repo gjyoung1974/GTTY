@@ -1,5 +1,7 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 gtty contributors
 // TX pipeline: text -> Baudot codes -> one of several keying back ends
-// (AFSK audio, FSK via UART / DTR / RTS, or the rig's own CAT text keyer),
+// (AFSK audio, FSK via UART / DTR / RTS, the rig's own CAT text keyer, or a TinyFSK adapter),
 // with PTT sequencing through Hamlib. In PSK and Olivia the text goes out as audio
 // (Varicode on a carrier, or Olivia's tones), whatever keying method RTTY uses.
 #pragma once
@@ -27,11 +29,14 @@
 
 namespace gtty {
 
+class TinyFskKeyer;
+
 struct TxConfig {
-  enum class Method { Afsk, FskUart, FskDtr, FskRts, CatText };
+  enum class Method { Afsk, FskUart, FskDtr, FskRts, CatText, TinyFsk };
   Method method = Method::Afsk;
   std::string fskDevice;      // serial port for FSK keying
   bool fskInvert = false;
+  bool tinyfskPtt = false;   // true = use TinyFSK hardware PTT instead of CAT/flrig
   bool diddle = true;         // send LTRS when idle during TX
   float afskLevel = 0.5f;     // 0..1
   float pskLevel = 0.5f;      // 0..1, PSK and Olivia: they want less drive than RTTY (no ALC action)
@@ -42,6 +47,9 @@ struct TxConfig {
   int pskPostamble = 32;      // PSK: symbols of steady carrier after it, which close its squelch
   bool oliviaEdgeTones = true;   // Olivia: the two tones at the band edges before and after the text
   int ltrsPreamble = 2;       // LTRS characters before the text
+  // RTTY: once a line being sent is this many characters long, the next space goes out
+  // as a line end (CR LF). 0 = send the text as it is.
+  int wrapColumn = 0;
   int pttLeadMs = 100;        // delay between PTT on and first character
   // How long to wait for the rig backend to confirm PTT once the command has gone out,
   // before carrying on without the confirmation. A rig answers its own CAT command well
@@ -123,6 +131,8 @@ class Transmitter : private TxSource {
   void echoCode(uint8_t code);
   void pumpCatText();
   bool keyedCwId() const;        // CW ID goes out by keying PTT (non-AFSK methods)
+  bool cwIdPossible() const;
+  bool tinyFskReady();           // the TinyFSK adapter can send, or a message says why not
   bool psk() const { return isPsk(mode_); }
   bool audio() const { return isAudioMode(mode_); }   // PSK or Olivia
   // The modulator of the audio mode in use.
@@ -148,6 +158,9 @@ class Transmitter : private TxSource {
   std::string activeTxMode_;              // the rig mode this transmission selected, to undo it
   CwTone cw_;
   FskKeyer keyer_;
+  std::unique_ptr<TinyFskKeyer> tinyfsk_;   // the TinyFSK method's adapter, while its port is open
+  std::string wrapLines(const std::string& text);
+  int txColumn_ = 0;   // characters sent on the line so far, for wrapColumn
   BaudotEncoder encoder_;
   BaudotDecoder echoDecoder_;
   std::atomic<bool> txOn_{false};

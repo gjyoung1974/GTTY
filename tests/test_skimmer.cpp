@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 gtty contributors
 // Skimmer: two stations at different audio frequencies decoded and attributed.
 #include <cstdio>
 #include <map>

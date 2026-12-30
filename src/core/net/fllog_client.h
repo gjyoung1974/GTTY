@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 gtty contributors
 // Hands a logged QSO to a logbook program the way fldigi hands it to fllog:
 // one XML-RPC call, log.add_record, whose only parameter is the QSO as an ADIF
 // record. fllog and QLog (both on port 8421) take QSOs this way.

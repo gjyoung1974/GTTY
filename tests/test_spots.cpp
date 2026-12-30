@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 gtty contributors
 // The skimmer's telnet spot feed: the "DX de" line layout, which decoded text
 // is worth a spot, and the server itself, read back through gtty's own
 // cluster client over a loopback connection.

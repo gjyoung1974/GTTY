@@ -31,7 +31,10 @@ nav_order: 16
 | Waterfall | Scroll wheel | Nudge the tones by 10 Hz |
 | Waterfall | Right click | Retune the rig so the signal lands on the nominal tones |
 | Waterfall | Middle click | Place or remove a notch |
+| XY scope | Double-click | Move the scope to a window of its own; a double click there, or on the note left in its place, brings it back |
 | Receive pane | Click a word | Fill Call, RST R, Exch rcvd or Name |
+| Receive pane | Double-click a word | Also report a callsign or exchange to a logger reading the [click feed](integrations.md#contest-logger-click-feed-and-literal-transmit) |
+| Receive pane | Right click a word | Offer the word's reading in the other shift |
 | Macro button | Right click | Edit the macro |
 | Band map, Skimmer list | Click a row | QSY or retune, and take the callsign |
 | Band button | Hover | Show the frequency |
@@ -44,11 +47,13 @@ nav_order: 16
 | Configurations | Switch, clone, rename, reset or delete configurations |
 | Band map | Show or hide the sidebar |
 | Skimmer | Decode the whole passband |
+| Detach XY scope | Move the tuning scope to a window of its own, or bring it back |
 | Send CW ID | Send the CW identifier now |
 | Reset AFC | Return the decoders to the nominal tones |
 | Clear RX | Clear the receive panes |
 | Clear all text | Clear the receive and transmit panes |
 | Clear notches | Remove every notch |
+| Logbook… | Open the [logbook window](logging.md#the-logbook-window): search, correct or delete QSOs, and open or start another logbook file |
 | Export ADIF… | Write the logbook to an ADIF file |
 | Export Cabrillo… | Write the log of the contest set under *Preferences → Contest* as a Cabrillo file |
 | Upload QSOs… | Send what LoTW, QRZ.com, Wavelog and World Radio League have not had yet, after asking |
@@ -61,16 +66,16 @@ nav_order: 16
 |---|---|
 | **Audio** | Input and output device, input and output channel |
 | **Rig** | Hamlib model, device, speed; PTT method and device, poll interval; filter width on connect; dial frequency without rig |
-| **RTTY** | Baud, tone preset, mark and space tones, follow the rig's sideband, stop bits; character set, unshift on space; AFC range, Net |
+| **RTTY** | Baud, tone preset, mark and space tones, follow the rig's sideband, stop bits; character set, unshift on space; AFC range, experimental spectral AFC acquisition, experimental adaptive interference filter, Net |
 | **Decoders** | Per engine: enabled, pane, vote, mode and custom values; best-guess pane and whether it sits below (default) or above the engine panes; Skimmer, channel step and callsigns on the waterfall; the radio's built-in decoder (serial device and speed) |
-| **Transmit** | Keying method, FSK device and polarity, diddle, word mode, AFSK level; PTT through rig, rig mode on TX, LTRS preamble, PTT lead; for PSK, Olivia and Contestia their audio level, rig mode on TX, PSK preamble and postamble, Olivia edge tones; Auto RX and delay, clear TX pane; Auto CQ interval and macro; TX monitor level; CW ID; Tune time-out |
-| **Station** | Callsign, name, QTH, grid; logbook, SCP and country file paths; waterfall range and direction; font size; timestamps; session file; appearance |
+| **Transmit** | Keying method, FSK device and polarity, diddle, line wrap, word mode, AFSK level; PTT through rig, rig mode on TX, LTRS preamble, PTT lead; for PSK, Olivia and Contestia their audio level, rig mode on TX, PSK preamble and postamble, Olivia edge tones; Auto RX and delay, clear TX pane; Auto CQ interval and macro; TX monitor level; CW ID; Tune time-out |
+| **Station** | Callsign, name, QTH, grid; logbook, SCP and country file paths; waterfall range and direction; RTTY tuning scope (oscilloscope or lines); font size; timestamps; session file; modem-only view; sidebar on the left; appearance |
 | **Cluster** | Host, port, login, commands; only spots of the mode in use, this band, maximum age |
 | **Callbook** | Service, username, password, auto-fill |
 | **Online logs** | For LoTW, QRZ.com, Wavelog and World Radio League each: upload off, as logged or on request; TQSL program and Station Location; QRZ.com logbook API key; Wavelog address, station location ID and token; World Radio League API key and logbook |
 | **Bands** | Dial frequency per band button, for RTTY, for PSK, and for Olivia and Contestia |
 | **Contest** | The contest (its Cabrillo name), the exchange you send and the date its QSOs count from; the header of the Cabrillo log: location, categories, club, operators, name, address |
-| **Integration** | WSJT-X UDP (GridTracker, QLog, KLog, Wavelog) host, port and what to exchange; XML-RPC bind address and port; logbook server (fllog, QLog) host and port; Xlog host and port; N1MM Logger+ UDP broadcasts host, port and what to send; skimmer spot feed bind address and port; PSK Reporter |
+| **Integration** | WSJT-X UDP (GridTracker, QLog, KLog, Wavelog) host, port and what to exchange; XML-RPC bind address and port; send RX clicks to Not1MM (xdotool, X11 only); logbook server (fllog, QLog) host and port; Xlog host and port; N1MM Logger+ UDP broadcasts host, port and what to send; skimmer spot feed bind address and port; PSK Reporter |
 
 ## Defaults
 
@@ -78,12 +83,13 @@ nav_order: 16
 |---|---|
 | Baud | 45.45 |
 | Mark / space | 2125 / 2295 Hz (170 Hz shift, not reversed) |
-| Stop bits (TX) | 1.5 |
+| Stop bits (TX) | 1.5 (1 and 2 are the others) |
 | Character set | ITA2, unshift on space |
 | AFC, ATC | On, range ±60 Hz |
 | Net | On |
+| Lock | Off (`[rtty] lock_tones`) |
 | Squelch | 0 |
-| Engine A | Normal; B: Flutter; Correlator and ML: on, panes hidden; codec2: off |
+| Engine A | Normal; B: Selective; Correlator and ML: on, panes hidden; codec2: off |
 | Skimmer | Off, 50 Hz step |
 | Keying | AFSK, 50 % level, diddle on, 2 LTRS preamble, 100 ms PTT lead |
 | PTT | Through the rig, CAT command |

@@ -1,4 +1,6 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 gtty contributors
 # Build gtty.app and a .dmg for macOS.
 # Expects a configured and built tree in $BUILD_DIR (default: build) on a Mac with the
 # Homebrew dependencies installed, plus: brew install dylibbundler librsvg adwaita-icon-theme
@@ -10,6 +12,7 @@
 #   gtty.app/Contents/Frameworks/       every non-system dylib, install names rewritten
 #   gtty.app/Contents/Resources/share/  GSettings schemas, Adwaita icons, man pages
 #   gtty.app/Contents/Resources/lib/    gdk-pixbuf loaders (SVG icons)
+#   gtty.app/Contents/Resources/share/licenses/  the licence of every bundled library, by formula
 #
 # The bundle is ad-hoc signed, not notarized: see docs/installation.md.
 set -euo pipefail
@@ -155,6 +158,104 @@ while IFS= read -r f; do
   fi
 done < <(find "$APP" -type f)
 [ "$bad" = 0 ] || exit 1
+
+# --- The licences of what is bundled. The libraries are LGPL, GPL, MIT and BSD, and each
+# of those asks that its text goes where the library goes. Homebrew keeps a formula's
+# licence files at the top of its keg; a library in Frameworks came from the keg that has
+# a file of that name in lib/.
+LICENSES="$C/Resources/share/licenses"
+mkdir -p "$LICENSES" "$C/Resources/share/doc/gtty"
+cp "$ROOT/LICENSE" "$C/Resources/share/doc/gtty/"
+COVERED="$STAGE/licensed-dylibs"
+: > "$COVERED"
+UNLICENSED="$STAGE/unlicensed-formulae"
+: > "$UNLICENSED"
+keg_licences() {  # keg: copy its licence files to share/licenses/<formula>; a keg without any stops the build
+  local keg="$1" name dest f n=0
+  name="$(basename "$(dirname "$keg")")"
+  dest="$LICENSES/$name"
+  [ -d "$dest" ] && return 0
+  for f in "$keg"/LICEN[CS]E* "$keg"/COPYING* "$keg"/COPYRIGHT* "$keg"/NOTICE*; do
+    [ -f "$f" ] || continue
+    mkdir -p "$dest"
+    cp -L "$f" "$dest/"
+    n=$((n + 1))
+  done
+  [ "$n" = 0 ] && keg_notice "$keg" "$name" "$dest"
+  return 0
+}
+keg_notice() {  # keg formula dest: for a keg without a licence file, what Homebrew says its licence is
+  # Some formulae install no licence file (glib keeps its in a LICENSES folder Homebrew
+  # leaves behind). For the GNU licences the text is the same for every program, so a
+  # note of the formula, its licence and its source goes beside a copy of that text from
+  # packaging/licenses. Any other licence carries a copyright notice of its own that only
+  # the formula's source has: those are listed and stop the build.
+  local keg="$1" name="$2" dest="$3" info id text
+  info="$(brew info --json=v2 --formula "$name" | python3 -c '
+import json, sys
+f = json.load(sys.stdin)["formulae"][0]
+ids = []
+def walk(x):
+    if isinstance(x, str): ids.append(x)
+    elif isinstance(x, dict): [walk(v) for v in x.values()]
+    elif isinstance(x, list): [walk(v) for v in x]
+walk(f.get("license"))
+print(" ".join(ids)); print(f.get("homepage") or ""); print(((f.get("urls") or {}).get("stable") or {}).get("url") or "")
+')" || info=
+  local ids home url
+  ids="$(printf '%s\n' "$info" | sed -n 1p)"
+  home="$(printf '%s\n' "$info" | sed -n 2p)"
+  url="$(printf '%s\n' "$info" | sed -n 3p)"
+  if [ -z "$ids" ]; then
+    echo "$name (no licence file in $keg, and Homebrew names no licence)" >> "$UNLICENSED"
+    return 0
+  fi
+  for id in $ids; do
+    case "$id" in
+      LGPL-2.0-only|LGPL-2.0-or-later) text=LGPL-2 ;;
+      LGPL-2.1-only|LGPL-2.1-or-later) text=LGPL-2.1 ;;
+      LGPL-3.0-only|LGPL-3.0-or-later) text=LGPL-3 ;;
+      GPL-2.0-only|GPL-2.0-or-later) text=GPL-2 ;;
+      GPL-3.0-only|GPL-3.0-or-later) text=GPL-3 ;;
+      *) echo "$name (no licence file in $keg; its licence is $ids)" >> "$UNLICENSED"; rm -rf "$dest"; return 0 ;;
+    esac
+    mkdir -p "$dest"
+    if [ "$text" = GPL-3 ]; then cp "$ROOT/LICENSE" "$dest/GPL-3.txt"; else cp "$ROOT/packaging/licenses/$text.txt" "$dest/"; fi
+  done
+  {
+    echo "$name $(basename "$keg"), as packaged by Homebrew."
+    echo "Licence: $ids. The text is beside this file."
+    echo "Home page: $home"
+    echo "Source: $url"
+  } > "$dest/NOTICE.txt"
+}
+for opt in "$BREW"/opt/*; do
+  keg="$(cd "$opt" 2>/dev/null && pwd -P)" || continue
+  used=0
+  for f in "$keg"/lib/*.dylib; do
+    [ -e "$C/Frameworks/$(basename "$f")" ] || continue
+    basename "$f" >> "$COVERED"
+    used=1
+  done
+  [ "$used" = 1 ] && keg_licences "$keg"
+done
+# what is bundled without a library in Frameworks: the icons, and the loader's formula
+for formula in adwaita-icon-theme hicolor-icon-theme librsvg gdk-pixbuf; do
+  [ -d "$BREW/opt/$formula" ] && keg_licences "$(cd "$BREW/opt/$formula" && pwd -P)"
+done
+missing=0
+for f in "$C/Frameworks"/*.dylib; do
+  grep -qxF "$(basename "$f")" "$COVERED" && continue
+  echo "error: no formula found for $(basename "$f"), so the bundle would lack its licence" >&2
+  missing=1
+done
+if [ -s "$UNLICENSED" ]; then
+  echo "error: the bundle carries these formulae without their licences:" >&2
+  sed 's/^/  /' "$UNLICENSED" >&2
+  missing=1
+fi
+[ "$missing" = 0 ] || exit 1
+echo "licences of $(ls "$LICENSES" | wc -l | tr -d ' ') formulae in $LICENSES"
 
 # --- Ad-hoc sign (install_name_tool invalidated the original signatures; arm64 refuses unsigned code).
 codesign --force --deep --sign - "$APP"

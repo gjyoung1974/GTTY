@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 gtty contributors
 // PSK demodulator for PSK31 and PSK63 (31.25 and 62.5 baud, Varicode), BPSK and QPSK:
 //   complex mixer at the carrier -> low-pass and decimation to 16 samples per symbol
 //   -> pulse filter -> symbol timing from the envelope (it dips at every phase reversal)

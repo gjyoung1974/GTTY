@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 gtty contributors
 // MainWindow: logged QSOs sent on to the online logbooks: LoTW through the operator's
 // TQSL, the QRZ.com logbook, Wavelog and World Radio League (core/log/log_upload.h). Each QSO as it is logged,
 // or what is still to go on request; what has gone is noted in the logbook file.
@@ -91,7 +93,11 @@ void MainWindow::uploadLogged(const Qso& q) {
   for (UploadService s : kUploadServices) {
     if (uploadMode(s) != 1) continue;
     const std::string missing = uploadNotReady(s);
-    if (missing.empty()) { uploader_.add(s, {q}); continue; }
+    if (missing.empty()) {
+      uploadsOut_.insert({serviceIndex(s), q.id});
+      uploader_.add(s, {q});
+      continue;
+    }
     const unsigned bit = 1u << serviceIndex(s);
     if (!(uploadWarned_ & bit)) toast(std::string(uploadServiceName(s)) + ": not uploaded, " + missing);
     uploadWarned_ |= bit;   // said once; the QSO stays to be uploaded from the menu
@@ -151,6 +157,7 @@ void MainWindow::uploadPending() {
         std::vector<Qso> qsos = self->log_.notUploaded(uploadServiceId(s), kUploadBatch);
         if (qsos.empty()) continue;
         self->uploadBusy_ = true;
+        for (const Qso& q : qsos) self->uploadsOut_.insert({serviceIndex(s), q.id});
         self->uploader_.add(s, std::move(qsos));
       }
       if (self->uploadBusy_) self->toast("Uploading…");
@@ -163,7 +170,8 @@ void MainWindow::onLogUpload(const LogUploadEvent& e) {
   UploadTally& t = uploadTally_[serviceIndex(e.service)];
   const int n = static_cast<int>(e.ids.size());
   if (e.result.accepted) {
-    for (int64_t id : e.ids) log_.markUploaded(id, uploadServiceId(e.service));
+    for (int64_t id : e.ids)
+      if (uploadsOut_.erase({serviceIndex(e.service), id})) log_.markUploaded(id, uploadServiceId(e.service));
     (e.result.duplicate ? t.had : t.sent) += n;
   } else {
     t.failed += n;

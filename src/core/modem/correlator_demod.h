@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 gtty contributors
 // Joint-timing character correlator ("ML" decoder in the Gritty style).
 //
 // The front end is the same as the matched-filter engine (complex mixers at
@@ -28,6 +30,7 @@ class CorrelatorDemod : public RttyDemodulator {
   void process(const float* in, size_t n) override;
   void reset() override;
   void resetAfc() override;
+  void setAfcOffset(double offset) override;
   DemodStatus status() const override;
   void takeScope(std::vector<ScopePoint>& out) override;
   uint64_t latencySamples() const override { return static_cast<uint64_t>(1.5 * spb_); }
@@ -60,13 +63,14 @@ class CorrelatorDemod : public RttyDemodulator {
 
   // Cumulative sums in a ring, indexed by absolute sample number.
   static constexpr size_t kRing = 1 << 14;   // > 9 bits at 300 baud / 12 kHz... and 45 baud needs ~2400
-  std::vector<double> cumD_, cumF_;
+  std::vector<double> cumD_, cumF_, cumFn_;   // running sums: decision, frequency error, samples it was measured on
   uint64_t pos_ = 0;         // samples processed (next index)
   uint64_t cursor_ = 0;      // next candidate start instant to evaluate
   size_t step_ = 1;          // candidate spacing in samples
 
   float quality_ = 0;
   uint64_t chars_ = 0, framingErrors_ = 0;
+  AtcDecision atcDecision_;
   BaudotDecoder baudot_;
   std::vector<ScopePoint> scope_;
   int scopeDecim_ = 0;

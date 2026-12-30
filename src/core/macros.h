@@ -1,6 +1,9 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 gtty contributors
 // fldigi-compatible macro tags: <TX> <RX> <TX/RX> <MYCALL> <CALL> <NAME> <MYNAME>
 // <QTH> <MYQTH> <LOC> <MYLOC> <RST> <MYRST> <CNTR> <INCR> <DECR> <XCHG> <LOG>
-// <CLRRX> <CLRTX> <TIME> <ZDT> <CR> <LTRS> <FIGS> <CWID>
+// <XIN> <XOUT> <FREQ> <MODE> <BAND> <CLRRX> <CLRTX> <TIME> <ZT> <ZD> <ZDT> <IZDT>
+// <LT> <LD> <LDT> <ILDT> <VER> <CR> <CWID>
 #pragma once
 #include <string>
 #include <vector>
@@ -13,6 +16,8 @@ struct MacroContext {
   std::string rstSent = "599", rstRcvd = "599";
   std::string exchSent, exchRcvd;
   int serial = 1;
+  double freqHz = 0;        // the dial frequency, 0 when not known
+  std::string mode, band;   // "RTTY", "20m"
 };
 
 struct MacroAction {

@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 gtty contributors
 // Logged QSOs handed to a logbook server the way fldigi hands them to fllog.
 // The server here reads the request the way QLog's FldigiTCPServer does: one
 // read, everything after the blank line is the XML, and the ADIF record is the

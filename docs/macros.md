@@ -24,12 +24,20 @@ There are two sets of twelve. RTTY has one, in capitals, each transmission endin
 | `<MYRST>` | The report you received (RST R) |
 | `<CNTR>` | Your serial number, three digits with leading zeros |
 | `<INCR>` `<DECR>` | Step the serial number up or down |
+| `<XOUT>` | The same as `<XCHG>` |
+| `<XIN>` | The exchange you received, from the log row |
+| `<FREQ>` | The dial frequency in kHz, as `14085.50`; nothing when it is not known |
+| `<MODE>` `<BAND>` | The mode (`RTTY`, `PSK31`) and the band (`20m`) |
 | `<XCHG>` | The sent exchange: in a [contest](logging.md#contests-and-the-cabrillo-log), the exchange set under *Preferences → Contest*; otherwise empty unless set by a logger over XML-RPC |
 | `<LOG>` | Log the QSO, as Ctrl+L does |
 | `<CLRRX>` | Clear the receive panes |
 | `<CLRTX>` | Abort and clear the transmit pane |
 | `<TIME>` | UTC time as HHMM |
-| `<ZDT>` | UTC date and time as YYYY-MM-DD HH:MMZ |
+| `<ZT>` `<ZD>` | UTC time as HHMMZ, UTC date as YYYY-MM-DD Z |
+| `<ZDT>` `<IZDT>` | UTC date and time as YYYY-MM-DD HH:MMZ, and as YYYY-MM-DDTHH:MMZ |
+| `<LT>` `<LD>` | Local time as HHMM, local date as YYYY-MM-DD |
+| `<LDT>` `<ILDT>` | Local date and time with the offset from UTC, as YYYY-MM-DD HH:MM+0100 and YYYY-MM-DDTHH:MM+0100 |
+| `<VER>` | gtty's version |
 | `<CR>` | A new line |
 | `<CWID>` | Send the CW identifier |
 

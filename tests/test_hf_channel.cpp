@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 gtty contributors
 // The HF channel simulator: mean power kept, Rayleigh fading at the wanted depth,
 // repeatable from its seed, and noise at the level the signal-to-noise ratio asks for.
 #include <cmath>
@@ -83,6 +85,22 @@ int main() {
     const double want = 0.5 / 3000.0 * fs / 2.0;
     std::printf("noise power %.4f, wanted %.4f\n", p, want);
     CHECK(std::fabs(p / want - 1.0) < 0.03);
+  }
+  // One tone taken down by 30 dB, the other left alone, away from the ends where the
+  // filter has run in.
+  {
+    auto power = [&](const std::vector<float>& v) {
+      double p = 0;
+      const size_t a = static_cast<size_t>(fs), b = v.size() - a;
+      for (size_t i = a; i < b; ++i) p += v[i] * v[i];
+      return p / static_cast<double>(b - a);
+    };
+    const auto mark = tone(2125, fs, 5), space = tone(2295, fs, 5);
+    const double down = power(attenuateTone(mark, fs, 2125, 30)), kept = power(attenuateTone(space, fs, 2125, 30));
+    std::printf("tone taken down 30 dB: %.1f dB, the other tone %.2f dB\n", 10 * std::log10(down / 0.5), 10 * std::log10(kept / 0.5));
+    CHECK(std::fabs(10 * std::log10(down / 0.5) + 30.0) < 0.5);
+    CHECK(std::fabs(10 * std::log10(kept / 0.5)) < 0.05);
+    CHECK(attenuateTone(mark, fs, 2125, 0) == mark);
   }
   TEST_MAIN_END();
 }

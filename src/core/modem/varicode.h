@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 gtty contributors
 // PSK31 Varicode (G3PLX): a variable-length code for the 128 ASCII characters. No code
 // contains two zeros in a row, so "00" between characters marks where one ends.
 #pragma once

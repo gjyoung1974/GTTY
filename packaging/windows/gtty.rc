@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 gtty contributors
 // What is compiled into gtty.exe besides the program: its icon and its manifest.
 1 ICON "gtty.ico"
 1 24 "gtty.exe.manifest"             // 24: RT_MANIFEST

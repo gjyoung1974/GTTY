@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 gtty contributors
 // The claimed score of a contest log, by the sponsors' rules as read in December 2026:
 //
 //   CQ WW RTTY         1 point for the same country, 2 for another country on the same

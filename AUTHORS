@@ -1,0 +1,22 @@
+# The people who made gtty. The About window shows the first two lists
+# (cmake/GttyAuthors.cmake), one person per line as it is written here.
+# tools/check_authors.py fails when somebody with a commit is in neither
+# [Developers] nor [Aliases]; ctest runs it as authors_current.
+
+[Developers]
+Gordon Young, WA8Q (gjyoung1974)
+Marcin (darvark)
+Stephane Montpetit, VE2SG (individu42)
+Christoph Berg (df7cb)
+zcsahok
+
+# Ideas, reports and testing.
+[Thanks]
+KG5EIU
+Michel
+
+# "name in git = name above", for a person who has committed under more than one.
+[Aliases]
+gyoung = Gordon Young
+gjyoung1974 = Gordon Young
+darvark = Marcin

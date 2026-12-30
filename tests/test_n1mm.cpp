@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 gtty contributors
 // The N1MM Logger+ UDP broadcasts gtty sends: the contactinfo, RadioInfo and AppInfo
 // documents, element by element as N1MM's manual lists them, and a datagram over loopback.
 #include <cstring>

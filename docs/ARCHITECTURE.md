@@ -23,7 +23,7 @@ sound card ──PortAudio──▶ SPSC ring ──▶ Receiver thread
                                           ├─▶ SpectrumAnalyzer (4096-pt, Blackman-Harris) ─▶ waterfall
                                           ├─▶ DecoderBank
                                           │     ├─ 0 MatchedFilterDemod "A" (Normal preset)
-                                          │     ├─ 1 MatchedFilterDemod "B" (Flutter preset)
+                                          │     ├─ 1 MatchedFilterDemod "B" (Selective preset)
                                           │     ├─ 2 CorrelatorDemod (joint-timing character correlator)
                                           │     ├─ 3 MlDemod (maximum-likelihood characters, timing kept through fades)
                                           │     └─ 4 Codec2Demod (libcodec2 FSK; optional, off by default)
@@ -39,23 +39,40 @@ sound card ──PortAudio──▶ SPSC ring ──▶ Receiver thread
 ### MatchedFilterDemod (src/core/modem/matched_filter_demod.cpp)
 
 1. Two complex mixers translate the mark and space tones to baseband.
-2. Each baseband is filtered by a one-bit-long FIR (boxcar = true matched filter
-   for rectangular FSK; Hann = better adjacent-signal rejection).
+2. Each baseband is filtered by a boxcar or Hann FIR (boxcar = true matched filter
+   for rectangular FSK; Hann = better adjacent-signal rejection). Sliding complex
+   sums compute the same window in constant work per sample, including for Skimmer.
 3. Envelopes are normalized by per-tone peak followers (ATC, ~250 ms). The
-   decision variable is `d = m/mpk − s/spk` in [−1, 1].
+   decision variable is `d = m/mpk − s/spk` in [−1, 1]. When the two levels have
+   stayed apart (6 to 14 dB, over 0.6 s), each tone is read against half its level
+   and counted by that level instead, so that one tone alone is read on or off and
+   the noise of the missing one is not brought up to full scale (`AtcDecision` in
+   `rtty_demodulator.h`, after W7AY's ATC and what MMTTY's does).
 4. Asynchronous framing: a mark→space transition opens a character; each bit is
    decided from the mean of `d` over the middle third of the bit period; the start
    bit is verified at its center and the stop bit must be mark, else the character
    is dropped (framing error counter).
 5. AFC: the instantaneous frequency of whichever channel carries the tone is
    averaged over strong bits and the LOs are moved by 35 % of the error per
-   character, clamped to ±afcRange. Works for signals within ~±1 baud of the
+   character, clamped to ±afcRange. A tone more than 12 dB below the other is not
+   measured: with one tone gone the AFC otherwise follows what is left in its
+   filter, 20 to 60 Hz off the signal. Works for signals within ~±1 baud of the
    filters per step, iterating out to the range limit.
 6. Quality = EMA of |d| at bit centers, where a clean tone reads about 1 with ATC
    on or off; the squelch slider (0..1) gates output below it. The correlator's
    quality is its correlation score on the same scale, so one slider fits all engines.
-7. Scope points are the two filtered channels re-modulated to their tone
-   frequencies (classic mark-X / space-Y crossed-ellipse display).
+7. Each engine keeps scope points from its own two filtered channels, but the
+   tuning scope is fed by `ScopeTube` (`core/dsp/scope_tube.h`) in the receiver:
+   two broad resonators on the mark and space tones, which follow the first
+   engine's AFC, give the mark-X / space-Y crossed ellipses of a terminal unit.
+
+Optional experimental spectral acquisition looks for two consistent, unambiguous
+tone peaks in the AFC range before phase tracking. It is off by default: a
+neighbour can be mistaken for the wanted pair. It has not been assessed off-air.
+
+Optional experimental delayed normalized LMS removes predictable carriers ahead of
+RTTY decoding. It is off by default because it can remove the wanted signal. The
+filter operates on the Skimmer and waterfall too. It has not been assessed off-air.
 
 Measured in `tests/test_modem.cpp`: error-free at 10 dB SNR (3 kHz noise
 bandwidth), a few errors at 3 dB, 40 Hz offset pulled in by AFC, clean at
@@ -65,16 +82,17 @@ Tuned on off-air recordings with `tools/bench_rtty.py` (2026-11-08): a Hann
 window did far better than a boxcar on a 40 m beacon with deep QSB (the boxcar
 lost 30 % and more), and bit integration over the middle third of the bit was
 best. The filter lengths and ATC time constants that came out of it are the
-presets under Decoder modes below; the bank runs Normal and Flutter.
+presets under Decoder modes below; the bank runs Normal and, since 2026-12-26,
+Selective (Flutter before: see Against fldigi's receiver below).
 
 ### Transmit (src/core/transmitter.cpp)
 
-Text → `BaudotEncoder` (LTRS/FIGS insertion, unshift-on-space mirrored from the
-receiver) → one of:
+Text → line wrap, when a column is set → `BaudotEncoder` (LTRS/FIGS insertion,
+unshift-on-space mirrored from the receiver) → one of:
 
 - **AFSK**: `RttyModulator` generates phase-continuous FSK with fractional bit
   timing and 4 ms envelope ramps; runs inside the PortAudio output callback.
-- **FSK UART**: `FskKeyer` sets the port to 45/50/75/100 baud 5N2 — termios2
+- **FSK UART**: `FskKeyer` sets the port to 45/50/75/100 baud 5N2 (5N1 for one stop bit) — termios2
   `BOTHER` on Linux, the `IOSSIOSPEED` ioctl on macOS — and writes the 5-bit
   codes. Pacing is by the clock, one character ahead of the UART at most: a
   write returns when the driver has the byte, and a USB adapter or a UART's
@@ -126,6 +144,17 @@ stand-in, so every method is exercised without a display. The handler runs on
 the server thread, so the window bridges each call onto the GTK main loop with
 `g_idle_add` and waits on a future (3 s timeout). Received text is kept in a
 growing string so `text.get_rx(start, len)` offsets stay stable within a session.
+
+Two methods are gtty's own, both experimental. `gtty.get_contest_clicks` reads
+`ContestClicks` (`contest_clicks.cpp`): each double-clicked receive word is
+classified as a callsign or an exchange (`contestClickAt`) and appended to a list
+of the last 256 clicks,
+numbered within a session; a client passes the cursor of its last answer and gets
+what was clicked since, so several clients can read the same clicks.
+`gtty.transmit_text` sends its argument as literal RTTY text and returns to receive
+when it has gone out; it is refused outside RTTY, while transmitting and while
+unsent text waits in the TX pane. The formats are in
+[Integrations](integrations.md#contest-logger-click-feed-and-literal-transmit).
 The server starts listening only when the window has painted its first frame:
 before that the main loop can be busy for seconds on a slow machine and a
 logger's first call would time out.
@@ -339,38 +368,64 @@ lost, and the next "start" is often a space bit inside a character, so a fade
 costs more characters than it lasted. This engine uses what the others ignore: a
 machine sends its characters back to back, each a fixed time after the last.
 
-1. Front end: complex mixers at mark and space and one-bit Hann filters, computed
-   16 times a bit into a ring. A bit is read as mark envelope minus space envelope
-   at the instant it ends. There is no ATC: nothing is compared with a level from
-   before the fade. (Weighting the tones by their amplitudes, the textbook
-   metric under selective fading, did worse on both recordings and was dropped.)
-2. Character: the start bit must be space, the stop bit mark; the likeliest of the
+1. Front end: complex mixers at mark and space and two Hann filters on each, 1.5
+   bits and 1 bit long, centred on the same instant and computed 16 times a bit
+   into rings. The long one has the noise bandwidth of a matched filter (1.5 /
+   length, 45 Hz at 45.45 baud) and reads 2 to 3 dB deeper into the noise than the
+   one-bit filter the engine had alone until 2026-12-26; the short one follows a
+   signal that flutter spreads by tens of Hz, which the long one smears into the
+   next bit. Which is in use is decided by the start and stop bits, the two bits
+   of a character that are known: how well they read through each filter is
+   averaged over the last ten characters or so, and the short filter is used
+   while it is 0.03 ahead. That is so on a strong signal with flutter and never
+   on noise. (Taking, character by character, the reading with the better
+   quality gave the low-SNR gain back and printed noise: the data bits always
+   agree with themselves, more so through the wider filter.) The choice is kept
+   from one transmission to the next.
+2. Bit: mark envelope minus space envelope at the instant the bit is centred in
+   the filter. There is no ATC: nothing is compared with a level from before the
+   fade. The exception is one tone gone. Each tone's level when on is followed
+   (up in a quarter of a bit, down over sixteen bits); when one has stayed under
+   half the other for about a second (45 bits), each tone is read against half
+   its own level and counts by that level, fully so from 14 dB apart. This is
+   the ATC of Kok Chen W7AY, which fldigi applies to every bit. Applied to every
+   bit here it costs on the flutter channels, where the levels lag the fades;
+   keyed on levels that stay apart it costs nothing there. With the space tone
+   20 dB down at +6 dB SNR the engine read 68 % of the characters wrong before
+   and 0.4 % after (white noise; 68 % and 8 % with mid-latitude fading on top).
+3. Character: the start bit must be space, the stop bit mark; the likeliest of the
    32 codes is the sign of each data bit. Score = sum over the seven bits;
    quality = score over the energy in them, about 0.2 on noise and 1 on a clean
    signal at any level.
-3. Timing: the next character is expected one character period after the last.
-   The period starts at 7.5 bits and follows the signal (7 to 8). Instants within
+4. Timing: the next character is expected one character period after the last.
+   The period starts at 7.5 bits and follows the signal (7 to 8): it is the mean
+   of the intervals measured between sound characters, from where one was read
+   to where the next was, until ten have been seen, and moves a tenth of the way
+   per character after that. (It moved a tenth from the first, measured between
+   the instants the timing was left at, which lag. With one stop bit the expected
+   instant was outside the instants tried by the third character, and the engine
+   could settle a bit late: `THE QUICK BROWN` read as `TG G))/+'492,`.) Instants within
    0.6 bit of the expected one are scored, less 1.5 bits of score per bit of
    distance, and the best is taken however weak. With a stop bit of 1.5 bits or
    more, the half bit after the first stop bit counts in the timing too: without
    it a run of blanks reads nearly as well one bit late, as the letter T.
-4. Doubt: a character whose start or stop bit reads wrong, or with a quality under
+5. Doubt: a character whose start or stop bit reads wrong, or with a quality under
    0.35, does not move the timing and is held back. A sound one after it prints
    what was held (a fade); twelve in a row, or start and stop bits that read at
    random for a while (their running fit under 0.25), end the transmission and
    drop them.
-5. Pause: a mark at 0.4 of the signal's level where the start bit should be means
+6. Pause: a mark at 0.4 of the signal's level where the start bit should be means
    the sender paused (typing by hand, or a machine stretching a stop bit, as DWD
    does). The engine then waits for the next start edge like any teleprinter. A
    fade does not look like that, so it keeps the timing.
-6. Framing: text like RYRY, or a run of blanks, reads well in more than one
+7. Framing: text like RYRY, or a run of blanks, reads well in more than one
    framing. When a character is doubtful after at least three in step, and for
    the first five after every search, the start and stop bits of the last five
    characters are tried at every other instant of the period; a framing that fits
    0.6 or better and 0.4 better than the one in use is taken. The same check on
    what was received before picks the framing when the receiver is tuned to a
    signal in mid-transmission.
-7. Noise: one character out of nothing (quality 0.65 or more) is held until a
+8. Noise: one character out of nothing (quality 0.65 or more) is held until a
    second sound one follows it, or a steady mark does.
 
 The thresholds are the `Tuning` struct in `ml_demod.h`. `tests/test_ml.cpp` covers
@@ -403,10 +458,79 @@ On simulated signals (`tests/test_ml.cpp`, 852 characters sent with diddles, noi
 
 On a steady signal the two are alike down to 0 dB SNR.
 
+Both tables are from before the changes of 2026-12-26 (the ML engine's two
+filters and its character period, one tone gone in all four engines, AFC that
+keeps to a tone that is there, B as Selective). The recordings again on
+2026-12-27, with all of that:
+
+| | A Normal | B Selective | Correlator | ML | Vote |
+|---|---:|---:|---:|---:|---:|
+| 40 m W6IWI | 5.5 % | 7.3 % | 3.3 % | 2.3 % | 2.1 % |
+| 20 m W6IWI | 1.5 % | 1.4 % | 1.8 % | 0.7 % | 0.7 % |
+| 850 Hz test tape | 0.0 % | 0.0 % | 0.0 % | 0.0 % | 0.0 % |
+| Two steady tones, 2 x 10 min, characters printed | 3124 | 3024 | 20 | 3 | 0 |
+
+The 40 m recording is where it was (ML 2.09 % to 2.26 %, the vote 2.01 % to
+2.07 %: a few characters in 5,000), the 20 m one a little better (ML 0.83 % to
+0.68 %, the vote 0.84 % to 0.65 %), and the tape, of which the ML engine had the
+first fifteen characters of a line wrong, is read without an error: the cause
+was the character period, as in `test_ml`. `tests/bench_channel` on the ten
+channels, `--seeds 3`, mean over 120 points, before all of it and after: ML
+24.5 % to 20.4 %, B 37.8 % to 32.9 %, the best guess 16.6 % to 14.5 %.
+
+### Against fldigi's receiver
+
+The numbers below are from `tests/bench_channel` with one more column: fldigi
+4.2.13's RTTY receive path on the same signals, built from an fldigi source tree
+by a harness that held part of fldigi's code and is not kept in this repository.
+To repeat the comparison, `tools/bench_reference.py` plays recordings into fldigi
+itself. 2026-12-26,
+`--snr -9,-6,-3,0,3,6,10 --seeds 4`, 2,200 characters per point, mean character
+error rate over the ten channels; "before" is `main` at 33da586:
+
+| Continuous text | ML before | ML after | Best guess before | Best guess after | fldigi |
+|---|---:|---:|---:|---:|---:|
+| -9 dB | 58.2 % | 50.7 % | 62.7 % | 55.0 % | 57.0 % |
+| -6 dB | 37.0 % | 31.1 % | 40.1 % | 34.1 % | 41.1 % |
+| -3 dB | 22.9 % | 19.0 % | 24.8 % | 21.1 % | 29.9 % |
+| 0 dB | 13.3 % | 11.3 % | 14.0 % | 12.1 % | 22.1 % |
+| +6 dB | 4.8 % | 4.3 % | 4.3 % | 4.0 % | 14.3 % |
+| +10 dB | 2.5 % | 2.3 % | 1.7 % | 1.9 % | 12.6 % |
+
+What fldigi does well, and what was taken from it:
+
+- **Its filter.** A raised cosine in frequency that is zero 64 Hz from the tone,
+  with a noise bandwidth of 48 Hz: the matched filter's, with steep skirts. In
+  white noise at -9 dB it read 20 % of the characters wrong, gtty's ML engine
+  24 % and the three other engines 62 to 75 %; on the slow-fading channels at -9
+  and -6 dB it was ahead of gtty's best guess by 2 to 10 points. The ML engine's
+  long filter is the answer to that (10.5 % in white noise at -9 dB now). A, B
+  and the Correlator still have filters 1.5 to 2.5 times as wide as that.
+- **Its ATC**, Kok Chen's, which reads a signal with one tone gone. With the
+  space tone 20 dB down at +6 dB it read 7 % wrong where gtty's best guess read
+  67 % wrong, carried there by the ML engine. Now 0.4 % and 0.0 %.
+
+Where it falls behind: its filter is 2.9 bits long and its envelope followers
+slow, so on the channels with 10 Hz of Doppler spread and more it reads 28 to
+43 % wrong at +10 dB where gtty reads 2 to 5 %; it finds every start bit anew
+from a hard-limited bit stream, so a fade costs it more characters than it
+lasted; and with the squelch off it prints the noise between transmissions (in
+contest traffic gtty's best guess is ahead at all 70 points). After the changes
+the ML engine is ahead of it by half a point or more at 61 of the 70 points of
+continuous text and behind at none, the best guess at 64 and behind at 5 (all
+at -9 and -6 dB, where the vote still trails the ML engine).
+
+What the changes cost: on the three channels with the fastest fading, at +6 and
++10 dB, the ML engine and the best guess read about one point worse than before
+(text at +10 dB 2.6 % to 3.6 %, contest traffic 4.0 % to 5.0 %): the long filter
+is in use until the start and stop bits have shown that the short one reads
+better.
+
 What these numbers do not show: both off-air recordings are of one station, sent
 by machine with blanks between the lines, and the ML engine's thresholds were
-chosen on them. Selective fading that takes out one tone for seconds, a strong
-neighbour and a station typing by hand in a contest are not in the set; MMTTY
+chosen on them. A strong neighbour and a station typing by hand in a contest are
+not in the set; one tone taken out is only there as `bench_channel --tone-down`,
+a steady 20 to 40 dB and not a fade that comes and goes; MMTTY
 and 2Tone have not been run on it.
 
 ### Voter (src/core/modem/voter.cpp)
@@ -418,6 +542,22 @@ decided once the slowest voting engine's latency plus 0.75 character has passed:
 the code with the largest confidence sum wins; a lone opinion with confidence
 below 0.2 (squelched) is dropped. The merged stream has its own Baudot shift
 state and is the GUI's primary text (GridTracker, XML-RPC, session file).
+
+Since 2026-12-27 the vote goes by each engine's weight times the cube of its
+confidence, so that an engine that is sure outvotes two that are half sure, and
+the ML engine's weight is four. A lone opinion too weak to count by that measure
+is left out and no longer counts towards the run of doubtful decisions that ends
+a transmission. In figures, a code that reads as BELL, WRU or a sign hardly ever
+sent counts a tenth of one that reads as a digit (`Voter::prior`); this weighs
+only between engines that disagree. `tests/bench_channel.cpp --seeds 3`, all
+profiles, mean character error rate of the best guess: 14.5 % to 13.8 %, no point
+more than 0.3 worse; continuous text at -6 dB 33.5 % to 31.9 % (the ML engine
+alone 30.4 %), at -3 dB 20.3 % to 18.9 % (18.1 %); contest traffic on the
+high-latitude disturbed channel 29.1 % to 27.5 % (28.2 % before the ML engine's
+long filter). The W6IWI recordings: 2.07 % to 1.96 % and 0.65 % to 0.68 %. Taking
+blank as unlikely as well gave 13.6 % on the bench, where none is sent, and
+0.81 % on the 20 m recording, where the station sends them: not used. What
+follows is how the weight of three was arrived at before that.
 
 The ML engine's confidence counts three times (`Voter::setWeight`, set in
 `Receiver::rebuildVoter`). In a fade it is the one engine still reading, and one

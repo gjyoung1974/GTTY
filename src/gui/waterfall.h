@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 gtty contributors
 // Scrolling waterfall + spectrum with mark/space cursors. GtkDrawingArea based.
 #pragma once
 #include <gtk/gtk.h>
@@ -29,6 +31,8 @@ class Waterfall {
   // One carrier instead of a mark and space pair (PSK): the two "tones" are then the
   // edges of the signal, drawn alike, and the radio frequency shown is that of their middle.
   void setCarrierMode(bool on);
+  // Show a split tone-pair preview band under the mouse pointer (for Lock mode).
+  void setHoverBand(bool on);
   // The centre of the signal nearest `hz` in the spectrum of the last second or so; `hz`
   // itself when nothing stands out of the noise there. `widthHz` is the signal's width.
   double signalCenterNear(double hz, double widthHz) const;
@@ -122,6 +126,7 @@ class Waterfall {
   std::vector<float> lastDb_;
   std::vector<float> avgPower_;   // linear, smoothed over about a second: for signalCenterNear
   bool carrierMode_ = false;
+  bool hoverBand_ = false;
   double binHz_ = 1;
   float floorDb_ = -80, rangeDb_ = 60;  // auto-tracked
   NoiseFloorTracker noise_;

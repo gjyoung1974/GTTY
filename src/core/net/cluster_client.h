@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 gtty contributors
 // DX cluster (telnet) client: logs in, parses "DX de ..." spot lines and
 // keeps the connection alive, reconnecting with back-off when it drops.
 #pragma once

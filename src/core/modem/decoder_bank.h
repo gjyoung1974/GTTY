@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 gtty contributors
 // Runs several RTTY decoders in parallel on the same audio (the modern
 // contest practice of comparing e.g. two differently-tuned engines).
 #pragma once
@@ -39,7 +41,7 @@ class DecoderBank {
 
 // Standard bank, in this slot order:
 //   0 "A"          matched filter, Normal preset
-//   1 "B"          matched filter, Flutter preset
+//   1 "B"          matched filter, Selective preset
 //   2 "Correlator" joint-timing character correlator
 //   3 "ML"         maximum-likelihood character decoder that keeps its timing through fades
 //   4 "codec2"     libcodec2 FSK demodulator (only when built with libcodec2; disabled by default)

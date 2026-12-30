@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 gtty contributors
 // Olivia and Contestia demodulator:
 //   complex mixer at the centre of the band -> low-pass and decimation -> a spectrum four
 //   times per symbol, through the window the transmitted symbol is shaped with -> the

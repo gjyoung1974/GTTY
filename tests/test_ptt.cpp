@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 gtty contributors
 // PTT on a serial control line of its own port: when gtty keys the line itself
 // rather than through Hamlib, and how a port that cannot be keyed is reported.
 // Keying itself needs a real serial port and is not covered here: a

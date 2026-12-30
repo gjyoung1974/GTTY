@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 gtty contributors
 """Integration tests: gtty driven by Not1MM's own client code.
 
 Not1MM (https://github.com/mbridak/not1mm) talks to a RTTY modem two ways:

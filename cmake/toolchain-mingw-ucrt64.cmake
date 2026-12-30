@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 gtty contributors
 # Cross-compiling gtty for 64-bit Windows from Linux (experimental):
 #
 #   packaging/fetch-win-sysroot.py          MSYS2's builds of the libraries

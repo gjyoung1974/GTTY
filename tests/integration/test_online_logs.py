@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 gtty contributors
 """Integration tests: QSOs logged in gtty as LoTW, QRZ.com, Wavelog and World Radio League receive them.
 
 tests/test_log_upload.cpp covers the uploader in src/core. This covers what the

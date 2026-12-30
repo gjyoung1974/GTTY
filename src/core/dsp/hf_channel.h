@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 gtty contributors
 // HF channel simulator after Watterson: two equal-power paths, each fading as an
 // independent complex Gaussian process with a Gaussian Doppler spectrum (Rayleigh
 // fading), the second delayed against the first. This is the model behind CCIR 520
@@ -27,6 +29,12 @@ const HfChannelProfile* findHfChannelProfile(const std::string& key);
 // output is as long as the input and aligned with it (the first path is not delayed).
 std::vector<float> applyHfChannel(const std::vector<float>& x, double fs, const HfChannelProfile& p,
                                   unsigned seed);
+
+// Takes one tone of a signal down by `db`, the other tones left as they are: what a
+// selective fade that sits on mark or on space does, or a notch or a filter edge in the
+// receiver. Everything within 70 Hz of toneHz counts as the tone, which holds the keying
+// sidebands of a 45 to 75 baud signal and stays clear of the other tone at a 170 Hz shift.
+std::vector<float> attenuateTone(const std::vector<float>& x, double fs, double toneHz, double db);
 
 // Adds white Gaussian noise for a signal-to-noise ratio in a 3 kHz bandwidth, the
 // convention for HF modem figures. signalPower is the mean power of the signal while

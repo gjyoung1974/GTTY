@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 gtty contributors
 // The serial ports of a Windows machine: what the registry lists under
 // HARDWARE\DEVICEMAP\SERIALCOMM, which every serial driver writes its ports to.
 #include "core/rig/serial_ports.h"

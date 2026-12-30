@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 gtty contributors
 // Persistent application settings.
 //
 // Settings live in named configuration profiles, like WSJT-X "Configurations":
@@ -98,9 +100,12 @@ struct Settings {
   RttyParams rtty;
   bool afc = true;
   bool atc = true;
+  bool spectralAfc = false;
+  bool adaptiveNotch = false;
   double afcRangeHz = 60;
   float squelch = 0.0f;
   bool netTx = true;          // TX follows AFC-tracked RX tones
+  bool lockTones = false;     // keep RTTY tones fixed (waterfall/Skimmer QSY the rig instead)
   bool followRigSideband = true;   // swap mark and space while the rig is on the upper sideband
   std::vector<DecoderSlotSettings> decoders = defaultDecoderSettings();
   bool showVotePane = true;   // merged best-guess pane
@@ -162,6 +167,7 @@ struct Settings {
   int n1mmPort = 12060;
   bool n1mmSendContacts = true;     // each logged QSO as a contactinfo packet
   bool n1mmSendRadio = true;        // frequency, mode and transmit state as RadioInfo packets
+  bool not1mmXdotool = false;      // send clicked RX calls/exchanges to Not1MM via xdotool
   // GridTracker2 / WSJT-X UDP protocol
   bool gtEnabled = false;
   std::string gtHost = "127.0.0.1";
@@ -213,6 +219,7 @@ struct Settings {
   int clusterMaxAgeMin = 30;
   bool bandMapVisible = true;
   bool bandMapThisBand = false;
+  bool sidebarLeft = false;       // band map and Skimmer sidebar at the start of the window
   bool modemOnly = true;          // hide band buttons, macros and the log row (a logger drives gtty)
   // callbook
   int callbookProvider = 0;       // 0 none, 1 QRZ.com XML (subscription), 2 HamQTH
@@ -227,6 +234,7 @@ struct Settings {
   // 0 follow the rig's sideband (high audio on the left in RTTY-L / LSB, like the rig's
   // RF scope), 1 low audio on the left, 2 low audio on the right
   int waterfallDirection = 0;
+  int scopeStyle = 0;             // RTTY tuning scope: 0 oscilloscope (crossed bananas), 1 lines from the decoder's filters
   int fontSize = 12;
   int theme = 0;   // 0 follow system, 1 light, 2 dark
 

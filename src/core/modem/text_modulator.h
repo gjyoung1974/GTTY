@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 gtty contributors
 // What the transmitter needs of a modem that sends text as audio (PSK, Olivia): a queue
 // of characters filled from one thread and audio generated in the audio thread.
 #pragma once

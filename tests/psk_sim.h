@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 gtty contributors
 // PSK31 / PSK63 signal generator for the modem tests: Varicode, cosine-shaped phase reversals.
 #pragma once
 #include <cmath>

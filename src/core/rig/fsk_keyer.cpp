@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 gtty contributors
 #include "core/rig/fsk_keyer.h"
 
 #include <fcntl.h>
@@ -84,6 +86,10 @@ bool FskKeyer::open(const std::string& device, Method m, const RttyParams& p, bo
   return true;
 }
 
+// A UART has one stop bit or two: two for the settings 1.5 and 2 (with five data bits most
+// send 1.5 for it), one for 1.
+unsigned FskKeyer::uartStopFlag() const { return params_.stopBits < 1.25 ? 0 : CSTOPB; }
+
 #if defined(__linux__)
 
 #if defined(TCGETS2) && defined(TCSETS2)
@@ -93,8 +99,8 @@ bool FskKeyer::open(const std::string& device, Method m, const RttyParams& p, bo
 bool FskKeyer::configureUart(std::string& err) {
   struct termios2 tio{};
   if (ioctl(fd_, TCGETS2, &tio) < 0) { err = std::string("TCGETS2: ") + strerror(errno); return false; }
-  tio.c_cflag &= ~(CBAUD | CSIZE | PARENB | CRTSCTS);
-  tio.c_cflag |= BOTHER | CS5 | CSTOPB | CREAD | CLOCAL;  // 5 data bits, 2 stop bits, no parity
+  tio.c_cflag &= ~(CBAUD | CSIZE | PARENB | CRTSCTS | CSTOPB);
+  tio.c_cflag |= BOTHER | CS5 | uartStopFlag() | CREAD | CLOCAL;  // 5 data bits, no parity
   tio.c_iflag = 0;
   tio.c_oflag = 0;
   tio.c_lflag = 0;
@@ -114,8 +120,8 @@ bool FskKeyer::configureUart(std::string& err) {
 bool FskKeyer::configureUart(std::string& err) {
   struct termios tio{};
   if (ioctl(fd_, TCGETS, &tio) < 0) { err = std::string("TCGETS: ") + strerror(errno); return false; }
-  tio.c_cflag &= ~(CBAUD | CIBAUD | CSIZE | PARENB | CRTSCTS);
-  tio.c_cflag |= BOTHER | CS5 | CSTOPB | CREAD | CLOCAL;  // 5 data bits, 2 stop bits, no parity
+  tio.c_cflag &= ~(CBAUD | CIBAUD | CSIZE | PARENB | CRTSCTS | CSTOPB);
+  tio.c_cflag |= BOTHER | CS5 | uartStopFlag() | CREAD | CLOCAL;  // 5 data bits, no parity
   tio.c_iflag = 0;
   tio.c_oflag = 0;
   tio.c_lflag = 0;
@@ -138,8 +144,8 @@ bool FskKeyer::configureUart(std::string& err) {
   struct termios tio{};
   if (tcgetattr(fd_, &tio) < 0) { err = std::string("tcgetattr: ") + strerror(errno); return false; }
   cfmakeraw(&tio);
-  tio.c_cflag &= ~(CSIZE | PARENB | CRTSCTS);
-  tio.c_cflag |= CS5 | CSTOPB | CREAD | CLOCAL;  // 5 data bits, 2 stop bits, no parity
+  tio.c_cflag &= ~(CSIZE | PARENB | CRTSCTS | CSTOPB);
+  tio.c_cflag |= CS5 | uartStopFlag() | CREAD | CLOCAL;  // 5 data bits, no parity
   if (tcsetattr(fd_, TCSANOW, &tio) < 0) { err = std::string("tcsetattr: ") + strerror(errno); return false; }
 #if defined(IOSSIOSPEED)
   speed_t speed = static_cast<speed_t>(std::lround(params().baud));

@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 gtty contributors
 // Callbook lookup (QRZ.com XML API or HamQTH) on a worker thread.
 // Built against libcurl when available; otherwise available() is false.
 #pragma once

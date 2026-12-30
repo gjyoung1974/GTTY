@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 gtty contributors
 // Morse code for the CW identifier: text -> timed key elements, and a keyed
 // sine tone generator that can run as the audio TX source.
 #pragma once

@@ -1,3 +1,5 @@
+; SPDX-License-Identifier: GPL-3.0-or-later
+; Copyright (C) 2026 gtty contributors
 ; The Windows installer: the folder packaging/build-winzip.sh makes, put under
 ; Program Files, with a Start menu entry and an entry in "Installed apps" to
 ; remove it by. Built by packaging/build-wininstaller.sh (see there),

@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 gtty contributors
 // The keyring behind the callbook password: store, look up, change, clear.
 // Talks to whatever keyring the session has, so it runs only when asked to
 // (GTTY_TEST_KEYRING=1), best inside a session of its own with a keyring of its own. A

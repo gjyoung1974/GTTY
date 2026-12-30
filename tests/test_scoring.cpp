@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 gtty contributors
 // The country file (cty.dat) and the claimed score of CQ WW RTTY, CQ WPX RTTY and the
 // ARRL RTTY Roundup. The country file here is a cut of the real one, in its format.
 #include <unistd.h>

@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 gtty contributors
 // RigDecodePort on Windows: see rig_decode_port.cpp for the other systems.
 #include "core/rig/rig_decode_port.h"
 

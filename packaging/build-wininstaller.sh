@@ -1,4 +1,6 @@
 #!/bin/sh
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 gtty contributors
 # Make <build>/gtty-<version>-windows-x64-setup.exe: an installer of the folder
 # packaging/build-winzip.sh made (run that first), put together by NSIS from
 # packaging/windows/gtty.nsi. Experimental.

@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 gtty contributors
 // Contests: the ones gtty knows by name, the exchange it sends in one, and the WPX prefix
 // of a callsign. A contest is named by its Cabrillo CONTEST name ("CQ-WPX-RTTY"), which is
 // what each QSO logged in it carries and what the log is exported under; a name that is not

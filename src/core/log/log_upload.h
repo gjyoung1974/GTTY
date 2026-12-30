@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 gtty contributors
 // Logged QSOs sent on to the online logbooks: ARRL's Logbook of The World (signed and
 // uploaded by the operator's own TQSL, run as a command), the QRZ.com logbook (its
 // key=value API), Wavelog (its JSON API, v2 with a wl2_ token or the older one with a

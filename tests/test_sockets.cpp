@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 gtty contributors
 // Exercises the socket layer over a real loopback connection: the portability
 // shims in socket_compat.h (close-on-exec, non-blocking, SIGPIPE suppression)
 // and the XML-RPC server's accept/serve path. The rest of the XML-RPC tests

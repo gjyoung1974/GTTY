@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 gtty contributors
 // runProgram() on Windows: see log_upload.cpp for the other systems.
 #include <windows.h>
 

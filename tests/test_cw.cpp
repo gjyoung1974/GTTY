@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 gtty contributors
 // Morse timing and the keyed tone generator.
 #include <cmath>
 #include <vector>

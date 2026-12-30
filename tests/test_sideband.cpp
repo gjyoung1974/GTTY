@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 gtty contributors
 // Following the rig's sideband: on the upper sideband the audio is mirrored, so the
 // same tone pair is used with mark and space exchanged.
 #include <cmath>

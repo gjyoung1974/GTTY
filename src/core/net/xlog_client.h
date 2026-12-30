@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 gtty contributors
 // Hands a logged QSO to Xlog the way fldigi and gMFSK do: one "remote data"
 // record, fields of the form `name:value` separated by '\1', sent to Xlog's
 // TCP listener on port 7311. Xlog then logs the QSO, or only fills its QSO

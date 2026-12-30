@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 gtty contributors
 """Fetch the Windows builds of the libraries a cross-compiled gtty links against and
 ships with, from the MSYS2 package repository.
 

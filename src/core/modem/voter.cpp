@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 gtty contributors
 #include "core/modem/voter.h"
 
 #include <algorithm>
@@ -14,6 +16,7 @@ void Voter::configure(int nSlots, double charSamples, uint64_t holdSamples, Baud
   charSamples_ = charSamples;
   hold_ = holdSamples;
   baudot_.setVariant(v);
+  variant_ = v;
   baudot_.setUnshiftOnSpace(uos);
   groups_.clear();
 }
@@ -114,25 +117,52 @@ void Voter::finish() {
   inSignal_ = false;
 }
 
+// What is known about the text before it is read: in figures nearly everything is a
+// digit or one of a few signs. An engine that reads BELL, WRU or a sign hardly ever
+// used, against another that reads a digit, is the one that is wrong ten times in
+// eleven. This only weighs between engines that disagree. A code they all read is
+// printed as it is, whatever it is, so nothing that is really sent is lost.
+// tests/bench_channel.cpp --seeds 3, 2026-12-27, all profiles: 14.1 % character errors
+// to 13.8 %, none of the 120 points more than 0.1 worse; the W6IWI recordings 2.04 % to
+// 1.96 % (40 m) and 0.68 % unchanged (20 m).
+// Two more were tried and are not used. Blank as unlikely: 13.6 % on the bench, where
+// none is sent, but 0.68 % to 0.81 % on the 20 m recording, where the station sends
+// them. A figures shift as unlikely: it is common in contest traffic, and holding it
+// back cost up to a point there.
+float Voter::prior(int code) const {
+  if (!baudot_.inFigures() || code == baudot::LTRS || code == baudot::FIGS || code == baudot::SPACE || code == baudot::BLANK) return 1.f;
+  const char ch = baudot::figuresTable(variant_)[code];
+  const bool usual = (ch >= '0' && ch <= '9') || ch == '\n' || ch == '\r' || ch == '-' || ch == '/' || ch == '.' || ch == ',' || ch == '?';
+  return usual ? 1.f : kUnlikely;
+}
+
 void Voter::decide(const Group& g, bool late) {
-  float weight[32] = {0};
+  // What decides is each engine's weight times the cube of its confidence: an engine
+  // that is sure outvotes two that are half sure. With the confidence itself, two
+  // matched-filter engines guessing the same way in a fade overruled an ML engine that
+  // had read the character well (tests/bench_channel.cpp --seeds 3, 2026-12-27, all
+  // profiles: 14.5 % character errors to 14.1 %, continuous text at -6 dB 33.5 % to
+  // 32.3 %). The share of the vote that is reported stays in terms of the confidence
+  // itself.
+  float weight[32] = {0}, decides[32] = {0};
   int count[32] = {0};
   int total = 0;
   for (int s = 0; s < nSlots_; ++s) {
     if (g.code[s] < 0) continue;
     ++total;
-    weight[g.code[s]] += slotWeight_[s] * std::max(0.05f, g.conf[s]);
+    const float conf = std::max(0.05f, g.conf[s]);
+    weight[g.code[s]] += slotWeight_[s] * conf;
+    decides[g.code[s]] += slotWeight_[s] * conf * conf * conf;
     count[g.code[s]]++;
   }
   if (total == 0) return;
+  for (int c = 0; c < 32; ++c) decides[c] *= prior(c);
   int best = 0;
   for (int c = 1; c < 32; ++c)
-    if (weight[c] > weight[best]) best = c;
+    if (decides[c] > decides[best]) best = c;
   float sumAll = 0;
   for (int c = 0; c < 32; ++c) sumAll += weight[c];
   float confidence = sumAll > 0 ? weight[best] / sumAll : 0.f;
-  // A lone, weak opinion (others silent, e.g. squelched) is not worth printing.
-  if (total == 1 && weight[best] < 0.2f) return;
   // What stands behind the decision: the confidence of each witness that agrees with it
   // (the surest of its engines), as a plain mean over all witnesses that may vote or as
   // the mean by weight, whichever is the larger: a heavier engine can carry a character
@@ -163,6 +193,10 @@ void Voter::decide(const Group& g, bool late) {
     if (conf >= 0) { agreed += conf; agreedByWeight += byWeight; ++backers; }
   }
   const int witnesses = static_cast<int>(ids.size());
+  // A lone, weak opinion (others silent, e.g. squelched) is not worth printing, and
+  // among several witnesses not worth holding back either: it is left out, so that it
+  // does not count towards the run of doubtful decisions that ends a transmission.
+  if (total == 1 && (witnesses >= 2 ? decides[best] : weight[best]) < 0.2f) return;
   strength_ = counted > 0 ? std::max(agreed / static_cast<float>(counted), all > 0 ? agreedByWeight / all : 0.f) : 0.f;
   const Pending now{static_cast<uint8_t>(best), strength_, confidence, count[best], total, backers};
   // Between transmissions the matched-filter engines go on printing what the noise

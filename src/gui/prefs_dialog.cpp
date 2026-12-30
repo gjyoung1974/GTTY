@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 gtty contributors
 #include "prefs_dialog.h"
 #include "secret_store.h"
 
@@ -39,9 +41,9 @@ struct Prefs {
   struct DecRows { GtkWidget *enabled = nullptr, *show = nullptr, *votes = nullptr, *mode = nullptr, *filterBits = nullptr, *window = nullptr, *atcTau = nullptr; };
   std::vector<DecRows> dec;
   GtkWidget *showVote, *voteAbove, *skimmer, *skimmerStep, *skimmerCalls, *radioDec, *radioDecDevice, *radioDecBaud;
-  GtkWidget *baud, *mark, *space, *preset, *stopBits, *variant, *uos, *afcRange, *netTx, *followSideband;
+  GtkWidget *baud, *mark, *space, *preset, *stopBits, *variant, *uos, *afcRange, *spectralAfc, *adaptiveNotch, *netTx, *followSideband;
   bool applyingPreset = false;
-  GtkWidget *txMethod, *fskDevice, *fskInvert, *diddle, *afskLevel, *pttViaRig, *txMode, *preamble, *pttLead;
+  GtkWidget *txMethod, *fskDevice, *fskInvert, *tinyfskPtt, *diddle, *wrapColumn, *afskLevel, *pttViaRig, *txMode, *preamble, *pttLead;
   GtkWidget *pskTxMode, *pskPreamble, *pskPostamble, *pskLevel, *pskCarrier, *pskAfcRange;
   GtkWidget *oliviaSearch, *oliviaHold, *oliviaEdgeTones;
   GtkWidget *autoRx, *autoRxDelay, *clearTxOnRx, *wordMode, *autoCqInterval, *autoCqMacro;
@@ -56,9 +58,10 @@ struct Prefs {
   GtkWidget* pskrEnabled;
   GtkWidget *myCall, *myName, *myQth, *myGrid;
   GtkWidget *ctyPath;
-  GtkWidget *scpPath, *logPath, *wfLo, *wfHi, *wfDir, *fontSize, *theme, *modemOnly;
+  GtkWidget *scpPath, *logPath, *wfLo, *wfHi, *wfDir, *fontSize, *theme, *modemOnly, *sidebarLeft, *scopeStyle;
   GtkWidget *gtEnabled, *gtHost, *gtPort, *gtDecodes, *gtLogged, *gtReply;
   GtkWidget *n1mmEnabled, *n1mmHost, *n1mmPort, *n1mmContacts, *n1mmRadio;
+  GtkWidget *not1mmXdotool;
   GtkWidget *contestId, *contestExchange, *contestSince;
   GtkWidget *cabLocation, *cabOperator, *cabAssisted, *cabBand, *cabPower, *cabTransmitter, *cabOverlay, *cabStation;
   GtkWidget *cabClub, *cabOperators, *cabName, *cabEmail, *cabAddress, *cabSoapbox;
@@ -379,17 +382,21 @@ gboolean onCloseRequest(GtkWindow*, gpointer p) {
 
   s.rtty.baud = value(pr->baud);
   s.rtty.setTones(value(pr->mark), value(pr->space));
-  s.rtty.stopBits = selected(pr->stopBits) == 0 ? 1.5 : 2.0;
+  s.rtty.stopBits = selected(pr->stopBits) == 0 ? 1.0 : selected(pr->stopBits) == 1 ? 1.5 : 2.0;
   s.rtty.variant = selected(pr->variant) == 0 ? BaudotVariant::ITA2 : BaudotVariant::USTTY;
   s.rtty.unshiftOnSpace = active(pr->uos);
   s.afcRangeHz = value(pr->afcRange);
+  s.spectralAfc = active(pr->spectralAfc);
+  s.adaptiveNotch = active(pr->adaptiveNotch);
   s.netTx = active(pr->netTx);
   s.followRigSideband = active(pr->followSideband);
 
   s.tx.method = static_cast<TxConfig::Method>(selected(pr->txMethod));
   s.tx.fskDevice = text(pr->fskDevice);
   s.tx.fskInvert = active(pr->fskInvert);
+  s.tx.tinyfskPtt = active(pr->tinyfskPtt);
   s.tx.diddle = active(pr->diddle);
+  s.tx.wrapColumn = static_cast<int>(value(pr->wrapColumn));
   s.tx.afskLevel = static_cast<float>(value(pr->afskLevel) / 100.0);
   s.tx.pttViaRig = active(pr->pttViaRig);
   static const char* modes[] = {"", "RTTY", "RTTYR", "LSB", "USB", "PKTLSB", "PKTUSB"};
@@ -439,9 +446,11 @@ gboolean onCloseRequest(GtkWindow*, gpointer p) {
   s.waterfallLoHz = value(pr->wfLo);
   s.waterfallHiHz = value(pr->wfHi);
   s.waterfallDirection = selected(pr->wfDir);
+  s.scopeStyle = selected(pr->scopeStyle);
   s.fontSize = static_cast<int>(value(pr->fontSize));
   s.theme = selected(pr->theme);
   s.modemOnly = active(pr->modemOnly);
+  s.sidebarLeft = active(pr->sidebarLeft);
   s.gtEnabled = active(pr->gtEnabled);
   s.gtHost = text(pr->gtHost);
   s.gtPort = static_cast<int>(value(pr->gtPort));
@@ -453,6 +462,7 @@ gboolean onCloseRequest(GtkWindow*, gpointer p) {
   s.n1mmPort = static_cast<int>(value(pr->n1mmPort));
   s.n1mmSendContacts = active(pr->n1mmContacts);
   s.n1mmSendRadio = active(pr->n1mmRadio);
+  s.not1mmXdotool = active(pr->not1mmXdotool);
   {
     // Another contest starts counting today, unless a date was typed with it: last year's
     // running of a contest has the same name.
@@ -618,12 +628,16 @@ void showPrefsDialog(GtkWidget* parent, Settings& s, std::function<void()> onApp
     g_signal_connect(pr->space, "notify::value", G_CALLBACK(toCustom), pr);
     pr->followSideband = toggle(g, "Follow the rig's sideband", s.followRigSideband,
                                 "Swap mark and space while the rig is in USB or PKTUSB, as Fldigi does. Rev is then only for a station that sends reversed. Needs rig control");
-    pr->stopBits = combo(g, "Stop bits (TX)", {"1.5", "2"}, s.rtty.stopBits >= 2.0 ? 1 : 0);
+    pr->stopBits = combo(g, "Stop bits (TX)", {"1", "1.5", "2"}, s.rtty.stopBits >= 1.75 ? 2 : s.rtty.stopBits >= 1.25 ? 1 : 0);
     GtkWidget* g2 = group(pg, "Code");
     pr->variant = combo(g2, "Character set", {"ITA2", "US-TTY"}, s.rtty.variant == BaudotVariant::ITA2 ? 0 : 1);
     pr->uos = toggle(g2, "Unshift on space", s.rtty.unshiftOnSpace);
     GtkWidget* g3 = group(pg, "Decoder");
     pr->afcRange = spin(g3, "AFC range (±Hz)", 10, 300, 10, s.afcRangeHz);
+    pr->spectralAfc = toggle(g3, "Experimental spectral AFC acquisition", s.spectralAfc,
+                             "Find both RTTY tones within the AFC range before tracking. A nearby station may be selected");
+    pr->adaptiveNotch = toggle(g3, "Experimental adaptive interference filter", s.adaptiveNotch,
+                               "Suppress predictable carriers in RTTY, including the Skimmer. May also weaken the wanted signal");
     pr->netTx = toggle(g3, "Net: transmit on received tones", s.netTx);
     GtkWidget* g4 = group(pg, "PSK");
     pr->pskCarrier = spin(g4, "Carrier (Hz)", 200, 3800, 10, s.pskCarrierHz);
@@ -693,11 +707,24 @@ void showPrefsDialog(GtkWidget* parent, Settings& s, std::function<void()> onApp
   {
     GtkWidget* pg = page(dlg, "Transmit", "media-record-symbolic");
     GtkWidget* g = group(pg, "Keying");
-    pr->txMethod = combo(g, "Method", {"AFSK (audio)", "FSK via serial UART TXD", "FSK via DTR", "FSK via RTS", "CAT text (rig keyer, K3/K4/TS-890)"},
+    pr->txMethod = combo(g, "Method", {"AFSK (audio)", "FSK via serial UART TXD", "FSK via DTR", "FSK via RTS", "CAT text (rig keyer, K3/K4/TS-890)", "TinyFSK (serial)"},
                          static_cast<int>(s.tx.method));
     pr->fskDevice = deviceEntry(g, "FSK serial device", s.tx.fskDevice);
     pr->fskInvert = toggle(g, "Invert FSK polarity (DTR/RTS)", s.tx.fskInvert);
+    pr->tinyfskPtt = toggle(g, "Use TinyFSK hardware PTT (instead of CAT)", s.tx.tinyfskPtt);
+    auto updateTinyFskPtt = [](Prefs* pp) {
+      bool isTiny = static_cast<TxConfig::Method>(selected(pp->txMethod)) == TxConfig::Method::TinyFsk;
+      gtk_widget_set_sensitive(pp->tinyfskPtt, isTiny);
+    };
+    updateTinyFskPtt(pr);
+    g_signal_connect_swapped(pr->txMethod, "notify::selected", G_CALLBACK(+[](Prefs* pp) {
+      bool isTiny = static_cast<TxConfig::Method>(selected(pp->txMethod)) == TxConfig::Method::TinyFsk;
+      gtk_widget_set_sensitive(pp->tinyfskPtt, isTiny);
+    }), pr);
     pr->diddle = toggle(g, "Diddle (send LTRS when idle)", s.tx.diddle);
+    pr->wrapColumn = spin(g, "Wrap sent lines at column (0 = off)", 0, 80, 1, s.tx.wrapColumn);
+    adw_action_row_set_subtitle(ADW_ACTION_ROW(pr->wrapColumn),
+                                "RTTY: the first space after this many characters is sent as a new line. A teleprinter's page is 72 wide");
     pr->wordMode = toggle(g, "Word mode type-ahead", s.txWordMode, "Send typed text only after each space or Enter, so typos can be fixed");
     pr->afskLevel = spin(g, "AFSK level (%)", 1, 100, 1, s.tx.afskLevel * 100.0);
     GtkWidget* g2 = group(pg, "Sequencing");
@@ -759,12 +786,16 @@ void showPrefsDialog(GtkWidget* parent, Settings& s, std::function<void()> onApp
     pr->wfDir = combo(g2, "Waterfall direction",
                       {"Follow rig sideband (matches the rig's scope)", "Low audio on the left", "Low audio on the right"},
                       s.waterfallDirection);
+    pr->scopeStyle = combo(g2, "RTTY tuning scope",
+                           {"Oscilloscope (crossed bananas)", "Lines (the decoder's filters)"}, s.scopeStyle);
     pr->fontSize = spin(g2, "Text font size (px)", 8, 32, 1, s.fontSize);
     pr->rxTimestamps = toggle(g2, "Timestamps at the start of each received and sent line", s.rxTimestamps);
     pr->rxLogToFile = toggle(g2, "Save received and sent text to a daily session file", s.rxLogToFile);
     pr->rxLogDir = entry(g2, "Session file directory", s.rxLogDir);
     pr->modemOnly = toggle(g2, "Modem-only view", s.modemOnly,
-                           "Hide the band buttons, macros, log row and sidebar (Ctrl+M)");
+                           "Hide the band buttons, macros and log row (Ctrl+M)");
+    pr->sidebarLeft = toggle(g2, "Sidebar on the left", s.sidebarLeft,
+                             "Put the band map and Skimmer sidebar on the left of the window instead of the right");
     pr->theme = combo(g2, "Appearance", {"Follow system", "Light", "Dark"}, s.theme);
     // Preview immediately while the dialog is open.
     g_signal_connect(pr->theme, "notify::selected", G_CALLBACK(+[](GObject* row, GParamSpec*, gpointer) {
@@ -921,6 +952,7 @@ void showPrefsDialog(GtkWidget* parent, Settings& s, std::function<void()> onApp
     pr->n1mmContacts = toggle(gn, "Send logged QSOs", s.n1mmSendContacts, "A contactinfo packet for each QSO you log");
     pr->n1mmRadio = toggle(gn, "Send radio status", s.n1mmSendRadio,
                            "A RadioInfo packet when the frequency, the mode or transmit changes, and every 10 seconds");
+    pr->not1mmXdotool = toggle(gn, "Send RX clicks to Not1MM (xdotool)", s.not1mmXdotool, "Types clicked callsigns and exchanges into the Not1MM window (X11 only)");
     GtkWidget* g3 = group(pg, "fldigi-compatible XML-RPC (CQRLOG, TLF, other loggers)");
     pr->rpcEnabled = toggle(g3, "Enable XML-RPC server", s.rpcEnabled, "Loggers that drive fldigi can drive gtty: text, TX/RX, frequency, log fields");
     pr->rpcBind = entry(g3, "Bind address", s.rpcBind);

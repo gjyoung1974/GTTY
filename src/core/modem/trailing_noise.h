@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 gtty contributors
 // Keeps the noise after a transmission off its last word.
 //
 // When a station stops sending, the decoders go on printing whatever the band noise

@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 gtty contributors
 // secret_store.h on Windows: the passwords are generic credentials in the user's
 // Credential Manager ("Windows Credentials" in the Control Panel), named
 // gtty:<service>:<user>. See secret_store.cpp for the other systems.

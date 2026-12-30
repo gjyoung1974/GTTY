@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 gtty contributors
 #include "check.h"
 #include "core/dsp/noise_floor.h"
 
@@ -133,6 +135,26 @@ int main() {
     CHECK(h.update(false, 5.1));
     CHECK(h.update(false, 5.0 + TransmitHold::kTailSec - 0.01));
     CHECK(!h.update(false, 5.0 + TransmitHold::kTailSec + 0.2));
+  }
+
+  // Longer TX->RX mute tail (e.g. 2 s) and digital-silence frames (-120 dB) after the
+  // hold expires must not collapse the settled floor.
+  {
+    CHECK(TransmitHold::kTailSec >= 2.5);
+    TransmitHold h;
+    CHECK(h.update(true, 1.0));
+    CHECK(h.update(false, 1.1));
+    CHECK(h.update(false, 3.0));   // 2.0 s after last keyed frame: still held
+
+    NoiseFloorTracker t;
+    float fl = 0;
+    const std::vector<float> band = frame(1700, 2100, -60, -110);
+    for (int i = 0; i < 50; ++i) fl = t.update(band.data(), kBins, kBinHz, kDt);
+    const std::vector<float> silence = frame(0, 1e9, -120, -120);
+    float peak = *std::max_element(silence.begin(), silence.end());
+    CHECK(peak <= -115.f);
+    if (peak > -115.f) fl = t.update(silence.data(), kBins, kBinHz, kDt);
+    CHECK(std::abs(fl - -60.f) < 4.f);
   }
 
   // A different slice size starts over rather than reading stale blocks.

@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 gtty contributors
 // Decoder voting: aligns the character streams of the parallel engines by
 // the sample time at which each character ended and emits a merged
 // best-guess stream (confidence-weighted majority per character).
@@ -50,6 +52,8 @@ class Voter {
     std::vector<float> conf;
   };
   void decide(const Group& g, bool late = false);
+  float prior(int code) const;   // how likely a code is before it is read, 1 for the usual ones
+  static constexpr float kUnlikely = 0.1f;
   // Noise gate (see decide()). Strength is lastStrength(): about 0.6 when three engines
   // agree on a signal, 0.13 when two disagree on noise. Chosen on simulated contest
   // exchanges with noise between them (vote 30 % character errors without the gate,
@@ -61,6 +65,7 @@ class Voter {
   // (Correlator alone 5.8 %), mid-latitude moderate fading at +6 dB 18.6 % to 6.1 %
   // (9.4 %); the W6IWI recordings 2.2 % to 2.0 % and 0.9 % to 0.8 %. Continuous text is
   // unchanged on average, and up to 2.4 points worse at -6 dB on the fading channels.
+  // (The ML engine's weight is four since 2026-12-27, see Voter::decide.)
   static constexpr float kEnterStrength = 0.4f;   // needed to start a transmission
   static constexpr float kDoubtStrength = 0.2f;   // below this a decision inside one is held back
   static constexpr size_t kMaxDoubtful = 4;       // more held decisions than this end it
@@ -82,6 +87,7 @@ class Voter {
   uint64_t hold_ = 0;
   std::deque<Group> groups_;
   BaudotDecoder baudot_;
+  BaudotVariant variant_ = BaudotVariant::ITA2;
   float strength_ = 0;
 };
 

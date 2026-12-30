@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 gtty contributors
 // PSK31 and PSK63: Varicode, the demodulator and the modulator on simulated signals, and
 // the receiver's PSK modes.
 #include <set>

@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 gtty contributors
 // Thread-safe event queue from the DSP / rig / keyer threads to the UI.
 #pragma once
 #include <mutex>
@@ -23,6 +25,7 @@ struct ScopeEvent { int slot; std::vector<ScopePoint> points; };
 struct DemodStatusEvent { int slot; DemodStatus status; unsigned afcEpoch = 0; };
 struct LevelEvent { float rxPeak; size_t overruns; };
 struct RigStateEvent { RigState state; };
+struct QsyResultEvent { double hz; bool ok; std::string error; };
 struct PttEvent { bool on; };
 struct MessageEvent { std::string text; bool error; };
 struct ClusterSpotEvent { Spot spot; };
@@ -40,7 +43,7 @@ struct LogUploadEvent { UploadService service; std::vector<int64_t> ids; UploadR
 struct LogUploadIdleEvent {};
 
 using Event = std::variant<RxTextEvent, TxEchoEvent, SpectrumEvent, ScopeEvent, DemodStatusEvent,
-                           LevelEvent, RigStateEvent, PttEvent, MessageEvent, ClusterSpotEvent,
+                           LevelEvent, RigStateEvent, QsyResultEvent, PttEvent, MessageEvent, ClusterSpotEvent,
                            ClusterStatusEvent, ClusterLineEvent, CallbookEvent, SkimmerTextEvent, ToneEvent,
                            LogUploadEvent, LogUploadIdleEvent>;
 

@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 gtty contributors
 // What PSK has beyond plain PSK31 and PSK63: QPSK, the carrier detect that keeps noise
 // off the screen, the IMD reading, and the PSK Skimmer.
 #include <algorithm>

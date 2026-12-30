@@ -1,11 +1,19 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 gtty contributors
 #pragma once
 #include <adwaita.h>
 
+#include <condition_variable>
 #include <functional>
 #include <iterator>
 #include <map>
 #include <memory>
+#include <mutex>
+#include <optional>
+#include <set>
+#include <chrono>
 #include <string>
+#include <thread>
 #include <vector>
 
 #include "core/audio/audio_engine.h"
@@ -17,6 +25,7 @@
 #include "core/log/rx_highlight.h"
 #include "core/macros.h"
 #include "core/net/cluster_client.h"
+#include "core/net/contest_clicks.h"
 #include "core/net/fllog_client.h"
 #include "core/net/xlog_client.h"
 #include "core/net/n1mm_udp.h"
@@ -125,9 +134,15 @@ class MainWindow {
   bool sidebandSwap() const;
   // The tones in use: the configured ones, exchanged while sidebandSwap().
   RttyParams activeRtty() const;
+  // RTTY keyed with fixed rig tones (FSK, TinyFSK, CAT text) while a rig is open:
+  // waterfall and Skimmer clicks QSY the rig instead of moving the audio tone window.
+  bool fixedToneRtty() const;
   bool sidebandSwapped_ = false;   // what the decoders and the transmitter were last given
   void updateWaterfallDirection();
   void setDial(double hz);          // QSY the rig, or the manual dial when no rig
+  void queueQsy(double hz);         // non-blocking rig_set_freq on qsyThread_
+  void queueRigMode(const std::string& mode);  // non-blocking rig_set_mode on qsyThread_
+  void qsyLoop();
   void updateBandHighlight();
   static void setTooltipIfChanged(GtkWidget* w, const char* text);
   static void onBandClicked(GtkButton* b, gpointer self);
@@ -147,11 +162,19 @@ class MainWindow {
   void logQso();
   void clearQsoFields();
   void updateDupe();
-  void pickWord(GtkTextView* view, double x, double y);
+  void pickWord(const std::string& word);
+  void pickContestWord(GtkTextView* view, const GtkTextIter& start, const std::string& word, size_t offset);
   // The whitespace-delimited word under a point of a receive pane (widget coordinates).
   bool rxTokenAt(GtkTextView* view, double x, double y, GtkTextIter* start, GtkTextIter* end, std::string* text);
   void prepareOtherShift(GtkTextView* view, double x, double y);   // on right-click: offer the other shift's reading
+  // With "Send RX clicks to Not1MM" on: type a clicked word, or press a key, in Not1MM's window (xdotool, X11).
+  void sendTokenToNot1mm(const std::string& token, bool advanceField, bool spaceBefore = false) const;
+  mutable std::string lastNot1mmToken_;
+  mutable std::chrono::steady_clock::time_point lastNot1mmSent_{};
+  void sendKeyToNot1mm(const std::string& keyName) const;
   void applyOtherShift();                                          // menu item: rewrite the word in the pane
+  void openLogDialog();
+  void switchLogbook(const std::string& path);
   void exportAdif();
   void exportCabrillo();
   static void onCabrilloSaved(GObject* src, GAsyncResult* res, gpointer p);
@@ -222,6 +245,7 @@ class MainWindow {
   void rebuildBandMap();
   void ageSpots();
   void setBandMapVisible(bool on);
+  void placeSidebar();
   void setModemOnly(bool on);
   void scheduleCallLookup();
   void lookupCall();
@@ -231,7 +255,6 @@ class MainWindow {
   void updateRigControls();
   static void onSpotActivated(GtkListBox*, GtkListBoxRow* row, gpointer self);
   static void onFilterNotify(GObject*, GParamSpec*, gpointer self);
-  static void onShiftTonesChosen(GObject*, GParamSpec*, gpointer self);
   static void onIfShiftChanged(GtkSpinButton* s, gpointer self);
   static void onTuneToggled(GtkToggleButton* b, gpointer self);
   static gboolean onCallLookupTimeout(gpointer self);
@@ -280,6 +303,7 @@ class MainWindow {
   static void onTxToggled(GtkToggleButton* b, gpointer self);
   static void onTxBufferChanged(GtkTextBuffer*, gpointer self);
   static void onRxClicked(GtkGestureClick* g, int n, double x, double y, gpointer self);
+  static void onRxRightClickEnter(GtkGestureClick* g, int n, double x, double y, gpointer self);   // Return in Not1MM
   static void onRxSecondaryPressed(GtkGestureClick* g, int n, double x, double y, gpointer self);
   static gboolean onRxQueryTooltip(GtkWidget* view, int x, int y, gboolean keyboard, GtkTooltip* tip, gpointer self);
   static void onMacroClicked(GtkButton* b, gpointer self);
@@ -344,6 +368,7 @@ class MainWindow {
 
   // widgets
   GtkWidget* window_ = nullptr;
+  GtkWidget* logWindow_ = nullptr;
   AdwToastOverlay* toasts_ = nullptr;
   GtkWidget* audioBanner_ = nullptr;         // persistent "audio not working" notice above the content
   // The input being watched by checkInputHealth: when it opened (0 = not watching), its name
@@ -375,7 +400,10 @@ class MainWindow {
   GtkWidget* engineRow_ = nullptr;           // the engine panes side by side; the best-guess pane goes above or below it
   std::vector<GtkWidget*> modeDrops_;        // per bank slot; null where the engine has no modes
   GtkWidget* bandMapBox_ = nullptr;
-  bool modemSidebar_ = false;    // sidebar opened by hand while in the modem-only view (not saved)
+  GtkWidget* sidePaned_ = nullptr;       // the main column and the sidebar, either way round
+  GtkWidget* mainBox_ = nullptr;
+  GtkWidget* sidebarButton_ = nullptr;   // header bar
+  GtkWidget* sidebarCollapse_ = nullptr; // sidebar header
   GtkWidget* bandMapList_ = nullptr;
   GtkWidget* bandMapStatus_ = nullptr;
   GtkWidget* bandMapThisBandCheck_ = nullptr;
@@ -424,7 +452,15 @@ class MainWindow {
   GtkWidget* atcCheck_ = nullptr;
   GtkWidget* revCheck_ = nullptr;
   GtkWidget* netCheck_ = nullptr;
+  GtkWidget* lockCheck_ = nullptr;
   GtkWidget* autoRxCheck_ = nullptr;
+  std::mutex qsyMu_;
+  std::condition_variable qsyCv_;
+  std::optional<double> pendingQsyHz_;
+  std::optional<std::string> pendingQsyMode_;
+  bool qsyQuit_ = false;
+  std::thread qsyThread_;
+  QsyHold qsyHold_;
   GtkWidget* autoCqCheck_ = nullptr;
   bool prevTxOn_ = false;
   int64_t txEndedAt_ = 0;
@@ -436,6 +472,7 @@ class MainWindow {
   std::ofstream sessionFile_;
   std::string sessionDate_;
   std::string rxTextLog_;        // all primary-decoder text, for XML-RPC text.get_rx
+  ContestClicks contestClicks_;
   std::vector<double> notches_;
   xmlrpc::Server rpc_;
   std::string rpcOpenAt_;                     // "bind:port" rpc_ is serving, so openRpc() leaves it be when unchanged
@@ -447,6 +484,10 @@ class MainWindow {
   LogUploader uploader_;
   struct UploadTally { int sent = 0, had = 0, failed = 0; std::string problem; };
   UploadTally uploadTally_[std::size(kUploadServices)];                // per service, since the queue last ran empty
+  // QSOs given to the uploader and not answered for, by service and id, in the logbook now
+  // open. An answer for anything else is not noted: ids start at 1 in every logbook, and
+  // one that came after the logbook was changed would mark another QSO as uploaded.
+  std::set<std::pair<int, int64_t>> uploadsOut_;
   bool uploadBusy_ = false;                   // a run asked for from the menu is still going
   unsigned uploadWarned_ = 0;                 // services said once to be not set up (bit per service)
   RecordForwarder xlog_{xlogSend};
@@ -466,12 +507,11 @@ class MainWindow {
   bool rxWhenTxEmpty_ = false; // a logger sent "^r": return to receive once the TX text has gone out
   GtkWidget* squelchScale_ = nullptr;
   GtkWidget* modemDrop_ = nullptr;       // RTTY, PSK31, PSK63, Olivia ...
-  GtkWidget* rttyControls_ = nullptr;    // Baud and Shift/Tones: hidden in PSK and Olivia
+  GtkWidget* rttyControls_ = nullptr;    // Baud, Shift and Tones: hidden in PSK and Olivia
   GtkWidget* voteTitle_ = nullptr;       // header of the primary receive pane
   GtkWidget* baudDrop_ = nullptr;
   GtkWidget* shiftDrop_ = nullptr;
   GtkWidget* tonesDrop_ = nullptr;
-  GtkWidget* shiftTonesPop_ = nullptr;   // the menu Shift and Tones sit in
   GtkWidget* callEntry_ = nullptr;
   GtkWidget* rstSEntry_ = nullptr;
   GtkWidget* rstREntry_ = nullptr;

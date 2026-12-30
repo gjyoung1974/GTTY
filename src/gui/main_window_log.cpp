@@ -1,41 +1,91 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 gtty contributors
 // MainWindow: the log row, picking words from the receive panes, callbook lookup, ADIF export.
 #include "main_window_impl.h"
+#include "log_dialog.h"
+#include "rx_word.h"
 
 namespace gtty {
 
 // ------------------------------------------------------------------ logging
 
-void MainWindow::pickWord(GtkTextView* view, double x, double y) {
-  int bx, by;
-  gtk_text_view_window_to_buffer_coords(view, GTK_TEXT_WINDOW_WIDGET, static_cast<int>(x), static_cast<int>(y), &bx, &by);
-  GtkTextIter it;
-  if (!gtk_text_view_get_iter_at_location(view, &it, bx, by)) return;
-  GtkTextBuffer* buf = gtk_text_view_get_buffer(view);
-  auto isWordChar = [](gunichar c) { return g_unichar_isalnum(c) || c == '/'; };
-  GtkTextIter a = it, b = it;
-  while (!gtk_text_iter_is_start(&a)) {
-    GtkTextIter prev = a;
-    gtk_text_iter_backward_char(&prev);
-    if (!isWordChar(gtk_text_iter_get_char(&prev))) break;
-    a = prev;
+namespace {
+// Not1MM's main window, by its class and title, or nothing to do. X11 only: xdotool finds
+// no windows under Wayland.
+constexpr char kFindNot1mm[] =
+    "WIN=$(xdotool search --onlyvisible --class '^not1mm$' | while read -r id; do "
+    "name=$(xdotool getwindowname \"$id\" 2>/dev/null); "
+    "case \"$name\" in *\"Not1MM v\"*) echo \"$id\"; break ;; esac; done); "
+    "[ -n \"$WIN\" ] || exit 0; ";
+
+// Runs a shell script without waiting for it. What comes from the receive pane is handed
+// over as arguments ($1, $2, ...), never written into the script: the text was sent by
+// someone else.
+void runDetached(const std::string& script, const std::string& a1, const std::string& a2 = "", const std::string& a3 = "") {
+  const char* argv[] = {"sh", "-c", script.c_str(), "gtty", a1.c_str(), a2.c_str(), a3.c_str(), nullptr};
+  g_spawn_async(nullptr, const_cast<char**>(argv), nullptr, G_SPAWN_SEARCH_PATH, nullptr, nullptr, nullptr, nullptr);
+}
+}  // namespace
+
+void MainWindow::sendTokenToNot1mm(const std::string& token, bool advanceField, bool spaceBefore) const {
+  if (!settings_.not1mmXdotool || token.empty()) return;
+  int doubleClickMs = 0;
+  if (GtkSettings* settings = gtk_settings_get_default()) {
+    g_object_get(settings, "gtk-double-click-time", &doubleClickMs, nullptr);
   }
-  while (!gtk_text_iter_is_end(&b) && isWordChar(gtk_text_iter_get_char(&b))) gtk_text_iter_forward_char(&b);
-  gchar* w = gtk_text_buffer_get_text(buf, &a, &b, FALSE);
-  std::string word = upper(w ? w : "");
-  g_free(w);
-  if (word.empty()) return;
+  const auto debounce = std::chrono::milliseconds(std::max(600, doubleClickMs));
+  const auto now = std::chrono::steady_clock::now();
+  if (token == lastNot1mmToken_ && now - lastNot1mmSent_ < debounce) return;
+  lastNot1mmToken_ = token;
+  lastNot1mmSent_ = now;
+  // $1 the text, $2 a space before it (into the exchange field), $3 a space after it
+  runDetached(std::string(kFindNot1mm) +
+                  "xdotool windowactivate --sync \"$WIN\"; "
+                  "[ \"$2\" = 1 ] && xdotool key space sleep 0.04; "
+                  "xdotool type --delay 5 -- \"$1\"; "
+                  "[ \"$3\" = 1 ] && xdotool key space; exit 0",
+              token, spaceBefore ? "1" : "0", advanceField ? "1" : "0");
+}
+
+void MainWindow::sendKeyToNot1mm(const std::string& keyName) const {
+  if (!settings_.not1mmXdotool || keyName.empty()) return;
+  runDetached(std::string(kFindNot1mm) + "xdotool windowactivate --sync \"$WIN\" sleep 0.08 key --clearmodifiers \"$1\"", keyName);
+}
+
+void MainWindow::onRxRightClickEnter(GtkGestureClick* g, int, double, double, gpointer p) {
+  auto* self = static_cast<MainWindow*>(p);
+  if (!self->settings_.not1mmXdotool) return;
+  gtk_gesture_set_state(GTK_GESTURE(g), GTK_EVENT_SEQUENCE_CLAIMED);
+  self->sendKeyToNot1mm("Return");
+}
+
+void MainWindow::pickWord(const std::string& wordIn) {
+  const std::string word = upper(wordIn);
   RxSpan embedded{};
   if (looksLikeCallsign(word)) {
     gtk_editable_set_text(GTK_EDITABLE(callEntry_), word.c_str());
+    sendTokenToNot1mm(word, false);
   } else if (findEmbeddedCall(word, highlightContext(), embedded) && embedded.mark != RxMark::MyCall) {
     // A known call with something stuck to it: take the call, not the junk.
-    gtk_editable_set_text(GTK_EDITABLE(callEntry_), word.substr(embedded.pos, embedded.len).c_str());
+    std::string call = word.substr(embedded.pos, embedded.len);
+    gtk_editable_set_text(GTK_EDITABLE(callEntry_), call.c_str());
+    sendTokenToNot1mm(call, false);
   } else if (word.size() == 3 && word[0] == '5' && std::isdigit(static_cast<unsigned char>(word[1])) && std::isdigit(static_cast<unsigned char>(word[2]))) {
     gtk_editable_set_text(GTK_EDITABLE(rstREntry_), word.c_str());
   } else if (std::all_of(word.begin(), word.end(), [](char c) { return std::isdigit(static_cast<unsigned char>(c)); })) {
     gtk_editable_set_text(GTK_EDITABLE(exchEntry_), word.c_str());
+    sendTokenToNot1mm(word, false, true);
   } else if (std::all_of(word.begin(), word.end(), [](char c) { return std::isalpha(static_cast<unsigned char>(c)); }) && word.size() >= 2) {
     gtk_editable_set_text(GTK_EDITABLE(nameEntry_), word.c_str());
+    if (word.size() == 2 || word.size() == 3) {
+      const bool isIgnoredToken =
+          word == "CQ" || word == "TU" || word == "BK" || word == "KN" ||
+          word == "UR" || word == "QRZ" || word == "QSL" || word == "RST" ||
+          word == "AGN" || word == "PSE";
+      if (!isIgnoredToken) {
+        sendTokenToNot1mm(word, false, true);
+      }
+    }
   }
 }
 
@@ -47,9 +97,11 @@ bool MainWindow::rxTokenAt(GtkTextView* view, double x, double y, GtkTextIter* s
   // one when the pointer is on the right half of a character.
   if (!gtk_text_view_get_iter_at_position(view, &it, nullptr, bx, by)) return false;
   // Past the end of a line the nearest character is returned: only take one the pointer is on.
+  // The cells are whole pixels and the glyphs are not, so a column of pixels between two
+  // characters can belong to neither cell: one pixel either side still counts.
   GdkRectangle cell;
   gtk_text_view_get_iter_location(view, &it, &cell);
-  if (bx < cell.x || bx >= cell.x + cell.width || by < cell.y || by >= cell.y + cell.height) return false;
+  if (bx < cell.x - 1 || bx > cell.x + cell.width || by < cell.y || by >= cell.y + cell.height) return false;
   if (g_unichar_isspace(gtk_text_iter_get_char(&it))) return false;
   GtkTextIter a = it, b = it;
   while (!gtk_text_iter_is_start(&a)) {
@@ -141,9 +193,22 @@ void MainWindow::applyOtherShift() {
   shiftFixFrom_ = shiftFixTo_;
 }
 
-void MainWindow::onRxClicked(GtkGestureClick* g, int, double x, double y, gpointer p) {
+void MainWindow::pickContestWord(GtkTextView* view, const GtkTextIter& start, const std::string& token, size_t offset) {
+  GtkTextIter line = start;
+  gtk_text_iter_set_line_offset(&line, 0);
+  gchar* before = gtk_text_buffer_get_text(gtk_text_view_get_buffer(view), &line, &start, FALSE);
+  const ContestClick click = contestClickAt(before ? before : "", token, offset);
+  g_free(before);
+  if (!click.kind.empty()) contestClicks_.append(click.kind, click.word);
+}
+
+void MainWindow::onRxClicked(GtkGestureClick* g, int n, double x, double y, gpointer p) {
   GtkWidget* w = gtk_event_controller_get_widget(GTK_EVENT_CONTROLLER(g));
-  static_cast<MainWindow*>(p)->pickWord(GTK_TEXT_VIEW(w), x, y);
+  auto* self = static_cast<MainWindow*>(p);
+  RxWord word;
+  if (!rxWordAt(GTK_TEXT_VIEW(w), x, y, word)) return;
+  if (n > 0 && n % 2 == 0) self->pickContestWord(GTK_TEXT_VIEW(w), word.start, word.text, word.offset);
+  self->pickWord(word.text);
 }
 
 void MainWindow::onCallChanged(GtkEditable*, gpointer p) {
@@ -184,6 +249,7 @@ void MainWindow::logQso() {
   std::string err;
   if (!log_.add(q, err)) { toast("Log failed: " + err); return; }
   updateQsoCount();   // the score with this QSO in it, which the N1MM packet reports
+  refreshLogDialog(logWindow_);
   gtReportQso(q);
   fllogReportQso(q);
   xlogReportQso(q);
@@ -280,6 +346,54 @@ void MainWindow::clearQsoFields() {
   gtk_editable_set_text(GTK_EDITABLE(rstSEntry_), "599");
   gtk_editable_set_text(GTK_EDITABLE(exchEntry_), "");
   gtk_editable_set_text(GTK_EDITABLE(nameEntry_), "");
+}
+
+void MainWindow::switchLogbook(const std::string& path) {
+  if (path.empty() || path == openLogPath_) return;
+  log_.close();
+  std::string err;
+  if (!log_.open(path, err)) {
+    toast("Logbook: " + err);
+    // Back to the one that was open, which is still the one the settings name.
+    std::string dummy;
+    if (!openLogPath_.empty() && !log_.open(openLogPath_, dummy)) openLogPath_.clear();
+    refreshLogDialog(logWindow_);
+    return;
+  }
+  uploadsOut_.clear();   // answers still to come are about the other logbook's QSOs
+  openLogPath_ = path;
+  settings_.logDbPath = path;
+  settings_.save();
+  updateQsoCount();
+  updateDupe();
+  bandMapDirty_ = true;
+  openN1mm();
+  refreshLogDialog(logWindow_, openLogPath_);
+  gchar* base = g_path_get_basename(path.c_str());
+  toast(std::string("Logbook: ") + base);
+  g_free(base);
+}
+
+void MainWindow::openLogDialog() {
+  if (!log_.isOpen()) {
+    toast("Logbook is not open");
+    return;
+  }
+  if (logWindow_) {
+    gtk_window_present(GTK_WINDOW(logWindow_));
+    return;
+  }
+  logWindow_ = showLogDialog(
+      window_, log_, openLogPath_,
+      [this] {
+        updateQsoCount();
+        updateDupe();
+        bandMapDirty_ = true;
+      },
+      [this](const std::string& path) { switchLogbook(path); });
+  g_signal_connect(logWindow_, "destroy", G_CALLBACK(+[](GtkWidget*, gpointer p) {
+    static_cast<MainWindow*>(p)->logWindow_ = nullptr;
+  }), this);
 }
 
 void MainWindow::exportAdif() {

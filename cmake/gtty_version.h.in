@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 gtty contributors
 // Generated at build time from git (cmake/GttyVersion.cmake). Include core/version.h instead.
 #pragma once
 #define GTTY_VERSION_STRING "@GTTY_VERSION@"

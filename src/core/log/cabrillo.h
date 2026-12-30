@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 gtty contributors
 // A contest log in Cabrillo 3.0, the form the contest sponsors' robots take.
 //
 // The QSO line is the general one, which CQ WW RTTY, CQ WPX RTTY and the ARRL RTTY Roundup

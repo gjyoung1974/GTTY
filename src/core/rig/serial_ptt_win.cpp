@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 gtty contributors
 // SerialPtt on Windows: see serial_ptt.cpp for the other systems, and serial_win.h for
 // how a port is shared with the FSK keyer.
 #include "core/rig/serial_ptt.h"

@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 gtty contributors
 // What to highlight in received text, one word at a time: callsigns, the operator's
 // own call, CQ, the signal report and the exchange that follows it.
 #pragma once

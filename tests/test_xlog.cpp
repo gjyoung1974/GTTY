@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 gtty contributors
 // Logged QSOs handed to Xlog as "remote data". The server here reads the way
 // Xlog 2.0.25's tcp_client_activity_7311() does: one read of at most 1024
 // bytes, then the connection is closed; the record is split on '\1' and each

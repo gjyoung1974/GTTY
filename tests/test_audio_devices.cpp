@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 gtty contributors
 // Finding the saved sound card again, and the names shown for sound cards in Preferences.
 #include <string>
 #include <vector>

@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 gtty contributors
 // The UDP broadcasts of N1MM Logger+ ("External UDP broadcasts"), sent by gtty so that
 // what listens for N1MM hears gtty: score boards, logbooks that take contacts from N1MM,
 // station displays. One XML document per datagram, UTF-8, to port 12060 by custom.

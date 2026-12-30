@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 gtty contributors
 // PSK Skimmer: a decoder on every PSK signal in the audio passband, like fldigi's signal
 // browser. RTTY's Skimmer steps a row of decoders across the band, each wide enough to
 // find what is near it. A PSK signal is 31 Hz wide and has to be tuned to within a few

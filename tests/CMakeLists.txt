@@ -1,8 +1,10 @@
-set(GTTY_CORE_TESTS test_baudot test_modem test_ml test_macros test_callsign test_wsjtx test_xmlrpc test_sockets test_cluster test_callbook test_cw test_voter test_codec2 test_skimmer test_spots test_pskreporter test_fllog test_xlog test_line_breaks test_noise_floor test_rx_highlight test_trailing_noise test_sideband test_rig_width test_rx_during_tx test_audio_devices test_psk31 test_psk_modes test_olivia test_fldigi_rpc test_log test_transmitter test_dsp_io test_log_upload test_hf_channel test_cabrillo test_n1mm test_scoring)
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (C) 2026 gtty contributors
+set(GTTY_CORE_TESTS test_baudot test_modem test_ml test_macros test_callsign test_wsjtx test_xmlrpc test_sockets test_cluster test_callbook test_cw test_voter test_codec2 test_skimmer test_spots test_pskreporter test_fllog test_xlog test_line_breaks test_noise_floor test_rx_highlight test_trailing_noise test_sideband test_rig_width test_qsy_hold test_rx_during_tx test_audio_devices test_psk31 test_psk_modes test_olivia test_fldigi_rpc test_log test_transmitter test_dsp_io test_log_upload test_hf_channel test_cabrillo test_n1mm test_scoring test_scope_tube)
 # The serial ports are tried on pseudo-terminals and on a made-up /dev, which Windows
 # does not have: its serial code (src/core/rig/*_win.cpp) has no tests yet.
 if(NOT WIN32)
-  list(APPEND GTTY_CORE_TESTS test_ptt test_rig_decode_port test_serial_ports test_fsk_keyer)
+  list(APPEND GTTY_CORE_TESTS test_ptt test_rig_decode_port test_serial_ports test_fsk_keyer test_tinyfsk_keyer)
 endif()
 foreach(t ${GTTY_CORE_TESTS})
   add_executable(${t} ${t}.cpp)
@@ -57,9 +59,15 @@ pkg_check_modules(GTK4 IMPORTED_TARGET gtk4)
 if(GTK4_FOUND)
   add_executable(test_text_append test_text_append.cpp)
   target_include_directories(test_text_append PRIVATE ${CMAKE_SOURCE_DIR}/src/gui)
-  target_link_libraries(test_text_append PRIVATE PkgConfig::GTK4)
+  target_link_libraries(test_text_append PRIVATE gttycore PkgConfig::GTK4)
   add_test(NAME test_text_append COMMAND test_text_append)
   set_tests_properties(test_text_append PROPERTIES SKIP_RETURN_CODE 77)
+
+  add_executable(test_xyscope test_xyscope.cpp ${CMAKE_SOURCE_DIR}/src/gui/xyscope.cpp)
+  target_include_directories(test_xyscope PRIVATE ${CMAKE_SOURCE_DIR}/src/gui)
+  target_link_libraries(test_xyscope PRIVATE gttycore PkgConfig::GTK4)
+  add_test(NAME test_xyscope COMMAND test_xyscope)
+  set_tests_properties(test_xyscope PROPERTIES SKIP_RETURN_CODE 77)
 endif()
 
 # gtty driven by Not1MM's own fldigi and rigctld clients (tests/integration).
@@ -67,6 +75,12 @@ endif()
 #   GTTY_INTEGRATION=1 ctest --test-dir build -R not1mm
 # and reports "skipped" otherwise, or when Not1MM or a display is missing.
 find_package(Python3 COMPONENTS Interpreter)
+# Everybody with a commit is in AUTHORS, which the About window shows. It runs in CI
+# and reports "skipped" elsewhere; by hand: tools/check_authors.py --always
+if(Python3_FOUND)
+  add_test(NAME authors_current COMMAND Python3::Interpreter ${CMAKE_SOURCE_DIR}/tools/check_authors.py)
+  set_tests_properties(authors_current PROPERTIES SKIP_RETURN_CODE 77)
+endif()
 if(Python3_FOUND AND TARGET gtty AND NOT WIN32)   # they drive the Linux desktop's programs
   add_test(NAME not1mm_integration
            COMMAND Python3::Interpreter ${CMAKE_CURRENT_SOURCE_DIR}/integration/test_not1mm.py)
@@ -124,6 +138,13 @@ add_test(NAME version_detection
 # Decoder error rates on simulated HF channels: a measurement, not a ctest. See docs/development.md.
 add_executable(bench_channel bench_channel.cpp)
 target_link_libraries(bench_channel PRIVATE gttycore)
+
+# A TinyFSK adapter on a pseudo-terminal for gtty to key (tinyfsk_sim.h, which the keyer's
+# test uses too): a bench, not a ctest. See docs/development.md.
+if(NOT WIN32)
+  add_executable(tinyfsk_sim tinyfsk_sim.cpp)
+  target_link_libraries(tinyfsk_sim PRIVATE Threads::Threads)
+endif()
 
 # Cross-compiled for Windows, the tests run under Wine (the toolchain file names it as
 # the emulator), which finds the libraries' DLLs through WINEPATH.

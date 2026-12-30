@@ -1,5 +1,9 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 gtty contributors
 // MainWindow: construction, the tick and its events, settings and profiles, the receive panes' text.
 #include "main_window_impl.h"
+#include "gtty_authors.h"
+#include "log_dialog.h"
 
 namespace gtty {
 
@@ -30,6 +34,7 @@ MainWindow::MainWindow(AdwApplication* app)
 
   openRadioDecoder();   // before the keyer and the PTT port: see RigDecodePort
   openAudio();
+  qsyThread_ = std::thread([this] { qsyLoop(); });
   openRig();
   openGridTracker();
   openN1mm();
@@ -38,6 +43,7 @@ MainWindow::MainWindow(AdwApplication* app)
   openPskReporter();
   openSessionLog();
   openCluster();
+  placeSidebar();
   setBandMapVisible(settings_.bandMapVisible);
   setModemOnly(settings_.modemOnly);
   applyRttyParams(true);
@@ -67,6 +73,9 @@ MainWindow::~MainWindow() {
   tx_.waitForRig();   // PTT off is with the rig thread: let it reach the rig
   rx_.stop();
   radioDecoder_.close();
+  { std::lock_guard<std::mutex> lk(qsyMu_); qsyQuit_ = true; pendingQsyHz_.reset(); pendingQsyMode_.reset(); }
+  qsyCv_.notify_all();
+  if (qsyThread_.joinable()) qsyThread_.join();
   rig_.close();
   engine_.closeInput();
   engine_.closeOutput();
@@ -178,6 +187,11 @@ void MainWindow::openRadioDecoder() {
     toast("Radio decoder: " + dev + " is the UART FSK port and cannot be read as well; key FSK on DTR or RTS to share it");
     return;
   }
+  // The TinyFSK adapter is written to and read at its own speed.
+  if (settings_.tx.method == TxConfig::Method::TinyFsk && settings_.tx.fskDevice == dev) {
+    toast("Radio decoder: " + dev + " is the TinyFSK adapter's port and cannot be read as well");
+    return;
+  }
   if (settings_.rig.enabled && settings_.rig.device == dev) {
     toast("Radio decoder: " + dev + " is the rig control port; the radio prints its decoder on another one");
     return;
@@ -210,10 +224,14 @@ void MainWindow::applyRttyParams(bool resetAfc) {
   sidebandSwapped_ = sidebandSwap();
   c.params = active;
   c.afc = settings_.afc;
+  c.spectralAfc = settings_.spectralAfc;
   c.atc = settings_.atc;
   c.afcRangeHz = settings_.afcRangeHz;
   c.squelch = settings_.squelch;
   rx_.configure(c);
+  rx_.setAdaptiveNotch(settings_.adaptiveNotch);
+  rx_.setScopeTube(settings_.scopeStyle == 0);
+  scope_.setStyle(settings_.scopeStyle == 0 ? XyScope::Style::Tube : XyScope::Style::Lines);
   // AFC starts again from the tones as set: what it had followed is no longer true, for
   // the carrier a logger reads back (modem.get_carrier) as for the transmit tones.
   if (resetAfc) { rx_.resetAfc(); primaryAfc_ = 0; }
@@ -231,6 +249,7 @@ void MainWindow::applyRttyParams(bool resetAfc) {
   if (!tx_.transmitting()) tx_.setMode(settings_.rxMode);
   if (!tx_.transmitting() || !settings_.netTx) tx_.setPskCarrier(pc.carrierHz);
   wf_.setCarrierMode(audioMode());
+  wf_.setHoverBand(fixedToneRtty());
   if (audioMode()) {
     wf_.setNominalTones(pc.carrierHz - signalHalfWidthHz(), pc.carrierHz + signalHalfWidthHz());
     wf_.setTones(pc.carrierHz - signalHalfWidthHz(), pc.carrierHz + signalHalfWidthHz());
@@ -277,6 +296,7 @@ void MainWindow::updateModeUi() {
   gtk_widget_set_visible(rttyControls_, !p);
   gtk_widget_set_visible(atcCheck_, !p);
   gtk_widget_set_visible(revCheck_, !p);
+  gtk_widget_set_visible(lockCheck_, !p);
   setTooltipIfChanged(tuneButton_, p ? "Key the transmitter with a steady carrier to set the drive: PSK and Olivia want no ALC action at all. Switches off after the time-out set in Preferences → Transmit"
                                      : "Key the transmitter with a steady mark tone to set drive and ALC; switches off after the time-out set in Preferences → Transmit");
   setTooltipIfChanged(netCheck_, p ? "Transmit where AFC has the received signal" : "Transmit on the AFC-tracked receive tones");
@@ -387,6 +407,7 @@ void MainWindow::syncControlsFromSettings() {
   gtk_check_button_set_active(GTK_CHECK_BUTTON(atcCheck_), settings_.atc);
   gtk_check_button_set_active(GTK_CHECK_BUTTON(revCheck_), settings_.rtty.reverse);
   gtk_check_button_set_active(GTK_CHECK_BUTTON(netCheck_), settings_.netTx);
+  gtk_check_button_set_active(GTK_CHECK_BUTTON(lockCheck_), settings_.lockTones);
   gtk_check_button_set_active(GTK_CHECK_BUTTON(autoRxCheck_), settings_.autoRx);
   gtk_range_set_value(GTK_RANGE(squelchScale_), settings_.squelch);
   for (size_t i = 0; i < macroButtons_.size(); ++i) {
@@ -406,6 +427,7 @@ void MainWindow::onControlChanged(GtkWidget*, gpointer p) {
   self->settings_.atc = gtk_check_button_get_active(GTK_CHECK_BUTTON(self->atcCheck_));
   self->settings_.rtty.setReversed(gtk_check_button_get_active(GTK_CHECK_BUTTON(self->revCheck_)));
   self->settings_.netTx = gtk_check_button_get_active(GTK_CHECK_BUTTON(self->netCheck_));
+  self->settings_.lockTones = gtk_check_button_get_active(GTK_CHECK_BUTTON(self->lockCheck_));
   self->settings_.autoRx = gtk_check_button_get_active(GTK_CHECK_BUTTON(self->autoRxCheck_));
   self->settings_.squelch = static_cast<float>(gtk_range_get_value(GTK_RANGE(self->squelchScale_)));
   self->applyRttyParams(false);
@@ -433,17 +455,6 @@ void MainWindow::onTonesNotify(GObject*, GParamSpec*, gpointer p) {
   self->settings_.rtty.setTones(tonePresets()[i].mark, tonePresets()[i].space);
   self->applyRttyParams(true);
   self->syncControlsFromSettings();  // update Shift and Rev to match
-}
-
-void MainWindow::onShiftTonesChosen(GObject*, GParamSpec*, gpointer p) {
-  auto* self = static_cast<MainWindow*>(p);
-  // Not when gtty sets the drop-downs itself (a profile, the tones following the shift).
-  if (self->suppressControlEvents_ || !self->shiftTonesPop_) return;
-  // Once the drop-down has put its own list away, which it does after this signal.
-  g_idle_add_full(G_PRIORITY_DEFAULT_IDLE, [](gpointer pop) -> gboolean {
-    gtk_popover_popdown(GTK_POPOVER(pop));
-    return G_SOURCE_REMOVE;
-  }, g_object_ref(self->shiftTonesPop_), g_object_unref);
 }
 
 gboolean MainWindow::onTick(gpointer p) {
@@ -563,6 +574,8 @@ void MainWindow::handle(const Event& e) {
   } else if (auto* rs = std::get_if<RigStateEvent>(&e)) {
     bool wasConnected = rigState_.connected;
     rigState_ = rs->state;
+    if (auto held = qsyHold_.polled(rigState_.connected, rigState_.freqHz, QsyHold::Clock::now()))
+      rigState_.freqHz = *held;
     updateFreqDisplay(rigState_);
     if (rigState_.widthRefusedHz > 0)
       toast("Rig filter is " + std::to_string(rigState_.widthHz) + " Hz, not the " +
@@ -577,6 +590,13 @@ void MainWindow::handle(const Event& e) {
       if (!audioMode()) toast(sidebandSwapped_ ? "Rig on the upper sideband: mark and space swapped" : "Mark and space as configured");
     }
     if (wasConnected != rigState_.connected) updateRigControls();
+  } else if (auto* qr = std::get_if<QsyResultEvent>(&e)) {
+    if (auto revertHz = qsyHold_.finished(qr->hz, qr->ok, QsyHold::Clock::now())) {
+      rigState_.freqHz = *revertHz;
+      updateFreqDisplay(rigState_);
+      updateDupe();
+    }
+    if (!qr->ok) toast("Rig QSY failed: " + qr->error);
   } else if (auto* ptt = std::get_if<PttEvent>(&e)) {
     pttText_.clear();   // poll() rewrites the label
     gtk_widget_remove_css_class(pttLabel_, ptt->on ? "ptt-rx" : "ptt-tx");
@@ -631,6 +651,56 @@ bool MainWindow::sidebandSwap() const {
 
 RttyParams MainWindow::activeRtty() const {
   return sidebandSwap() ? settings_.rtty.swappedTones() : settings_.rtty;
+}
+
+bool MainWindow::fixedToneRtty() const {
+  return !audioMode() && settings_.lockTones && rig_.isOpen();
+}
+
+void MainWindow::queueQsy(double hz) {
+  if (!rig_.isOpen()) { toast("Rig not connected"); return; }
+  qsyHold_.request(hz, rigState_.freqHz);
+  rigState_.freqHz = hz;
+  updateFreqDisplay(rigState_);
+  {
+    std::lock_guard<std::mutex> lk(qsyMu_);
+    pendingQsyHz_ = hz;
+  }
+  qsyCv_.notify_one();
+}
+
+void MainWindow::queueRigMode(const std::string& mode) {
+  if (!rig_.isOpen()) return;
+  {
+    std::lock_guard<std::mutex> lk(qsyMu_);
+    pendingQsyMode_ = mode;
+  }
+  qsyCv_.notify_one();
+}
+
+void MainWindow::qsyLoop() {
+  for (;;) {
+    std::optional<double> hz;
+    std::optional<std::string> mode;
+    {
+      std::unique_lock<std::mutex> lk(qsyMu_);
+      qsyCv_.wait(lk, [this] { return qsyQuit_ || pendingQsyHz_.has_value() || pendingQsyMode_.has_value(); });
+      if (qsyQuit_ && !pendingQsyHz_ && !pendingQsyMode_) return;
+      hz = pendingQsyHz_;
+      pendingQsyHz_.reset();
+      if (!hz) {
+        mode = pendingQsyMode_;
+        pendingQsyMode_.reset();
+      }
+    }
+    if (hz) {
+      bool ok = rig_.setFreq(*hz);
+      events_.push(QsyResultEvent{*hz, ok, ok ? "" : rig_.state().error});
+    } else if (mode) {
+      if (!rig_.setMode(*mode))
+        events_.push(MessageEvent{"Rig mode: " + rig_.state().error, true});
+    }
+  }
 }
 
 void MainWindow::updateWaterfallDirection() {
@@ -883,6 +953,7 @@ void MainWindow::onAction(GSimpleAction* a, GVariant*, gpointer p) {
   else if (name == "clear-rx") self->clearRx();
   else if (name == "clear-text") self->clearText();
   else if (name == "clear-notches") self->clearNotches();
+  else if (name == "logbook") self->openLogDialog();
   else if (name == "export-adif") self->exportAdif();
   else if (name == "export-cabrillo") self->exportCabrillo();
   else if (name == "upload-log") self->uploadPending();
@@ -897,11 +968,16 @@ void MainWindow::onAction(GSimpleAction* a, GVariant*, gpointer p) {
     gtk_uri_launcher_launch(l, GTK_WINDOW(self->window_), nullptr, nullptr, nullptr);
     g_object_unref(l);
   } else if (name == "about") {
-    adw_show_about_dialog(self->window_, "application-name", "gtty", "version", gtty::version(),
-                          "developer-name", "gtty contributors",
-                          "comments", "Amateur radio RTTY terminal: AFSK/FSK modem, Hamlib rig control, parallel decoders.",
-                          "website", kManualUrl,
-                          "license-type", GTK_LICENSE_GPL_3_0, nullptr);
+    // The names are those of the AUTHORS file (gtty_authors.h is written from it).
+    AdwDialog* about = adw_about_dialog_new();
+    g_object_set(about, "application-name", "gtty", "version", gtty::version(),
+                 "developer-name", "gtty contributors",
+                 "comments", "Amateur radio RTTY terminal: AFSK/FSK modem, Hamlib rig control, parallel decoders.",
+                 "website", kManualUrl,
+                 "license-type", GTK_LICENSE_GPL_3_0,
+                 "developers", kGttyDevelopers, nullptr);
+    if (kGttyThanks[0]) adw_about_dialog_add_credit_section(ADW_ABOUT_DIALOG(about), "Thanks to", kGttyThanks);
+    adw_dialog_present(about, self->window_);
   }
 }
 
@@ -914,6 +990,7 @@ void MainWindow::applySettings() {
   if (settings_.logDbPath != openLogPath_) {
     log_.close();
     openLogPath_.clear();
+    uploadsOut_.clear();   // answers still to come are about the other logbook's QSOs
     if (log_.open(settings_.logDbPath, err)) openLogPath_ = settings_.logDbPath;
     else toast("Logbook: " + err);
   }
@@ -921,6 +998,7 @@ void MainWindow::applySettings() {
   // The contest decides what a dupe is and which QSOs the count names.
   log_.setContest(settings_.contestId, settings_.contestSince);
   updateQsoCount();
+  refreshLogDialog(logWindow_, openLogPath_);
   updateDupe();
   bandMapDirty_ = true;
   if (!settings_.scpPath.empty()) scp_.load(settings_.scpPath, err);
@@ -934,6 +1012,7 @@ void MainWindow::applySettings() {
   openPskReporter();
   openSessionLog();
   openCluster();
+  placeSidebar();
   setBandMapVisible(settings_.bandMapVisible);
   setModemOnly(settings_.modemOnly);
   applyDecoderSettings();
@@ -1188,6 +1267,8 @@ void MainWindow::sessionWrite(const std::string& text, bool tx) {
 
 gboolean MainWindow::onCloseRequest(GtkWindow*, gpointer p) {
   auto* self = static_cast<MainWindow*>(p);
+  self->scope_.closeDetached();
+  if (self->logWindow_) gtk_window_destroy(GTK_WINDOW(self->logWindow_));   // its "destroy" clears logWindow_
   self->settings_.save();
   self->tx_.abortTx();
   // The window and its widgets are destroyed when this returns, but the main loop keeps

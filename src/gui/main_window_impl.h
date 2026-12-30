@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 gtty contributors
 // Shared by the main_window*.cpp files, which together are the MainWindow class:
 //   main_window.cpp              construction, the tick, settings and profiles, receive text
 //   main_window_ui.cpp           building the widgets, actions, shortcuts, CSS
