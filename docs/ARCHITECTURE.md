@@ -101,6 +101,9 @@ unshift-on-space mirrored from the receiver) → one of:
   well, for a port that is slower than the clock says. Echo and
   end-of-transmission track the real keying this way; by the queue alone the
   transmission ended, and PTT dropped, on the first characters (issue #111).
+  An FTDI chip cannot send that frame at all (eight data bits for five, and an
+  FT232R no slower than 183 baud, while `ftdi_sio` accepts both settings), so
+  `open()` refuses the method on a port whose sysfs driver is `ftdi_sio`.
 - **FSK DTR/RTS**: bit-banged against absolute `steady_clock` deadlines, so the
   sleeps cannot accumulate drift.
 - **CAT text**: 24-character chunks through Hamlib `rig_send_morse` (`KY`).

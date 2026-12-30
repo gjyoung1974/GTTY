@@ -6,8 +6,9 @@
 //
 //   Uart      - the port itself at the RTTY baud rate, 5 data bits and 1.5 stop bits
 //               (Windows has no 5N2, and a UART sends 1.5 for that setting anyway).
-//               Whether a rate of 45 baud is taken is up to the adapter's driver: FTDI's
-//               takes it.
+//               Whether a rate of 45 baud is taken is up to the adapter's driver. FTDI's
+//               takes it, but the chip sends no fewer than seven data bits (issue #111):
+//               what it does with this setting here has not been tried.
 //   Dtr / Rts - the handshake line, timed here. Windows' timer ticks every 15 ms unless
 //               asked for more, which is most of a 22 ms bit, so the loop asks for 1 ms
 //               and waits out the last of each bit without sleeping.
@@ -61,10 +62,15 @@ bool FskKeyer::open(const std::string& device, Method m, const RttyParams& p, bo
   return true;
 }
 
+// Linux only: there the FTDI driver takes settings its chips cannot keep (fsk_keyer.cpp).
+std::string& FskKeyer::sysfsRoot() { static std::string root; return root; }
+std::string FskKeyer::portDriver(const std::string&, const std::string&) { return {}; }
+bool FskKeyer::uartCannotSendBaudot(const std::string&) { return false; }
+
 bool FskKeyer::configureUart(std::string& err) {
   const int speed = static_cast<int>(std::lround(params().baud));
   std::string why;
-  if (!winserial::configure(fd_, speed, 5, params_.stopBits < 1.25 ? 1.0 : 1.5, why)) {
+  if (!winserial::configure(fd_, speed, 5, params().stopBits < 1.25 ? 1.0 : 1.5, why)) {
     err = std::to_string(speed) + " baud, 5 data bits: " + why +
           " (this serial driver will not take the RTTY baud rate; use FSK via DTR/RTS or AFSK)";
     return false;
@@ -109,7 +115,7 @@ void FskKeyer::uartLoop() {
       configureUart(err);
     }
     const auto charTime = std::chrono::duration_cast<Clock::duration>(
-        std::chrono::duration<double>(7.5 / std::max(1.0, std::round(params().baud))));
+        std::chrono::duration<double>((params().stopBits < 1.25 ? 7.0 : 7.5) / std::max(1.0, std::round(params().baud))));
     uint8_t code;
     bool have = queue_.pop(&code, 1) == 1;
     bool idleFill = false;

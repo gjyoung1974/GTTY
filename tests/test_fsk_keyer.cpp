@@ -4,10 +4,11 @@
 // order, with LTRS filling the gaps while keying, and no faster than the UART would send
 // them. A pty takes any baud rate and keeps no time: like a USB adapter it takes all that
 // is written at once, so the keyer has to keep time itself (issue #111). It has no DTR or
-// RTS for the bit-banged methods.
+// RTS for the bit-banged methods. An FTDI port, which cannot send the frame, is refused.
 #include <fcntl.h>
 #include <poll.h>
 #include <stdlib.h>
+#include <sys/stat.h>
 #include <unistd.h>
 
 #include <algorithm>
@@ -65,6 +66,13 @@ int main() {
   CHECK(!none.isOpen());
   CHECK(!none.active());
   none.close();                            // closing what is not open is harmless
+
+  CHECK(FskKeyer::portDriver("/dev/gtty-no-such-port").empty());
+#if defined(__linux__)
+  CHECK(FskKeyer::uartCannotSendBaudot("ftdi_sio"));
+#endif
+  CHECK(!FskKeyer::uartCannotSendBaudot("cp210x"));
+  CHECK(!FskKeyer::uartCannotSendBaudot(""));
 
   int master = posix_openpt(O_RDWR | O_NOCTTY);
   if (master < 0 || grantpt(master) != 0 || unlockpt(master) != 0) {
@@ -209,6 +217,38 @@ int main() {
       k.close();
     }
   }
+#if defined(__linux__)
+  // An FTDI port, as sysfs would show it: /sys/class/tty/<name>/device/driver is a link
+  // to the driver. Its UART sends eight data bits when asked for five, and not at 45 baud
+  // (issue #111).
+  {
+    char dir[] = "/tmp/gtty-sysfs-XXXXXX";
+    CHECK(mkdtemp(dir) != nullptr);
+    const std::string root = dir, name = slave.substr(slave.rfind('/') + 1);
+    const std::string cls = root + "/class", tty = cls + "/tty", port = tty + "/" + name, dev = port + "/device";
+    for (const std::string& d : {cls, tty, port, dev}) CHECK_EQ(mkdir(d.c_str(), 0700), 0);
+    CHECK_EQ(symlink("../../../../bus/usb-serial/drivers/ftdi_sio", (dev + "/driver").c_str()), 0);
+    CHECK(FskKeyer::portDriver(slave, root) == "ftdi_sio");
+    CHECK(FskKeyer::portDriver(slave).empty());   // the real sysfs has no driver for a pty
+
+    // The UART method is refused there, with the way out in the message; the others are not.
+    FskKeyer::sysfsRoot() = root;
+    FskKeyer k;
+    err.clear();
+    CHECK(!k.open(slave, FskKeyer::Method::Uart, RttyParams{}, false, err));
+    CHECK(!k.isOpen());
+    CHECK(err.find("FTDI") != std::string::npos);
+    CHECK(err.find("DTR") != std::string::npos);
+    err.clear();
+    CHECK(k.open(slave, FskKeyer::Method::Dtr, RttyParams{}, false, err));
+    CHECK(k.isOpen());
+    k.close();
+    FskKeyer::sysfsRoot() = "/sys";
+    for (const std::string& f : {dev + "/driver"}) unlink(f.c_str());
+    for (const std::string& d : {dev, port, tty, cls, root}) rmdir(d.c_str());
+  }
+#endif
+
   close(master);
   TEST_MAIN_END();
 }

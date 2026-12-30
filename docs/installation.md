@@ -134,7 +134,7 @@ To build a `.deb` locally run `cpack -G DEB` inside the build directory (Linux o
 
 - **Serial ports** are named `/dev/cu.usbserial-XXXXXXXX` (FTDI), `/dev/cu.SLAB_USBtoUART` (Silicon Labs) or `/dev/cu.usbmodemXXXX` (CDC), not `/dev/ttyUSB0`. Run `ls /dev/cu.*` to list them, and always use the `cu.` name rather than the `tty.` one, which blocks waiting for carrier detect. Wherever these pages say `/dev/ttyUSB0`, read your adapter's `cu.` name.
 - **Microphone permission**: macOS gates audio input. The first time gtty opens the sound card, macOS asks for permission: for gtty itself when it is installed from the `.dmg`, or for the application that launched it (your terminal) when it is run from a build tree. If the prompt was dismissed, re-enable it under System Settings → Privacy & Security → Microphone. Without it the device opens but delivers silence and the waterfall stays empty.
-- **True FSK** over a UART needs a driver that accepts the 45 baud RTTY rate. FTDI adapters do; some CP210x and CDC-ACM drivers do not, and gtty reports the error when the port is opened. FSK via DTR/RTS and AFSK work either way. See [Transmitting](transmitting.md).
+- **True FSK** over a UART needs a driver that accepts the 45 baud RTTY rate. Some CP210x and CDC-ACM drivers do not, and gtty reports the error when the port is opened. An FTDI driver takes the rate, but the chip cannot send five data bits: use FSK via DTR/RTS with it. FSK via DTR/RTS and AFSK work with any adapter. See [Transmitting](transmitting.md).
 
 The configuration and data paths below are the same as on Linux.
 

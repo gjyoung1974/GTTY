@@ -3,8 +3,9 @@
 // True-FSK keying of the rig's FSK input through a serial port:
 //   Uart  - the UART itself sends 5N2 at the RTTY baud rate on TXD (custom
 //           baud via termios2 BOTHER on Linux, the IOSSIOSPEED ioctl on macOS;
-//           works with FTDI/CP210x/PL2303 and native ports on Linux, and with
-//           drivers that accept the rate on macOS). Lowest jitter.
+//           works with CP210x/PL2303 and native ports on Linux, and with
+//           drivers that accept the rate on macOS). Lowest jitter. An FTDI chip
+//           cannot send five data bits: on Linux open() refuses it.
 //   Dtr / Rts - bit-banged handshake line with a timed thread.
 #pragma once
 #include <atomic>
@@ -33,6 +34,11 @@ class FskKeyer {
   bool open(const std::string& device, Method m, const RttyParams& p, bool invert, std::string& err);
   void close();
   bool isOpen() const { return fd_ >= 0; }
+  // The kernel driver behind a port, and whether its UART cannot send five data bits at
+  // these rates (FTDI, known on Linux): open() refuses the UART method there.
+  static std::string portDriver(const std::string& device, const std::string& sysfs = sysfsRoot());
+  static std::string& sysfsRoot();         // "/sys"; a test puts a tree of its own here
+  static bool uartCannotSendBaudot(const std::string& driver);
   void setParams(const RttyParams& p);
 
   // Keying session: while active and the queue is empty, LTRS diddles are sent
