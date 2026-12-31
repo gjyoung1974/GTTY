@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 gtty contributors
-// libcodec2 FSK engine loopback (skipped when not built with libcodec2).
+// The codec2 FSK engine (the modem in src/core/modem/horus_fsk), in loopback.
 #include <algorithm>
 #include <cmath>
 #include <cstdio>

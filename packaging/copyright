@@ -12,7 +12,7 @@ Comment:
  messages follow the formats WSJT-X and N1MM Logger+ document.
  .
  The libraries gtty links to (GTK, libadwaita, Hamlib, FFTW, PortAudio,
- libsamplerate, libsndfile, SQLite, libcurl, codec2 and others) are not part
+ libsamplerate, libsndfile, SQLite, libcurl and others) are not part
  of this source. The AppImage, the macOS application and the Windows packages
  bundle them, each with its own licence beside it.
 
@@ -22,6 +22,17 @@ Copyright: 2026 Gordon Young
            2026 Stephane Montpetit
            2026 zcsahok
 License: GPL-3.0+
+
+Files: src/core/modem/horus_fsk/*
+Copyright: 2016-2020 David Rowe
+           2016 Brady O'Brien
+           2003-2010 Mark Borgerding
+License: LGPL-2.1 and BSD-3-clause
+Comment:
+ The FSK modem of codec2 1.x, from horusdemodlib
+ (https://github.com/projecthorus/horusdemodlib), with the changes its
+ README.md lists. kiss_fft is Mark Borgerding's, under the BSD licence in
+ its files; the rest is under the LGPL 2.1, whose text is in LICENSE there.
 
 Files: data/io.github.gtty.metainfo.xml.in
 Copyright: 2026 Gordon Young
@@ -54,3 +65,41 @@ License: GPL-3.0+
  .
  On Debian systems, the complete text of the GNU General Public License
  version 3 can be found in "/usr/share/common-licenses/GPL-3".
+
+License: LGPL-2.1
+ This program is free software; you can redistribute it and/or modify it
+ under the terms of the GNU Lesser General Public License version 2.1, as
+ published by the Free Software Foundation.
+ .
+ This program is distributed in the hope that it will be useful, but WITHOUT
+ ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or
+ FITNESS FOR A PARTICULAR PURPOSE.  See the GNU Lesser General Public
+ License for more details.
+ .
+ On Debian systems, the complete text of the GNU Lesser General Public
+ License version 2.1 can be found in "/usr/share/common-licenses/LGPL-2.1".
+
+License: BSD-3-clause
+ Redistribution and use in source and binary forms, with or without
+ modification, are permitted provided that the following conditions are met:
+ .
+  * Redistributions of source code must retain the above copyright notice,
+    this list of conditions and the following disclaimer.
+  * Redistributions in binary form must reproduce the above copyright notice,
+    this list of conditions and the following disclaimer in the documentation
+    and/or other materials provided with the distribution.
+  * Neither the author nor the names of any contributors may be used to
+    endorse or promote products derived from this software without specific
+    prior written permission.
+ .
+ THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS"
+ AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
+ IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE
+ ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT OWNER OR CONTRIBUTORS BE
+ LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR
+ CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF
+ SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS
+ INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN
+ CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE)
+ ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE
+ POSSIBILITY OF SUCH DAMAGE.

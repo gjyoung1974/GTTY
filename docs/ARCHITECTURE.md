@@ -26,7 +26,7 @@ sound card ──PortAudio──▶ SPSC ring ──▶ Receiver thread
                                           │     ├─ 1 MatchedFilterDemod "B" (Selective preset)
                                           │     ├─ 2 CorrelatorDemod (joint-timing character correlator)
                                           │     ├─ 3 MlDemod (maximum-likelihood characters, timing kept through fades)
-                                          │     └─ 4 Codec2Demod (libcodec2 FSK; optional, off by default)
+                                          │     └─ 4 Codec2Demod (codec2's FSK modem; off by default)
                                           │           │ chars per engine + CodeEvent{code, confidence, end sample}
                                           │           ▼
                                           │       Voter ──▶ "best guess" text slot (= bank.size())
@@ -606,7 +606,9 @@ yet confirmed on the air.
 
 ### Codec2Demod (src/core/modem/codec2_demod.cpp)
 
-libcodec2's FSK demodulator is synchronous, so it runs at twice the baud rate
+The FSK demodulator of codec2 1.x, which codec2 2.0.0 removed: gtty builds
+the copy in `src/core/modem/horus_fsk` (from horusdemodlib, LGPL 2.1; its
+README says what was changed) and does not link libcodec2. It is synchronous, so it runs at twice the baud rate
 (Rs = 2 × baud, Ts = 80 samples, 24 symbols per call): every RTTY element is a
 whole number of half-bit symbols and codec2's timing tracker can lock. The
 soft outputs (mark minus space magnitude per half-bit) go through a small

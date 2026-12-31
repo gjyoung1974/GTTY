@@ -75,13 +75,17 @@ target_link_libraries(gttycore PUBLIC
   PkgConfig::HAMLIB PkgConfig::PORTAUDIO PkgConfig::FFTW3F
   PkgConfig::SAMPLERATE PkgConfig::SNDFILE PkgConfig::SQLITE3
   Threads::Threads)
-if(CODEC2_FOUND)
-  target_link_libraries(gttycore PUBLIC PkgConfig::CODEC2)
-  target_compile_definitions(gttycore PRIVATE GTTY_HAVE_CODEC2=1)
-  # fsk.h includes kiss_fft.h, which the Debian package omits; see codec2_compat/.
-  set_source_files_properties(modem/codec2_demod.cpp PROPERTIES
-    INCLUDE_DIRECTORIES "${CMAKE_CURRENT_SOURCE_DIR}/modem/codec2_compat")
-endif()
+# The codec2 comparison decoder: the FSK modem that codec2 removed in 2.0.0, built from the
+# copy in modem/horus_fsk (README.md there). Third-party C: its warnings are not ours.
+add_library(gtty_horus_fsk OBJECT
+  modem/horus_fsk/fsk.c
+  modem/horus_fsk/kiss_fft.c
+  modem/horus_fsk/kiss_fftr.c)
+target_compile_definitions(gtty_horus_fsk PRIVATE GTTY_FSK_TONE_MAGNITUDES=1)
+target_compile_options(gtty_horus_fsk PRIVATE -w)
+set_target_properties(gtty_horus_fsk PROPERTIES POSITION_INDEPENDENT_CODE ON)
+target_sources(gttycore PRIVATE $<TARGET_OBJECTS:gtty_horus_fsk>)
+target_compile_definitions(gttycore PRIVATE GTTY_HAVE_CODEC2=1)
 if(ALSA_FOUND)
   target_link_libraries(gttycore PRIVATE PkgConfig::ALSA)
   target_compile_definitions(gttycore PRIVATE GTTY_HAVE_ALSA=1)

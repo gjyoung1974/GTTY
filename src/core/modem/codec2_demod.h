@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 gtty contributors
-// RTTY through libcodec2's FSK demodulator, for comparison with the in-house
+// RTTY through codec2's FSK demodulator (the copy in horus_fsk/), for comparison with the in-house
 // engines. codec2 is a synchronous modem, so it runs at twice the RTTY baud
 // rate: every RTTY element (1 start, 5 data, 1.5 stop bits) is then a whole
 // number of half-bit symbols and its symbol-timing tracker can lock. A small

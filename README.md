@@ -28,8 +28,8 @@ The modem-only view (**Ctrl+M**) is for when a contest logger drives gtty: the b
 
 - **Several RTTY decoders in parallel** on the same audio, each in its own pane: two
   MMTTY-style matched-filter decoders, a Gritty-style character correlator, a
-  maximum-likelihood decoder that keeps its timing through fades, and optionally
-  libcodec2's FSK demodulator. A **best-guess pane** decides each character by a
+  maximum-likelihood decoder that keeps its timing through fades, and codec2's
+  FSK demodulator for comparison. A **best-guess pane** decides each character by a
   confidence-weighted vote of the engines. [Decoders](docs/decoders.md)
 - **Skimmer**: every RTTY (or PSK) signal in the passband decoded at once, listed with
   callsign and frequency; click one to tune to it.
@@ -77,7 +77,7 @@ On Debian 13 or Ubuntu 24.04 and later:
 sudo apt install build-essential cmake ninja-build pkg-config \
      libgtk-4-dev libadwaita-1-dev libhamlib-dev portaudio19-dev \
      libfftw3-dev libsamplerate0-dev libsndfile1-dev libsqlite3-dev \
-     libcurl4-openssl-dev libcodec2-dev libpulse-dev libsecret-1-dev
+     libcurl4-openssl-dev libpulse-dev libsecret-1-dev
 cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
 cmake --build build
 ctest --test-dir build
@@ -85,7 +85,7 @@ ctest --test-dir build
 ```
 
 On macOS, with Homebrew: `brew install cmake ninja pkg-config gtk4 libadwaita hamlib
-portaudio fftw libsamplerate libsndfile codec2`, then the same four commands.
+portaudio fftw libsamplerate libsndfile`, then the same four commands.
 [Installation](docs/installation.md#building-from-source) says which dependencies are
 optional and how to build the `.app`.
 

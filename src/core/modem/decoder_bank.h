@@ -44,7 +44,7 @@ class DecoderBank {
 //   1 "B"          matched filter, Selective preset
 //   2 "Correlator" joint-timing character correlator
 //   3 "ML"         maximum-likelihood character decoder that keeps its timing through fades
-//   4 "codec2"     libcodec2 FSK demodulator (only when built with libcodec2; disabled by default)
+//   4 "codec2"     codec2's FSK demodulator, from the copy in horus_fsk/ (disabled by default)
 void addDefaultDecoders(DecoderBank& bank, const DemodConfig& base);
 constexpr int kSlotA = 0, kSlotB = 1, kSlotCorrelator = 2, kSlotMl = 3, kSlotCodec2 = 4;
 

@@ -244,6 +244,18 @@ ADIF. Missing:
 
 ## 5. Code health
 
+- [ ] **The codec2 engine** runs on a copy of an FSK modem that has lost its
+      home. codec2 2.0.0 (December 2026) removed the modem, Homebrew moved to
+      2.0.0 on 2026-12-31 and the macOS build broke; as a stopgap gtty now
+      builds the files from horusdemodlib in `src/core/modem/horus_fsk` (its
+      README lists the two local changes) and no longer links libcodec2.
+      Decide what the engine should be: keep the copy and follow
+      horusdemodlib, send the leak fix and the per-tone output upstream, or
+      replace it with a decoder that fails differently from the in-house
+      engines (minimodem's or fldigi's demodulator were looked at;
+      liquid-dsp's `fskdem` has no symbol timing of its own). It does not
+      vote by default, so dropping it is an option too.
+
 - [x] **Split `src/gui/main_window.cpp`** (3,429 lines). It is seven files
       of the same class by subject, the largest 1,080 lines, with
       `main_window_impl.h` as their shared private header; the table is in
