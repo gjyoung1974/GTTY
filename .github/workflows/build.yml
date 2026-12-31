@@ -44,7 +44,7 @@ jobs:
           apt-get update
           apt-get install -y --no-install-recommends build-essential cmake ninja-build pkg-config \
             git ca-certificates libgtk-4-dev libadwaita-1-dev libhamlib-dev portaudio19-dev libfftw3-dev \
-            libsamplerate0-dev libsndfile1-dev libsqlite3-dev libcurl4-openssl-dev libcodec2-dev libpulse-dev libsecret-1-dev \
+            libsamplerate0-dev libsndfile1-dev libsqlite3-dev libcurl4-openssl-dev libpulse-dev libsecret-1-dev \
             xvfb xauth dbus-daemon adwaita-icon-theme libhamlib-utils python3 appstream desktop-file-utils \
             pulseaudio pulseaudio-utils libasound2-plugins gnome-keyring
       - uses: actions/checkout@v4
@@ -127,7 +127,7 @@ jobs:
           apt-get update
           apt-get install -y --no-install-recommends build-essential cmake ninja-build pkg-config \
             git ca-certificates libgtk-4-dev libadwaita-1-dev libhamlib-dev portaudio19-dev libfftw3-dev \
-            libsamplerate0-dev libsndfile1-dev libsqlite3-dev libcurl4-openssl-dev libcodec2-dev libpulse-dev libsecret-1-dev
+            libsamplerate0-dev libsndfile1-dev libsqlite3-dev libcurl4-openssl-dev libpulse-dev libsecret-1-dev
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0   # all tags: the version is taken from git describe
@@ -183,7 +183,7 @@ jobs:
           brew update || echo "::warning::brew update failed; installing from the formulae already here"
           # sqlite3 and libcurl come from the macOS SDK.
           brew install ninja pkg-config gtk4 libadwaita hamlib portaudio \
-            fftw libsamplerate libsndfile codec2
+            fftw libsamplerate libsndfile
       - name: Toolchain diagnostics
         run: |
           pkg-config --modversion gtk4 libadwaita-1 hamlib portaudio-2.0 fftw3f samplerate sndfile sqlite3
@@ -227,7 +227,7 @@ jobs:
           apt-get update
           apt-get install -y --no-install-recommends build-essential cmake ninja-build pkg-config file \
             dpkg-dev libgtk-4-dev libadwaita-1-dev libhamlib-dev portaudio19-dev libfftw3-dev \
-            libsamplerate0-dev libsndfile1-dev libsqlite3-dev libcurl4-openssl-dev libcodec2-dev libpulse-dev libsecret-1-dev
+            libsamplerate0-dev libsndfile1-dev libsqlite3-dev libcurl4-openssl-dev libpulse-dev libsecret-1-dev
       - name: Configure and build
         run: |
           cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DGTTY_BUILD_TESTS=OFF -DCMAKE_INSTALL_PREFIX=/usr
@@ -275,7 +275,7 @@ jobs:
   #             apt-get update
   #             apt-get install -y --no-install-recommends build-essential cmake ninja-build pkg-config file git \
   #               dpkg-dev libgtk-4-dev libadwaita-1-dev libhamlib-dev portaudio19-dev libfftw3-dev \
-  #               libsamplerate0-dev libsndfile1-dev libsqlite3-dev libcurl4-openssl-dev libcodec2-dev libpulse-dev libsecret-1-dev
+  #               libsamplerate0-dev libsndfile1-dev libsqlite3-dev libcurl4-openssl-dev libpulse-dev libsecret-1-dev
   #             cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=/usr
   #             cmake --build build
   #             file build/src/cli/gtty-cli | grep -q "RISC-V"
@@ -312,7 +312,7 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends build-essential cmake ninja-build pkg-config \
             libgtk-4-dev libadwaita-1-dev portaudio19-dev libfftw3-dev libsamplerate0-dev \
-            libsndfile1-dev libsqlite3-dev libcurl4-openssl-dev libcodec2-dev libpulse-dev libsecret-1-dev libusb-1.0-0-dev curl file libgdk-pixbuf2.0-dev \
+            libsndfile1-dev libsqlite3-dev libcurl4-openssl-dev libpulse-dev libsecret-1-dev libusb-1.0-0-dev curl file libgdk-pixbuf2.0-dev \
             libglib2.0-dev-bin librsvg2-common adwaita-icon-theme
       - name: Install optional runtime extras for bundling
         run: |
@@ -389,7 +389,7 @@ jobs:
   #             apt-get install -y --no-install-recommends build-essential cmake ninja-build pkg-config \
   #               ca-certificates curl file git patchelf squashfs-tools \
   #               libgtk-4-dev libadwaita-1-dev portaudio19-dev libfftw3-dev libsamplerate0-dev \
-  #               libsndfile1-dev libsqlite3-dev libcurl4-openssl-dev libcodec2-dev libpulse-dev libsecret-1-dev libusb-1.0-0-dev \
+  #               libsndfile1-dev libsqlite3-dev libcurl4-openssl-dev libpulse-dev libsecret-1-dev libusb-1.0-0-dev \
   #               libgdk-pixbuf2.0-dev libglib2.0-dev-bin librsvg2-common adwaita-icon-theme
   #             # Hamlib 4.7.2 (newer than the distro package; adds recent rigs), as in the other AppImages
   #             if [ ! -d hamlib-riscv64/usr ]; then
@@ -455,7 +455,7 @@ jobs:
           brew update || echo "::warning::brew update failed; installing from the formulae already here"
           # sqlite3 and libcurl come from the macOS SDK.
           brew install ninja pkg-config gtk4 libadwaita hamlib portaudio \
-            fftw libsamplerate libsndfile codec2 \
+            fftw libsamplerate libsndfile \
             dylibbundler librsvg adwaita-icon-theme
       - name: Configure and build
         run: |
@@ -509,7 +509,7 @@ jobs:
             mingw-w64-ucrt-x86_64-portaudio mingw-w64-ucrt-x86_64-fftw
             mingw-w64-ucrt-x86_64-libsamplerate mingw-w64-ucrt-x86_64-libsndfile
             mingw-w64-ucrt-x86_64-sqlite mingw-w64-ucrt-x86_64-curl
-            mingw-w64-ucrt-x86_64-codec2 mingw-w64-ucrt-x86_64-libusb
+            mingw-w64-ucrt-x86_64-libusb
             mingw-w64-ucrt-x86_64-adwaita-icon-theme mingw-w64-ucrt-x86_64-librsvg
             mingw-w64-ucrt-x86_64-nsis
       - name: Cache the Hamlib build (seven minutes of the job without it)
