@@ -235,10 +235,17 @@ void WinKeyer::loop() {
   };
   auto get = [&] {
     if (failed_.load()) return false;
-    pollfd gone{fd_, 0, 0};
-    bool hungUp = ::poll(&gone, 1, 0) > 0 && (gone.revents & (POLLERR | POLLHUP | POLLNVAL));
+    pollfd gone{fd_, POLLIN, 0};
+    const bool polled = ::poll(&gone, 1, 0) > 0;
+    bool hungUp = polled && (gone.revents & (POLLERR | POLLHUP | POLLNVAL));
+    const size_t had = rx.size();
+    if (!hungUp && readSome(fd_, rx)) {
+      // Said to be readable and nothing to read is the end of the file: how macOS tells
+      // that the other end of a pseudo-terminal has gone, where Linux hangs up.
+      if (!(polled && (gone.revents & POLLIN) && rx.size() == had)) return true;
+      hungUp = true;
+    }
     if (hungUp) errno = EIO;
-    if (!hungUp && readSome(fd_, rx)) return true;
     fail("reading from " + device_ + " failed: " + std::strerror(errno));
     return false;
   };
