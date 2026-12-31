@@ -2,8 +2,10 @@
 // Copyright (C) 2026 gtty contributors
 #include "core/transmitter.h"
 #include "core/rig/tinyfsk_keyer.h"
+#include "core/rig/winkeyer.h"
 
 #include <algorithm>
+#include <cmath>
 #include <cstring>
 #include <thread>
 
@@ -27,6 +29,7 @@ Transmitter::Transmitter(AudioEngine* engine, RigControl* rig, EventQueue* event
 Transmitter::~Transmitter() {
   abortTx();
   tinyfsk_.reset();   // closing it ends what the adapter may still be sending
+  winkeyer_.reset();
   if (cwThread_.joinable()) cwThread_.join();
   // The rig thread ends when it has done what is queued: PTT off still reaches the rig.
   { std::lock_guard<std::mutex> lk(rigMu_); rigQuit_ = true; }
@@ -35,7 +38,8 @@ Transmitter::~Transmitter() {
 }
 
 bool Transmitter::monitorActive() const {
-  return method() != TxConfig::Method::Afsk && cfg_.monitorLevel > 0.f && engine_ && engine_->outputOpen();
+  // The monitor is an AFSK copy of RTTY: in CW the rig has its own sidetone.
+  return !isCw(mode_) && method() != TxConfig::Method::Afsk && cfg_.monitorLevel > 0.f && engine_ && engine_->outputOpen();
 }
 
 bool Transmitter::keyedCwId() const { return method() != TxConfig::Method::Afsk; }
@@ -50,6 +54,8 @@ bool Transmitter::configure(const TxConfig& cfg, const RttyParams& params, std::
   psk_.setAmplitude(cfg_.pskLevel);
   olivia_.setAmplitude(cfg_.pskLevel);
   olivia_.setEdgeTones(cfg_.oliviaEdgeTones);
+  cwMod_.setAmplitude(cfg_.pskLevel);
+  cwMod_.setWpm(cfg_.cwWpm);
   encoder_.setVariant(params_.variant);
   encoder_.setUnshiftOnSpace(params_.unshiftOnSpace);
   echoDecoder_.setVariant(params_.variant);
@@ -74,6 +80,23 @@ bool Transmitter::configure(const TxConfig& cfg, const RttyParams& params, std::
     warnUnsupportedTinyFskBaud(events_, params_.baud);
   } else {
     tinyfsk_.reset();
+  }
+  // The WinKeyer stays open over a change of other settings: opening it takes a moment. A
+  // keyer that is not there does not stop RTTY from being configured: CW says so when keyed.
+  if (cfg_.cwMethod == TxConfig::CwMethod::WinKeyer && !cfg_.cwKeyerDevice.empty()) {
+    if (!(winkeyer_ && winkeyer_->isOpen() && !winkeyer_->failed() && winkeyer_->device() == cfg_.cwKeyerDevice)) {
+      winkeyer_ = std::make_unique<WinKeyer>();
+      winkeyer_->onCharsSent = [this](const std::string& s) {
+        if (events_) events_->push(TxEchoEvent{s});
+      };
+      std::string werr;
+      if (!winkeyer_->open(cfg_.cwKeyerDevice, werr)) {
+        winkeyer_.reset();
+        if (events_) events_->push(MessageEvent{"WinKeyer: " + werr, true});
+      }
+    }
+  } else {
+    winkeyer_.reset();
   }
   using M = TxConfig::Method;
   if (cfg_.method == M::FskUart || cfg_.method == M::FskDtr || cfg_.method == M::FskRts) {
@@ -113,10 +136,20 @@ void Transmitter::setAudioReverse(bool lowerSideband) {
   olivia_.setReverse(lowerSideband);
 }
 
+void Transmitter::setCwWpm(double wpm) {
+  cfg_.cwWpm = wpm;
+  cwMod_.setWpm(wpm);
+  const int w = static_cast<int>(std::lround(wpm));
+  if (winkeyer_) winkeyer_->setSpeed(w);
+  // The rig's keyer is given its speed as a transmission starts; in one, now.
+  if (cwViaRig() && txOn_ && rig_) askRig([this, w] { if (rig_->isOpen()) rigKeyWpm_ = rig_->setKeySpeed(w) ? 0 : rig_->keySpeed(); });
+}
+
 void Transmitter::setPskCarrier(double hz) {
   pskCarrier_ = hz;
   psk_.setCarrier(hz);
   olivia_.setCarrier(hz);
+  cwMod_.setCarrier(hz);
 }
 
 void Transmitter::attachAudio() {
@@ -125,6 +158,7 @@ void Transmitter::attachAudio() {
   mod_.setSampleRate(fs);
   psk_.setSampleRate(fs);
   olivia_.setSampleRate(fs);
+  cwMod_.setSampleRate(fs);
   engine_->setTxSource(this);
 }
 
@@ -132,7 +166,10 @@ size_t Transmitter::pending() const {
   if (audio()) return textMod().pending() + (textMod().sendingChar() ? 1 : 0);
   switch (method()) {
     case TxConfig::Method::Afsk: return mod_.pending() + (mod_.busy() ? 1 : 0);
-    case TxConfig::Method::CatText: { std::lock_guard<std::mutex> lk(catMu_); return catPending_.size(); }
+    case TxConfig::Method::CatText: {
+      std::lock_guard<std::mutex> lk(catMu_);
+      return catPending_.size() + (cwViaWinKeyer() && winkeyer_ ? winkeyer_->pending() : 0);
+    }
     case TxConfig::Method::TinyFsk: return tinyfsk_ ? tinyfsk_->pending() : 0;
     default: return keyer_.pending() + (keyer_.busy() ? 1 : 0);
   }
@@ -157,10 +194,29 @@ std::string Transmitter::wrapLines(const std::string& text) {
 }
 
 void Transmitter::sendText(const std::string& typed) {
-  if (!canTransmit(mode_)) return;   // not kept for the next mode either
   lastTxActivity_ = std::chrono::steady_clock::now();
+  if (cwViaWinKeyer()) {
+    // Queued only while keyed: the keyer sends what it is given as it gets it.
+    const std::string text = winKeyerText(typed);
+    if (txOn_ && winkeyer_ && !text.empty() && winkeyer_->sendText(text)) sentText_ = true;
+    else if (!txOn_) { std::lock_guard<std::mutex> lk(catMu_); catPending_ += text; }
+    return;
+  }
+  if (cwViaRig()) {
+    // The rig's keyer is given what has a code, in capitals, and a line end as a word gap.
+    std::lock_guard<std::mutex> lk(catMu_);
+    for (char c : typed) {
+      if (c == '\r') continue;
+      if (c == '\n' || c == '\t') c = ' ';
+      if (c != ' ' && !morseCode(c)) continue;
+      catPending_.push_back(static_cast<char>(toupper(static_cast<unsigned char>(c))));
+      sentText_ = true;
+    }
+    return;
+  }
   if (audio()) {
-    // Varicode and Olivia carry ASCII as typed. A line end goes out as CR LF, as fldigi sends it.
+    // Varicode and Olivia carry ASCII as typed. A line end goes out as CR LF, as fldigi sends
+    // it; the CW modulator makes a word gap of it.
     for (unsigned char c : typed) {
       if (c == '\r') continue;
       if (c == '\n') textMod().queueChar('\r');
@@ -246,12 +302,16 @@ void Transmitter::waitForRig() {
 // transmission is ahead of this in the queue, so its PTT off reaches the rig first.
 void Transmitter::keyRig() {
   auto k = std::make_shared<Keying>();
-  askRig([this, k, txMode = activeTxMode_, keys = keysPtt()] {
+  const int keyWpm = cwViaRig() ? static_cast<int>(std::lround(cfg_.cwWpm)) : 0;
+  askRig([this, k, txMode = activeTxMode_, keys = keysPtt(), keyWpm] {
     savedMode_.clear();
     if (rig_->isOpen() && !txMode.empty()) {
       savedMode_ = rig_->state().mode;
       if (savedMode_ != txMode) rig_->setMode(txMode);
     }
+    // The rig's keyer at our speed, which the pacing of the text counts on. A rig that
+    // does not take it is asked for its own.
+    if (keyWpm > 0 && rig_->isOpen()) rigKeyWpm_ = rig_->setKeySpeed(keyWpm) ? 0 : rig_->keySpeed();
     if (onPtt) onPtt(true);
     if (events_) events_->push(PttEvent{true});
     if (keys) {
@@ -297,14 +357,35 @@ bool Transmitter::tinyFskReady() {
   return !why;
 }
 
-bool Transmitter::receiveOnly() const {
-  if (canTransmit(mode_)) return false;
-  if (events_) events_->push(MessageEvent{std::string(modemModeName(mode_)) + " is received only: gtty does not send it", true});
-  return true;
+void Transmitter::stopKeyerText() {
+  if (cwViaWinKeyer()) { if (winkeyer_) winkeyer_->clear(); }
+  else if (method() == TxConfig::Method::CatText && rig_) rig_->stopText();
+}
+
+bool Transmitter::cwReady() {
+  if (cwViaWinKeyer()) {
+    const char* why = cfg_.cwKeyerDevice.empty() ? "WinKeyer: no serial port is set for it (Preferences → Transmit → CW)"
+                    : !winkeyer_ ? "WinKeyer: the keyer's port is not open; apply Preferences → Transmit to open it again"
+                    : winkeyer_->failed() ? "WinKeyer: the keyer does not answer; apply Preferences → Transmit to open it again"
+                    : !winkeyer_->ready() ? "WinKeyer: the keyer is still starting; try again in a moment"
+                    : nullptr;
+    if (why && events_) {
+      std::string e = winkeyer_ ? winkeyer_->takeError() : std::string();
+      events_->push(MessageEvent{e.empty() ? why : e + ". Apply Preferences → Transmit to open it again", true});
+    }
+    return !why;
+  }
+  if (!cwViaRig() || (rig_ && rig_->isOpen())) return true;
+  if (events_) events_->push(MessageEvent{"CW: the rig's keyer needs the rig connected (Preferences → Rig). Without one, send CW as an audio tone (Preferences → Transmit)", true});
+  return false;
+}
+
+double Transmitter::cwSpeed() const {
+  const int rigs = rigKeyWpm_.load();
+  return rigs > 0 ? rigs : cfg_.cwWpm;
 }
 
 void Transmitter::startTx() {
-  if (receiveOnly()) return;
   if (tuning_) abortTx();
   if (txOn_) {
     stopping_ = false;
@@ -315,6 +396,11 @@ void Transmitter::startTx() {
   // Keying the rig with an adapter that cannot send would put out a bare carrier.
   if (!tinyFskReady()) {
     if (tinyfsk_) tinyfsk_->clearQueue();
+    return;
+  }
+  if (!cwReady()) {
+    std::lock_guard<std::mutex> lk(catMu_);
+    catPending_.clear();   // not kept for when there is a rig
     return;
   }
   stopping_ = false;
@@ -330,6 +416,16 @@ void Transmitter::startTx() {
   lastTxActivity_ = txStart_;
   // The adapter keys its own PTT line, if that is what keys the rig, and waits 150 ms.
   if (method() == TxConfig::Method::TinyFsk) tinyfsk_->start();
+  if (cwViaRig()) {
+    std::lock_guard<std::mutex> lk(catMu_);
+    catBusyUntil_ = {};
+  }
+  if (cwViaWinKeyer()) {
+    winkeyer_->setSpeed(static_cast<int>(std::lround(cfg_.cwWpm)));
+    std::string typed;   // before the transmission was started
+    { std::lock_guard<std::mutex> lk(catMu_); typed.swap(catPending_); }
+    if (!typed.empty() && winkeyer_->sendText(typed)) sentText_ = true;
+  }
   if (audio()) {
     psk_.setPreamble(cfg_.pskPreamble);
     textMod().setCarrier(pskCarrier_);
@@ -353,10 +449,13 @@ void Transmitter::startTx() {
 }
 
 bool Transmitter::startTune() {
-  if (receiveOnly()) return false;
+  if (cwViaRig()) {   // the keyer takes text, and has no steady carrier to give
+    if (events_) events_->push(MessageEvent{"Tune: not available with the rig's CW keyer; use the rig's own tune", true});
+    return false;
+  }
   if (txOn_ && !tuning_) return false;
   if (tuning_) return true;
-  if (!tinyFskReady()) return false;
+  if (!tinyFskReady() || !cwReady()) return false;
   stopping_ = false;
   sentText_ = false;
   cwRequested_ = false;
@@ -379,6 +478,10 @@ bool Transmitter::startTune() {
     textMod().setIdleMode(TextModulator::Idle::Carrier);
     textMod().restart();
   }
+  if (cwViaWinKeyer()) {
+    winkeyer_->clear();
+    winkeyer_->tune(true);
+  }
   if (method() == TxConfig::Method::Afsk || monitorActive()) attachAudio();
   if (method() != TxConfig::Method::Afsk && method() != TxConfig::Method::CatText && method() != TxConfig::Method::TinyFsk) keyer_.start();
   tuning_ = true;
@@ -387,14 +490,15 @@ bool Transmitter::startTune() {
 }
 
 // The CW ID of the keyed methods is the rig's PTT switched on and off. When the adapter
-// keys PTT there is nothing to switch: it has no command for PTT alone.
+// keys PTT there is nothing to switch: it has no command for PTT alone. In CW the
+// station's call is in the text.
 bool Transmitter::cwIdPossible() const {
-  return !(method() == TxConfig::Method::TinyFsk && cfg_.tinyfskPtt);
+  return !isCw(mode_) && !(method() == TxConfig::Method::TinyFsk && cfg_.tinyfskPtt);
 }
 
 void Transmitter::sendCwId() {
   if (cfg_.cwIdText.empty()) return;
-  if (receiveOnly()) return;
+  if (isCw(mode_)) return;
   if (!cwIdPossible()) {
     if (events_) events_->push(MessageEvent{"CW ID: not available with TinyFSK hardware PTT", true});
     return;
@@ -440,6 +544,7 @@ void Transmitter::finishTx() {
     tinyfsk_->stop();
     tinyfsk_->clearQueue();
   }
+  if (winkeyer_ && tuning_) winkeyer_->tune(false);
   if (engine_) engine_->setTxSource(nullptr);
   // What had started is echoed now, not with the next transmission's text. (TinyFSK: the
   // adapter has reported what it sent, and the monitor's copy is not echoed as well.)
@@ -453,6 +558,8 @@ void Transmitter::finishTx() {
   psk_.setIdleMode(TextModulator::Idle::Silence);
   olivia_.clearQueue();
   olivia_.setIdleMode(TextModulator::Idle::Silence);
+  cwMod_.clearQueue();
+  cwMod_.setIdleMode(TextModulator::Idle::Silence);
   keyer_.clearQueue();
   keyer_.stop();
   keyer_.setDiddle(cfg_.diddle);
@@ -489,10 +596,11 @@ void Transmitter::cancelPending() {
   if (!txOn_ || tuning_) return;
   psk_.clearQueue();
   olivia_.clearQueue();
+  cwMod_.clearQueue();
   mod_.clearQueue();
   keyer_.clearQueue();
-  { std::lock_guard<std::mutex> lk(catMu_); catPending_.clear(); }
-  if (method() == TxConfig::Method::CatText && rig_) rig_->stopText();
+  { std::lock_guard<std::mutex> lk(catMu_); catPending_.clear(); if (cwViaRig()) catBusyUntil_ = {}; }
+  stopKeyerText();
   // The adapter drops what it has buffered only by ending the transmission.
   if (method() == TxConfig::Method::TinyFsk && tinyfsk_) tinyfsk_->cancel();
 }
@@ -504,9 +612,10 @@ void Transmitter::abortTx() {
   mod_.clearQueue();
   psk_.clearQueue();
   olivia_.clearQueue();
+  cwMod_.clearQueue();
   keyer_.clearQueue();
   { std::lock_guard<std::mutex> lk(catMu_); catPending_.clear(); }
-  if (method() == TxConfig::Method::CatText && rig_) rig_->stopText();
+  stopKeyerText();
   if (tinyfsk_) tinyfsk_->abort();
   finishTx();
 }
@@ -518,6 +627,11 @@ void Transmitter::tick() {
     std::string e = tinyfsk_->takeError();
     if (!e.empty() && events_) events_->push(MessageEvent{e, true});
     if (tinyfsk_->failed()) { abortTx(); return; }
+  }
+  if (cwViaWinKeyer() && winkeyer_) {
+    std::string e = winkeyer_->takeError();
+    if (!e.empty() && events_) events_->push(MessageEvent{e, true});
+    if (winkeyer_->failed()) { abortTx(); return; }
   }
   if (tuning_) {
     if (cfg_.tuneTimeoutSec > 0 && now - txStart_ > std::chrono::seconds(cfg_.tuneTimeoutSec)) abortTx();
@@ -557,8 +671,12 @@ void Transmitter::tick() {
         }
         break;
       case TxConfig::Method::CatText: {
+        // The WinKeyer says when it has sent what it was given.
+        if (cwViaWinKeyer()) { done = !winkeyer_ || (winkeyer_->pending() == 0 && !winkeyer_->busy()); break; }
         std::lock_guard<std::mutex> lk(catMu_);
-        done = catPending_.empty() && now >= catBusyUntil_;
+        // CW: the rig's keyer started on the text when the command reached it, not when it
+        // was sent, so PTT stays a little longer than the count says.
+        done = catPending_.empty() && now >= catBusyUntil_ + std::chrono::milliseconds(cwViaRig() ? 300 : 0);
         break;
       }
       case TxConfig::Method::TinyFsk: {
@@ -586,7 +704,23 @@ void Transmitter::tick() {
 void Transmitter::pumpCatText() {
   std::lock_guard<std::mutex> lk(catMu_);
   auto now = std::chrono::steady_clock::now();
-  if (catPending_.empty() || now < catBusyUntil_ || !rig_ || !rig_->isOpen()) return;
+  if (cwViaWinKeyer() || catPending_.empty() || !rig_ || !rig_->isOpen()) return;
+  if (cwViaRig()) {
+    // The keyer's buffer is kept about a second ahead, so that it does not run dry between
+    // commands, and catBusyUntil_ is when it will have sent everything given to it.
+    if (now < catBusyUntil_ - std::chrono::seconds(1)) return;
+    std::string chunk = catPending_.substr(0, 24);
+    catPending_.erase(0, chunk.size());
+    if (rig_->sendText(chunk)) {
+      if (events_) events_->push(TxEchoEvent{chunk});
+      catBusyUntil_ = std::max(now, catBusyUntil_) +
+                      std::chrono::duration_cast<std::chrono::steady_clock::duration>(std::chrono::duration<double>(morseSeconds(chunk, cwSpeed())));
+    } else if (events_) {
+      events_->push(MessageEvent{"CW: the rig did not take the text: " + rig_->state().error, true});
+    }
+    return;
+  }
+  if (now < catBusyUntil_) return;
   // Kenwood / Elecraft KY buffers accept up to 24 characters per command.
   std::string chunk = catPending_.substr(0, 24);
   catPending_.erase(0, chunk.size());

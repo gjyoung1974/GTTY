@@ -3,7 +3,8 @@
 // TX pipeline: text -> Baudot codes -> one of several keying back ends
 // (AFSK audio, FSK via UART / DTR / RTS, the rig's own CAT text keyer, or a TinyFSK adapter),
 // with PTT sequencing through Hamlib. In PSK and Olivia the text goes out as audio
-// (Varicode on a carrier, or Olivia's tones), whatever keying method RTTY uses.
+// (Varicode on a carrier, or Olivia's tones), whatever keying method RTTY uses. CW goes
+// out through the rig's own keyer over CAT, through a K1EL WinKeyer, or as a keyed audio tone.
 #pragma once
 #include <functional>
 #include <atomic>
@@ -30,6 +31,7 @@
 namespace gtty {
 
 class TinyFskKeyer;
+class WinKeyer;
 
 struct TxConfig {
   enum class Method { Afsk, FskUart, FskDtr, FskRts, CatText, TinyFsk };
@@ -66,6 +68,14 @@ struct TxConfig {
   std::string cwIdText;       // usually the station callsign
   double cwIdWpm = 20;
   double cwIdToneHz = 0;
+  // The CW mode. Rig: the text goes to the rig's keyer over CAT (Hamlib send_morse), with
+  // the rig in CW. Audio: a keyed tone at the cursor's pitch, for a rig on a sideband.
+  // WinKeyer: the text goes to a K1EL WinKeyer on a serial port, which keys the rig's key line.
+  enum class CwMethod { Rig, Audio, WinKeyer };
+  CwMethod cwMethod = CwMethod::Rig;
+  std::string cwKeyerDevice;  // the WinKeyer's serial port
+  double cwWpm = 20;          // sending speed; with the rig's keyer, set on the rig as each transmission starts
+  std::string cwTxMode;       // rig mode to select on TX start in CW (empty = leave)
   int tuneTimeoutSec = 10;    // Tune (steady mark) switches off by itself after this
 };
 
@@ -85,6 +95,8 @@ class Transmitter : private TxSource {
   // Any of the modes. A transmission in progress is aborted.
   void setMode(ModemMode m);
   ModemMode mode() const { return mode_; }
+  // The CW sending speed, without configuring anew: from the next character on, also while sending.
+  void setCwWpm(double wpm);
   void setPskCarrier(double hz);   // audio frequency of the PSK carrier, or of the middle of Olivia's band
   // The transmitter is on the lower sideband: Olivia's tones and QPSK's quarter turns go
   // out the other way round. Takes effect with the next transmission.
@@ -104,7 +116,8 @@ class Transmitter : private TxSource {
   size_t pending() const;
 
   // Tune: key the transmitter with a steady mark (no diddle, no text) until
-  // stopTx()/abortTx() or the time-out. Returns false while transmitting text.
+  // stopTx()/abortTx() or the time-out. Returns false while transmitting text, and in CW
+  // through the rig's keyer, which has no steady carrier to give (a WinKeyer holds its key down).
   bool startTune();
   bool tuning() const { return tuning_.load(); }
   // Send the CW identifier: appended to the current transmission, or sent as
@@ -132,16 +145,23 @@ class Transmitter : private TxSource {
   void pumpCatText();
   bool keyedCwId() const;        // CW ID goes out by keying PTT (non-AFSK methods)
   bool cwIdPossible() const;
-  bool receiveOnly() const;      // the mode is one gtty does not send (CW): a message says so
+  bool cwReady();                // CW through a keyer has the keyer to send it, or a message says why not
+  bool cwViaRig() const { return isCw(mode_) && cfg_.cwMethod == TxConfig::CwMethod::Rig; }
+  bool cwViaWinKeyer() const { return isCw(mode_) && cfg_.cwMethod == TxConfig::CwMethod::WinKeyer; }
+  bool cwKeyer() const { return cwViaRig() || cwViaWinKeyer(); }   // a keyer makes the code, not gtty
+  void stopKeyerText();          // the keyer of the CAT text path drops what it has been given
+  double cwSpeed() const;        // the speed the rig's keyer is sending at
   bool tinyFskReady();           // the TinyFSK adapter can send, or a message says why not
   bool psk() const { return isPsk(mode_); }
-  bool audio() const { return isAudioMode(mode_); }   // PSK or Olivia (and CW, in which nothing is sent)
+  // The text goes out as audio from a text modulator: PSK, Olivia, and CW as a keyed tone.
+  bool audio() const { return isAudioMode(mode_) && !cwKeyer(); }
   // The modulator of the audio mode in use.
-  TextModulator& textMod() { return isOlivia(mode_) ? static_cast<TextModulator&>(olivia_) : psk_; }
-  const TextModulator& textMod() const { return isOlivia(mode_) ? static_cast<const TextModulator&>(olivia_) : psk_; }
-  // The keying method in use: PSK and Olivia are audio whatever RTTY is keyed with.
-  TxConfig::Method method() const { return audio() ? TxConfig::Method::Afsk : cfg_.method; }
-  const std::string& rigTxMode() const { return audio() ? cfg_.pskTxMode : cfg_.txMode; }
+  TextModulator& textMod() { return isCw(mode_) ? static_cast<TextModulator&>(cwMod_) : isOlivia(mode_) ? static_cast<TextModulator&>(olivia_) : psk_; }
+  const TextModulator& textMod() const { return const_cast<Transmitter*>(this)->textMod(); }
+  // The keying method in use: PSK and Olivia are audio whatever RTTY is keyed with, and CW
+  // is audio or a keyer's (the rig's, a WinKeyer), which takes its text as the CAT text method's does.
+  TxConfig::Method method() const { return audio() ? TxConfig::Method::Afsk : cwKeyer() ? TxConfig::Method::CatText : cfg_.method; }
+  const std::string& rigTxMode() const { return isCw(mode_) ? cfg_.cwTxMode : audio() ? cfg_.pskTxMode : cfg_.txMode; }
   void attachAudio();            // make this the sound card's TX source at its sample rate
   void beginCwId();
   void finishTx();               // idle; PTT off and the rig's mode are left with the rig thread
@@ -155,11 +175,14 @@ class Transmitter : private TxSource {
   ModemMode mode_ = ModemMode::Rtty;
   PskModulator psk_;
   OliviaModulator olivia_;
+  CwModulator cwMod_;
+  std::atomic<int> rigKeyWpm_{0};         // the rig keyer's own speed, when it would not take ours
   double pskCarrier_ = 1500.0;
   std::string activeTxMode_;              // the rig mode this transmission selected, to undo it
   CwTone cw_;
   FskKeyer keyer_;
   std::unique_ptr<TinyFskKeyer> tinyfsk_;   // the TinyFSK method's adapter, while its port is open
+  std::unique_ptr<WinKeyer> winkeyer_;      // CW's WinKeyer, while its port is open
   std::string wrapLines(const std::string& text);
   int txColumn_ = 0;   // characters sent on the line so far, for wrapColumn
   BaudotEncoder encoder_;

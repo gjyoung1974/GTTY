@@ -125,7 +125,7 @@ The controls sit in one row when the window is wide enough and wrap onto further
 | **Tune** | Key a steady mark tone to set the drive level; switches off after the configured time-out |
 | **Abort** | Drop PTT immediately and discard unsent text (**Esc**) |
 | **Clear text** | Clear the receive and transmit panes (**Ctrl+K**) |
-| **Mode** | **RTTY**, **CW** (receive only: see [CW](tuning.md#cw)), **PSK31**, **PSK63**, **QPSK31**, **QPSK63**, or one of seven **OLIVIA** and seven **CONTESTIA** modes (tones/bandwidth). The band buttons, the macros, the log and the rig mode on TX follow it: see [Tuning](tuning.md#psk31-and-psk63) and [Olivia and Contestia](tuning.md#olivia-and-contestia) |
+| **Mode** | **RTTY**, **CW** (see [CW](tuning.md#cw), with its scope and its **Speed** and **Pitch** controls under the squelch), **PSK31**, **PSK63**, **QPSK31**, **QPSK63**, or one of seven **OLIVIA** and seven **CONTESTIA** modes (tones/bandwidth). The band buttons, the macros, the log and the rig mode on TX follow it: see [Tuning](tuning.md#psk31-and-psk63) and [Olivia and Contestia](tuning.md#olivia-and-contestia) |
 | **Zoom** | Show the whole waterfall range (1×) or a half, a quarter or an eighth of it around the signal tuned in. Ctrl + scroll wheel on the waterfall does the same |
 | **Baud** | 45.45, 50, 75 or 100 baud |
 | **Shift** | 170, 200, 425, 450 or 850 Hz; the mark tone stays where it is |

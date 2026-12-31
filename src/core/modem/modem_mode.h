@@ -37,7 +37,7 @@ struct ModemInfo {
 // In the order of the Mode control.
 inline constexpr ModemInfo kModemTable[] = {
     {ModemMode::Rtty, ModemKind::Rtty, "RTTY", "RTTY", "RTTY", "", 0.0, 0, 0, 110, false},
-    // CW is received only (issue #157): the keyed tone of one station, tuned by its pitch.
+    // CW (issue #157): the keyed tone of one station, tuned by its pitch.
     {ModemMode::Cw, ModemKind::Cw, "CW", "CW", "CW", "", 0.0, 0, 0, 1, false},
     {ModemMode::Psk31, ModemKind::Psk, "PSK31", "BPSK31", "PSK", "PSK31", 31.25, 0, 0, 59, false},
     {ModemMode::Psk63, ModemKind::Psk, "PSK63", "BPSK63", "PSK", "PSK63", 62.5, 0, 0, 60, false},
@@ -80,8 +80,6 @@ inline bool isCw(ModemMode m) { return modemInfo(m).kind == ModemKind::Cw; }
 // middle of the signal, and so is CW, by its pitch; RTTY has its mark and space, and may
 // be keyed.
 inline bool isAudioMode(ModemMode m) { return modemInfo(m).kind != ModemKind::Rtty; }
-// gtty decodes CW and does not send it: no text, no Tune, no CW ID in that mode.
-inline bool canTransmit(ModemMode m) { return !isCw(m); }
 // The band the CW decoder marks on the waterfall: a station within it is read with AFC on
 // (CwConfig::afcRangeHz either side of the tone).
 inline constexpr double kCwWidthHz = 100.0;

@@ -83,10 +83,15 @@ class MainWindow {
   // The mode in use is PSK; is PSK or Olivia, the modes sent as audio and tuned by one
   // frequency (settings_.pskCarrierHz: the PSK carrier, the middle of Olivia's band).
   // CW is one of them as far as tuning goes (its frequency is settings_.cwToneHz, the
-  // pitch of the station read), and is not sent.
+  // pitch of the station read), and is sent as audio or by a keyer.
   bool psk() const { return isPsk(settings_.rxMode); }
   bool audioMode() const { return isAudioMode(settings_.rxMode); }
   bool cw() const { return isCw(settings_.rxMode); }
+  bool cwViaRig() const { return cw() && settings_.tx.cwMethod == TxConfig::CwMethod::Rig; }
+  bool cwKeyer() const { return cw() && settings_.tx.cwMethod != TxConfig::CwMethod::Audio; }   // the rig's, or a WinKeyer
+  bool sendsAudio() const { return audioMode() && !cwKeyer(); }   // the text goes out from the sound device
+  // The rig mode set for the transmission of the audio mode in use ("" = the rig is left as it is).
+  const std::string& audioTxMode() const { return cw() ? settings_.tx.cwTxMode : settings_.tx.pskTxMode; }
   // The audio frequency the decoder of the audio mode in use is tuned to.
   double carrierHz() const { return settings_.carrierFor(settings_.rxMode); }
   const char* modeName() const { return modemModeName(settings_.rxMode); }
@@ -101,6 +106,7 @@ class MainWindow {
   bool setModem(RxMode m);
   // The rig is in a mode PSK and Olivia cannot be sent in (its FSK RTTY, CW) and nothing changes that on TX.
   bool rigModeWrongForPsk() const;
+  bool rigModeWrongForKeyer() const;
   bool rigModeWrongForAfsk() const;
   // The audio is on the lower sideband, where Olivia's tones and QPSK's quarter turns are
   // the other way round: as the rig receives, and as it will transmit.
@@ -111,6 +117,7 @@ class MainWindow {
   std::string warnText_;
   bool keyingWarned_ = false;
   bool afskModeWarned_ = false;
+  bool keyerModeWarned_ = false;
   GtkWidget* warnBox_ = nullptr;
   GtkWidget* warnLabel_ = nullptr;
   GtkWidget* imdLabel_ = nullptr;    // PSK: intermodulation distortion of an idling signal
@@ -315,6 +322,12 @@ class MainWindow {
   static void onMacroRightClick(GtkGestureClick* g, int n, double x, double y, gpointer self);
   static gboolean onShortcut(GtkWidget*, GVariant* args, gpointer self);
   static void onControlChanged(GtkWidget*, gpointer self);
+  static void onCwWpmChanged(GtkSpinButton* s, gpointer self);
+  static void onCwPitchChanged(GtkSpinButton* s, gpointer self);
+  void syncCwControls();
+  // CW: bring the strongest station near the cursor onto the pitch. With a rig the dial
+  // moves and the pitch stays; without one the cursor goes to the station.
+  void zeroBeat();
   static void onControlNotify(GObject*, GParamSpec*, gpointer self);
   static void onTonesNotify(GObject*, GParamSpec*, gpointer self);
   static void onCallChanged(GtkEditable*, gpointer self);
@@ -511,6 +524,9 @@ class MainWindow {
   bool txSentAny_ = false;     // something was sent in this transmission (arms Auto RX)
   bool rxWhenTxEmpty_ = false; // a logger sent "^r": return to receive once the TX text has gone out
   GtkWidget* squelchScale_ = nullptr;
+  GtkWidget* cwRow_ = nullptr;        // CW's own controls under the squelch: shown in CW
+  GtkWidget* cwWpmSpin_ = nullptr;
+  GtkWidget* cwPitchSpin_ = nullptr;
   GtkWidget* modemDrop_ = nullptr;       // RTTY, PSK31, PSK63, Olivia ...
   GtkWidget* rttyControls_ = nullptr;    // Baud, Shift and Tones: hidden in PSK and Olivia
   GtkWidget* voteTitle_ = nullptr;       // header of the primary receive pane

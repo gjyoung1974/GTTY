@@ -66,6 +66,7 @@ if(WIN32)
     rig/serial_win.cpp
     rig/fsk_keyer_win.cpp
     rig/tinyfsk_keyer_win.cpp
+    rig/winkeyer_win.cpp
     rig/serial_ptt_win.cpp
     rig/rig_decode_port_win.cpp
     rig/serial_ports_win.cpp
@@ -75,6 +76,7 @@ else()
   target_sources(gttycore PRIVATE
     rig/fsk_keyer.cpp
     rig/tinyfsk_keyer.cpp
+    rig/winkeyer.cpp
     rig/serial_ptt.cpp
     rig/rig_decode_port.cpp
     rig/serial_ports.cpp)

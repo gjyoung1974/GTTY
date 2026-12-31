@@ -27,6 +27,8 @@ const char* morse(char c) {
 }
 }  // namespace
 
+const char* morseCode(char c) { return morse(c); }
+
 std::vector<CwElement> morseElements(const std::string& text, double wpm) {
   std::vector<CwElement> out;
   if (wpm <= 0) wpm = 20;
@@ -62,6 +64,20 @@ double cwDuration(const std::vector<CwElement>& el) {
   return t;
 }
 
+double morseSeconds(const std::string& text, double wpm) {
+  if (wpm <= 0) wpm = 20;
+  double dits = 0;
+  bool afterChar = false;
+  for (char c : text) {
+    const char* m = c == ' ' ? nullptr : morse(c);
+    if (c == ' ') { dits += afterChar ? 4 : 7; afterChar = false; }
+    if (!m) continue;
+    for (const char* p = m; *p; ++p) dits += (*p == '-' ? 3 : 1) + (p[1] ? 1 : 3);
+    afterChar = true;
+  }
+  return dits * 1.2 / wpm;
+}
+
 void CwTone::prepare(const std::vector<CwElement>& el, double fs, double toneHz, float amplitude) {
   el_ = el;
   idx_ = 0;
@@ -92,6 +108,70 @@ void CwTone::generate(float* out, size_t n) {
     if (phase_ > 2 * M_PI) phase_ -= 2 * M_PI;
     remain_ -= 1;
   }
+}
+
+bool CwModulator::queueChar(unsigned char c) {
+  if (c == '\r') return false;   // a line end comes as CR LF: the LF is the word gap
+  if (c == '\n' || c == '\t') c = ' ';
+  if (c != ' ' && !morse(static_cast<char>(c))) return false;
+  c = static_cast<unsigned char>(std::toupper(c));
+  return queue_.push(&c, 1) == 1;
+}
+
+bool CwModulator::nextChar() {
+  uint8_t c;
+  if (queue_.pop(&c, 1) != 1) return false;
+  const double dit = 1.2 / wpm_.load() * fs_.load();
+  segCount_ = segIdx_ = 0;
+  if (c == ' ') {
+    // Seven dits between words, of which the character before has sent three.
+    seg_[segCount_++] = {false, (gapOwed_ ? 4 : 7) * dit};
+    gapOwed_ = false;
+  } else {
+    const char* m = morse(static_cast<char>(c));
+    for (const char* p = m; *p && segCount_ + 2 <= 16; ++p) {
+      seg_[segCount_++] = {true, (*p == '-' ? 3 : 1) * dit};
+      seg_[segCount_++] = {false, (p[1] ? 1 : 3) * dit};
+    }
+    gapOwed_ = true;
+  }
+  remain_ = seg_[0].samples;
+  sent_.push(&c, 1);
+  return true;
+}
+
+void CwModulator::generate(float* out, size_t n) {
+  if (restart_.exchange(false)) {
+    segCount_ = segIdx_ = 0;
+    remain_ = 0;
+    gapOwed_ = false;
+    env_ = 0;
+    phase_ = 0;
+  }
+  const double fs = fs_.load();
+  const double inc = 2 * M_PI * tone_.load() / fs;
+  const float amp = amplitude_.load();
+  const float ramp = static_cast<float>(1.0 / (0.005 * fs));   // 5 ms edges
+  for (size_t i = 0; i < n; ++i) {
+    while (segIdx_ < segCount_ && remain_ <= 0) {
+      if (++segIdx_ < segCount_) remain_ += seg_[segIdx_].samples;
+    }
+    if (segIdx_ >= segCount_ && !nextChar()) {
+      segCount_ = segIdx_ = 0;
+      gapOwed_ = false;   // the pause since has been longer than any gap
+    }
+    const bool sending = segIdx_ < segCount_;
+    const bool down = sending ? seg_[segIdx_].on : idle_.load() == static_cast<int>(Idle::Carrier);
+    const float target = down ? 1.f : 0.f;
+    env_ += (target - env_) > ramp ? ramp : (target - env_) < -ramp ? -ramp : (target - env_);
+    out[i] = amp * (0.5f - 0.5f * std::cos(static_cast<float>(M_PI) * env_)) * static_cast<float>(std::sin(phase_));
+    phase_ += inc;
+    if (phase_ > 2 * M_PI) phase_ -= 2 * M_PI;
+    if (sending) remain_ -= 1;
+  }
+  const bool sending = segIdx_ < segCount_;
+  sendingChar_.store(sending);
+  busy_.store(sending || env_ > 0.f || idle_.load() == static_cast<int>(Idle::Carrier));
 }
 
 }  // namespace gtty

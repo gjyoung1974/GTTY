@@ -4,6 +4,8 @@
 #include <gtk/gtk.h>
 
 #include <cstring>
+#include <utility>
+#include <vector>
 
 #include "xyscope.h"
 #include "check.h"
@@ -106,6 +108,46 @@ int main() {
   CHECK(!detachedState(action));
   g_action_activate(action, nullptr);
   settle();
+  // CW: the keying as a strip with the newest on the right, and the pointer for the
+  // station's offset, green on the cursor and amber off it.
+  {
+    scope.setMode(XyScope::Mode::Keying);
+    CHECK(std::strstr(gtk_widget_get_tooltip_text(embedded), "Keying") != nullptr);
+    std::vector<ScopePoint> pts(100, ScopePoint{0.f, 0.f});
+    for (int i = 0; i < 40; ++i) pts.push_back({0.f, 1.f});   // key down for the last 200 ms
+    scope.addPoints(pts);
+    auto shot = [&](double offsetHz, double wpm) {
+      scope.setStation(offsetHz, 50, wpm);
+      cairo_surface_t* surf = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, 120, 120);
+      cairo_t* cr = cairo_create(surf);
+      scope.render(cr, 120, 120);
+      cairo_destroy(cr);
+      cairo_surface_flush(surf);
+      return surf;
+    };
+    // Green enough, and red not: the trace or the pointer on the cursor. Red and green: amber.
+    auto pixel = [](cairo_surface_t* surf, int x, int y) {
+      const unsigned char* p = cairo_image_surface_get_data(surf) + y * cairo_image_surface_get_stride(surf) + x * 4;
+      return std::pair<int, int>(p[2], p[1]);   // red, green
+    };
+    auto green = [&](cairo_surface_t* s, int x, int y) { auto [r, g] = pixel(s, x, y); return g > 180 && r < 150; };
+    auto amber = [&](cairo_surface_t* s, int x, int y) { auto [r, g] = pixel(s, x, y); return r > 200 && g > 120 && g < 220; };
+    // 20 WPM: 56 dits are 3.36 s across 112 px, so 200 ms of key down is the last 6 or 7 px.
+    cairo_surface_t* on = shot(3, 20);
+    CHECK(green(on, 113, 40));
+    CHECK(!green(on, 100, 40));
+    CHECK(green(on, 60, 103));              // the pointer, in the middle
+    cairo_surface_destroy(on);
+    cairo_surface_t* off = shot(50, 20);
+    CHECK(amber(off, 114, 103));            // at the right end
+    CHECK(!green(off, 60, 103) && !amber(off, 60, 103));
+    cairo_surface_destroy(off);
+    // At half the speed the same key down is half as wide; without a station there is no pointer.
+    cairo_surface_t* slow = shot(0, 0);
+    CHECK(!green(slow, 60, 103));
+    cairo_surface_destroy(slow);
+    scope.setMode(XyScope::Mode::Xy);
+  }
   gtk_window_destroy(GTK_WINDOW(mainWindow));
   settle();
   CHECK(detachedWindow() == nullptr);

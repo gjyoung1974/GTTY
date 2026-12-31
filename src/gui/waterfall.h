@@ -36,6 +36,8 @@ class Waterfall {
   // The centre of the signal nearest `hz` in the spectrum of the last second or so; `hz`
   // itself when nothing stands out of the noise there. `widthHz` is the signal's width.
   double signalCenterNear(double hz, double widthHz) const;
+  // The strongest narrow signal within halfSpanHz of `hz` (CW); negative when there is none.
+  double strongestSignalNear(double hz, double halfSpanHz) const;
   // The same for a band of tones `widthHz` wide (Olivia): its middle, near `hz`.
   double bandCenterNear(double hz, double widthHz) const;
   // Draw high audio frequencies on the left, so the display matches a rig's

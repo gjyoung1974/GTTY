@@ -44,5 +44,8 @@ std::vector<MacroDef> defaultMacros();
 // own to end a transmission on (these modes print nothing on noise, and Olivia sends a
 // character in about a third of a second).
 std::vector<MacroDef> defaultTextMacros();
+// CW, for contesting: as short as the code is slow, the report cut to 5NN, one button for
+// each thing said while running and while searching, and the fills.
+std::vector<MacroDef> defaultCwMacros();
 
 }  // namespace gtty

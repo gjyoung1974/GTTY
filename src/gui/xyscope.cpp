@@ -134,6 +134,9 @@ void XyScope::addPoints(const std::vector<ScopePoint>& pts) {
   if (mode_ == Mode::Phase) {
     for (const auto& p : pts) pts_.push_back(p);
     while (pts_.size() > kMaxVectors) pts_.pop_front();
+  } else if (mode_ == Mode::Keying) {
+    for (const auto& p : pts) pts_.push_back(p);
+    while (pts_.size() > kMaxKeying) pts_.pop_front();
   } else if (mode_ == Mode::Xy && style_ == Style::Lines) {
     for (const auto& p : pts) pts_.push_back(p);
     while (pts_.size() > kMaxPoints) pts_.pop_front();
@@ -177,6 +180,9 @@ void XyScope::setMode(Mode m) {
   tones_.clear();
   const char* tooltip = m == Mode::Phase
       ? "Phase scope: a signal tuned in draws an upright line; a leaning one is off frequency, a fan is noise"
+      : m == Mode::Keying
+      ? "Keying of the station being read, the newest on the right: dits and dahs as blocks over the noise, about a word wide at its speed. "
+        "The pointer below shows how far the station is off the cursor: green when it is on it"
       : m == Mode::Tones
       ? "Tones: a signal tuned in fills the marked places, one for each tone. Bars between the marks or outside them: off frequency, or another number of tones or bandwidth"
       : nullptr;
@@ -277,6 +283,52 @@ void XyScope::render(cairo_t* cr, int w, int h) {
       cairo_fill(cr);
     }
     cairo_set_source_rgba(cr, 1, 0.3, 0.3, 0.9);
+    cairo_rectangle(cr, 4, h - 8, (w - 8) * std::clamp(self->mark_, 0.f, 1.f), 3);
+    cairo_fill(cr);
+    return;
+  }
+  if (self->mode_ == Mode::Keying) {
+    const double left = 4, right = w - 4, top = 6, bottom = h - 30, width = right - left;
+    // The strip: a word and its gap at the station's speed, 20 WPM while there is none.
+    const double spanSec = kKeyingDits * 1.2 / (self->cwWpm_ > 0 ? self->cwWpm_ : 20.0);
+    const double pxPerPoint = width * kKeyingPointSec / spanSec;
+    cairo_set_source_rgba(cr, 0.3, 0.6, 0.3, 0.5);
+    cairo_set_line_width(cr, 1);
+    cairo_move_to(cr, left, bottom + 0.5);
+    cairo_line_to(cr, right, bottom + 0.5);
+    cairo_stroke(cr);
+    if (!self->pts_.empty()) {
+      // Filled under the envelope, the newest point at the right edge.
+      cairo_move_to(cr, right, bottom);
+      double x = right;
+      for (auto it = self->pts_.rbegin(); it != self->pts_.rend() && x >= left; ++it, x -= pxPerPoint)
+        cairo_line_to(cr, x, bottom - std::clamp(it->y, 0.f, 1.f) * (bottom - top));
+      cairo_line_to(cr, std::max(x + pxPerPoint, left), bottom);
+      cairo_close_path(cr);
+      cairo_set_source_rgba(cr, 0.4, 1.0, 0.4, 0.9);
+      cairo_fill(cr);
+    }
+    // How far the station is off the cursor.
+    const double ty = h - 20, mid = (left + right) / 2;
+    cairo_set_source_rgba(cr, 0.3, 0.6, 0.3, 0.6);
+    cairo_move_to(cr, left, ty + 0.5);
+    cairo_line_to(cr, right, ty + 0.5);
+    cairo_move_to(cr, mid + 0.5, ty - 4);
+    cairo_line_to(cr, mid + 0.5, ty + 5);
+    cairo_stroke(cr);
+    if (self->cwWpm_ > 0 && self->cwRangeHz_ > 0) {
+      const double off = std::clamp(self->cwOffsetHz_ / self->cwRangeHz_, -1.0, 1.0);
+      const bool on = std::fabs(self->cwOffsetHz_) <= 10.0;
+      if (on) cairo_set_source_rgba(cr, 0.4, 1.0, 0.4, 0.95);
+      else cairo_set_source_rgba(cr, 1.0, 0.7, 0.2, 0.95);
+      const double px = mid + off * width / 2;
+      cairo_move_to(cr, px, ty - 4);
+      cairo_line_to(cr, px + 4, ty + 5);
+      cairo_line_to(cr, px - 4, ty + 5);
+      cairo_close_path(cr);
+      cairo_fill(cr);
+    }
+    cairo_set_source_rgba(cr, 1, 0.3, 0.3, 0.9);   // the station's signal to noise along the bottom
     cairo_rectangle(cr, 4, h - 8, (w - 8) * std::clamp(self->mark_, 0.f, 1.f), 3);
     cairo_fill(cr);
     return;

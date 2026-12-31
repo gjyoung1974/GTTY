@@ -94,12 +94,24 @@ int main() {
   CHECK_EQ(c.cwToneHz, 700.0);
   CHECK_EQ(c.bands[4].presetFor(RxMode::Cw), 14030000.0);
   CHECK(&c.carrierFor(RxMode::Cw) == &c.cwToneHz && &c.carrierFor(RxMode::Psk31) == &c.pskCarrierHz);
+  {
+    // Into CW: to the CW preset, or where CW last was; a dial below the digital modes stays.
+    BandPreset b{"20m", 14080000, 0, 14070000, 0, 14071500, 0, 14030000};
+    CHECK_EQ(b.dialForCw(14080000, 0), 14030000.0);
+    CHECK_EQ(b.dialForCw(14070000, 14025500), 14025500.0);
+    CHECK_EQ(b.dialForCw(14080000, 14080000), 14030000.0);   // a memory left in the RTTY segment
+    CHECK_EQ(b.dialForCw(14041000, 14025500), 0.0);
+    b.cwHz = 0;
+    CHECK_EQ(b.dialForCw(14080000, 0), 0.0);
+  }
   c.cwToneHz = 600;
   c.bands[4].cwHz = 14025000;
   c.bands[4].lastFor(RxMode::Cw) = 14012300;
   CHECK_EQ(c.tx.pskLevel, c.tx.afskLevel);   // a file from before the level existed keeps the AFSK level
   CHECK(c.textMacros[0].text.find("de <MYCALL>") != std::string::npos);
   CHECK(&c.macrosFor(RxMode::Olivia8_250) == &c.textMacros && &c.macrosFor(RxMode::Rtty) == &c.macros);
+  CHECK(&c.macrosFor(RxMode::Cw) == &c.cwMacros);
+  CHECK(c.cwMacros[1].text.find("5NN <XCHG>") != std::string::npos);
   c.bands[4].oliviaHz = 14106500;
   c.bands[4].lastFor(RxMode::Olivia8_250) = 14107000;
   c.tx.afskLevel = 0.8f;
@@ -111,6 +123,7 @@ int main() {
   c.oliviaHoldBlocks = 1;
   c.waterfallZoom = 4;
   c.textMacros[0] = {"CQ psk", "<TX>cq cq de <MYCALL> k <RX>"};
+  c.cwMacros[0] = {"CQ WW", "<TX>CQ WW <MYCALL><RX>"};
   c.save();
   CHECK_EQ(Profiles::current(), std::string("Contest"));
   Settings again;
@@ -158,6 +171,8 @@ int main() {
   }
   CHECK_EQ(again.waterfallZoom, 4);
   CHECK_EQ(again.textMacros[0].label, std::string("CQ psk"));
+  CHECK_EQ(again.cwMacros[0].text, std::string("<TX>CQ WW <MYCALL><RX>"));
+  CHECK_EQ(again.textMacros[1].label, std::string("ANS"));   // and the other sets are as they were
   CHECK_EQ(again.macros[0].label, std::string("CQ"));   // RTTY's set is untouched
   // Every mode comes back as it was saved.
   for (const auto& i : kModemTable) {

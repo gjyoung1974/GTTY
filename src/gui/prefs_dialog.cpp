@@ -45,7 +45,7 @@ struct Prefs {
   bool applyingPreset = false;
   GtkWidget *txMethod, *fskDevice, *fskInvert, *tinyfskPtt, *diddle, *wrapColumn, *afskLevel, *pttViaRig, *txMode, *preamble, *pttLead;
   GtkWidget *pskTxMode, *pskPreamble, *pskPostamble, *pskLevel, *pskCarrier, *pskAfcRange;
-  GtkWidget *oliviaSearch, *oliviaHold, *oliviaEdgeTones, *cwTone;
+  GtkWidget *oliviaSearch, *oliviaHold, *oliviaEdgeTones, *cwTone, *cwMethod, *cwKeyerDevice, *cwWpm, *cwTxMode;
   GtkWidget *autoRx, *autoRxDelay, *clearTxOnRx, *wordMode, *autoCqInterval, *autoCqMacro;
   GtkWidget *rxTimestamps, *rxLogToFile, *rxLogDir;
   GtkWidget *rpcEnabled, *rpcBind, *rpcPort;
@@ -406,6 +406,11 @@ gboolean onCloseRequest(GtkWindow*, gpointer p) {
   s.tx.pskPostamble = static_cast<int>(value(pr->pskPostamble));
   s.tx.pskLevel = static_cast<float>(value(pr->pskLevel) / 100.0);
   s.tx.oliviaEdgeTones = active(pr->oliviaEdgeTones);
+  s.tx.cwMethod = selected(pr->cwMethod) == 1 ? TxConfig::CwMethod::Audio : selected(pr->cwMethod) == 2 ? TxConfig::CwMethod::WinKeyer : TxConfig::CwMethod::Rig;
+  s.tx.cwKeyerDevice = text(pr->cwKeyerDevice);
+  s.tx.cwWpm = value(pr->cwWpm);
+  static const char* cwModes[] = {"", "CW", "CWR", "LSB", "USB", "PKTLSB", "PKTUSB"};
+  s.tx.cwTxMode = cwModes[selected(pr->cwTxMode)];
   s.pskCarrierHz = value(pr->pskCarrier);
   s.pskAfcRangeHz = value(pr->pskAfcRange);
   s.oliviaSearchHz = value(pr->oliviaSearch);
@@ -651,9 +656,9 @@ void showPrefsDialog(GtkWidget* parent, Settings& s, std::function<void()> onApp
     pr->oliviaSearch = spin(g5, "Search range (±Hz, 0 = a quarter of the bandwidth)", 0, 500, 5, s.oliviaSearchHz);
     adw_action_row_set_subtitle(ADW_ACTION_ROW(pr->oliviaSearch), "How far either side of the cursor a signal is looked for");
     pr->oliviaHold = combo(g5, "Hold text back until the signal is confirmed", {"Not at all", "By one block", "By two blocks"}, std::clamp(s.oliviaHoldBlocks, 0, 2));
-    GtkWidget* g6 = group(pg, "CW (receive only)");
+    GtkWidget* g6 = group(pg, "CW");
     pr->cwTone = spin(g6, "Tone (Hz)", 200, 3800, 10, s.cwToneHz);
-    adw_action_row_set_subtitle(ADW_ACTION_ROW(pr->cwTone), "Pitch of the station to read; a click on the waterfall sets it as well. With the rig in CW, its pitch setting: a station heard on this tone is then logged on the dial frequency");
+    adw_action_row_set_subtitle(ADW_ACTION_ROW(pr->cwTone), "Pitch of the station to read, and of the tone sent as audio; a click on the waterfall sets it as well. With the rig in CW, its pitch setting: a station heard on this tone is then logged on the dial frequency");
     adw_action_row_set_subtitle(ADW_ACTION_ROW(pr->oliviaHold), "Text appears a block or two later, and noise prints less. A block is 1 to 4 seconds");
   }
   // --- Decoders
@@ -754,6 +759,18 @@ void showPrefsDialog(GtkWidget* parent, Settings& s, std::function<void()> onApp
     adw_action_row_set_subtitle(ADW_ACTION_ROW(pr->pskPostamble), "Closes the squelch at the far end; 32 is what other programs send");
     pr->oliviaEdgeTones = toggle(gp, "Olivia: tones at the band edges before and after the text", s.tx.oliviaEdgeTones,
                                  "A second of the lowest and highest tone, by which the signal is tuned in by ear and by eye");
+    GtkWidget* gc = group(pg, "CW");
+    pr->cwMethod = combo(gc, "Keying", {"The rig's keyer (CAT)", "Audio tone", "K1EL WinKeyer"},
+                         s.tx.cwMethod == TxConfig::CwMethod::Audio ? 1 : s.tx.cwMethod == TxConfig::CwMethod::WinKeyer ? 2 : 0);
+    adw_action_row_set_subtitle(ADW_ACTION_ROW(pr->cwMethod), "The rig's keyer takes the text over CAT with the rig in CW, where it supports that. The audio tone is keyed at the cursor's pitch for a rig on a sideband, at the audio level above. A WinKeyer on a serial port keys the rig's key line, with the rig in CW");
+    pr->cwKeyerDevice = deviceEntry(gc, "WinKeyer serial device", s.tx.cwKeyerDevice);
+    pr->cwWpm = spin(gc, "Speed (WPM)", 5, 60, 1, s.tx.cwWpm);
+    adw_action_row_set_subtitle(ADW_ACTION_ROW(pr->cwWpm), "With the rig's keyer or a WinKeyer, set on it as each transmission starts");
+    static const char* cwModes[] = {"", "CW", "CWR", "LSB", "USB", "PKTLSB", "PKTUSB"};
+    int cwModeSel = 0;
+    for (int i = 0; i < 7; ++i) if (s.tx.cwTxMode == cwModes[i]) cwModeSel = i;
+    pr->cwTxMode = combo(gc, "Rig mode on TX", {"(leave)", "CW", "CWR", "LSB", "USB", "PKTLSB", "PKTUSB"}, cwModeSel);
+    adw_action_row_set_subtitle(ADW_ACTION_ROW(pr->cwTxMode), "CW for the rig's keyer or a WinKeyer; a sideband or data mode for the audio tone");
     GtkWidget* g3 = group(pg, "After transmitting");
     pr->autoRx = toggle(g3, "Auto RX", s.autoRx,
                         "Return to receive once the TX buffer has been empty for the delay below. Off: stay keyed and idle until RX is pressed");

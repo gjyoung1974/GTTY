@@ -3,9 +3,10 @@
 // The transmitter in RTTY with audio keying (AFSK), driven as the sound card and the
 // window's tick drive it: the text and its echo, a stop that lets the queue run out,
 // abort, dropping what is queued, Tune and its time-out, the CW ID, and the PTT events
-// around all of them. No sound device and no rig: the audio is pulled here.
+// around all of them; and CW, as a keyed tone and through a rig's keyer. No sound device and no rig: the audio is pulled here.
 // (The audio modes are covered in test_olivia, PTT lines in test_ptt.)
 // The last parts key Hamlib's dummy rig, made slow to answer as flrig can be.
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <cmath>
@@ -14,6 +15,7 @@
 #include <thread>
 #include <vector>
 
+#include "core/modem/cw_demod.h"
 #include "core/transmitter.h"
 #include "check.h"
 #include "rtty_sim.h"
@@ -105,26 +107,150 @@ float peakOf(const std::vector<float>& x) {
 int main() {
   const RttyParams p;
 
-  // ----------------------------------------------- CW is received only (issue #157)
+  // ----------------------------------------------- CW as a keyed audio tone
   {
     TxConfig tc;
+    tc.cwMethod = TxConfig::CwMethod::Audio;
+    tc.cwWpm = 25;
+    tc.pskLevel = 0.5f;
     tc.cwIdText = "N0CALL";
+    tc.cwIdAtEnd = true;                   // not in CW: the call is in the text
     Bench b(tc);
     b.tx.setMode(ModemMode::Cw);
-    b.tx.sendText("cq de N0CALL");
-    CHECK_EQ(b.tx.pending(), size_t{0});
-    b.tx.startTx();
-    CHECK(!b.tx.transmitting());
-    CHECK(!b.tx.startTune());
-    CHECK(!b.tx.tuning());
-    b.tx.sendCwId();
-    CHECK(!b.tx.transmitting());
-    CHECK(!b.tx.sendingCwId());
-    b.tx.setMode(ModemMode::Psk31);        // nothing typed in CW goes out in the next mode
-    CHECK_EQ(b.tx.pending(), size_t{0});
+    b.tx.setPskCarrier(700);
     b.tx.startTx();
     CHECK(b.tx.transmitting());
-    b.tx.abortTx();
+    b.tx.sendText("cq de n0call ~\nk");    // no code for the tilde; the line end is a word gap
+    b.tx.stopTx();
+    CHECK(b.runOut());
+    CHECK(!b.tx.sendingCwId());
+    CHECK_EQ(b.echo, std::string("CQ DE N0CALL  K"));
+    CHECK(b.ptt == std::vector<bool>({true, false}));
+    CHECK(peakOf(b.out) > 0.45f && peakOf(b.out) <= 0.5f);
+    // As long as the code is at that speed, and no longer than the ramp and the drain after it.
+    const double want = morseSeconds("CQ DE N0CALL  K", 25);
+    size_t last = 0;
+    for (size_t k = 0; k < b.out.size(); ++k) if (std::fabs(b.out[k]) > 0.01f) last = k;
+    const double got = static_cast<double>(last) / 48000.0;   // to the end of the K: without the gap after it
+    CHECK(std::fabs(got - (want - 3 * 1.2 / 25)) < 0.05);
+    // The decoder reads it back.
+    CwDemod d;
+    std::string heard;
+    d.onChar = [&](char c) { heard.push_back(c); };
+    std::vector<float> low(b.out.size() / 4 + 12000, 0.f);
+    for (size_t k = 0; k + 3 < b.out.size(); k += 4) low[k / 4] = 0.25f * (b.out[k] + b.out[k + 1] + b.out[k + 2] + b.out[k + 3]);
+    d.process(low.data(), low.size());
+    d.finish();
+    CHECK(heard.find("CQ DE N0CALL") != std::string::npos);
+
+    // Tune is a steady tone at the pitch; the CW ID is not sent in CW.
+    b.out.clear();
+    CHECK(b.tx.startTune());
+    b.pull(50);
+    CHECK(std::fabs(toneHz(b.out, 4800, 24000, 48000) - 700.0) < 3.0);
+    b.tx.stopTx();
+    CHECK(!b.tx.transmitting());
+    b.tx.sendCwId();
+    CHECK(!b.tx.transmitting());
+  }
+
+  // ----------------------------------------------- CW through the rig's keyer
+  {
+    struct KeyerRig : SlowRig {
+      bool takesSpeed = true;
+      bool sendText(const std::string& t) override { note("text " + t); return true; }
+      bool stopText() override { note("stop"); return true; }
+      bool setKeySpeed(int wpm) override { note("wpm " + std::to_string(wpm)); return takesSpeed; }
+      int keySpeed() override { return 40; }
+    };
+    auto drain = [](EventQueue& events, std::string& echo, std::string& said) {
+      Event e;
+      while (events.pop(e)) {
+        if (auto* t = std::get_if<TxEchoEvent>(&e)) echo += t->text;
+        if (auto* m = std::get_if<MessageEvent>(&e)) said += m->text;
+      }
+    };
+    // Without a rig there is nothing to key, and what was typed is not kept.
+    {
+      Bench b;
+      b.tx.setMode(ModemMode::Cw);
+      b.tx.sendText("cq");
+      b.tx.startTx();
+      CHECK(!b.tx.transmitting());
+      CHECK_EQ(b.tx.pending(), size_t{0});
+      CHECK(!b.tx.startTune());
+    }
+    KeyerRig rig;
+    RigConfig rc;
+    rc.enabled = true;
+    rc.model = 1;
+    std::string err;
+    CHECK(rig.open(rc, err));
+    AudioEngine engine;
+    EventQueue events;
+    Transmitter tx(&engine, &rig, &events);
+    TxConfig tc;
+    tc.cwWpm = 30;
+    tc.cwTxMode = "CW";
+    tc.monitorLevel = 0.5f;                // RTTY's monitor: not in CW
+    CHECK(tx.configure(tc, p, err));
+    tx.setMode(ModemMode::Cw);
+    const std::string before = "FM";       // the dummy rig's mode, which it is given back
+
+    using clock = std::chrono::steady_clock;
+    const std::string text = "cq cq de n0call n0call k\n";   // 25 characters: two commands
+    auto t0 = clock::now();
+    tx.startTx();
+    CHECK(tx.transmitting());
+    CHECK(engine.txSource() == nullptr);   // no audio
+    tx.sendText(text);
+    tx.stopTx();
+    CHECK(tx.transmitting());
+    std::string echo, said;
+    for (int i = 0; i < 4000 && tx.transmitting(); ++i) {
+      tx.tick();
+      std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    }
+    CHECK(!tx.transmitting());
+    const double took = std::chrono::duration<double>(clock::now() - t0).count();
+    tx.waitForRig();
+    drain(events, echo, said);
+    CHECK_EQ(echo, std::string("CQ CQ DE N0CALL N0CALL K "));
+    // PTT is held while the keyer sends, which gtty knows by the count alone.
+    const double want = morseSeconds("CQ CQ DE N0CALL N0CALL K ", 30);
+    CHECK(took > want && took < want + 1.0);
+    std::vector<std::string> calls = rig.take();
+    CHECK(calls == std::vector<std::string>({"mode CW", "wpm 30", "ptt on", "text CQ CQ DE N0CALL N0CALL K", "text  ", "ptt off", "mode " + before}));
+    CHECK(!rig.state().ptt);
+
+    // A rig that keeps its own speed is paced by it: 40 WPM here.
+    rig.takesSpeed = false;
+    t0 = clock::now();
+    tx.startTx();
+    tx.sendText("paris paris");
+    tx.stopTx();
+    for (int i = 0; i < 4000 && tx.transmitting(); ++i) {
+      tx.tick();
+      std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    }
+    const double took40 = std::chrono::duration<double>(clock::now() - t0).count();
+    CHECK(took40 > morseSeconds("PARIS PARIS", 40) && took40 < morseSeconds("PARIS PARIS", 30));
+    tx.waitForRig();
+    rig.take();
+
+    // Abort stops the keyer; Tune and the CW ID are not for it.
+    tx.startTx();
+    tx.sendText("test test test");
+    tx.tick();
+    tx.abortTx();
+    CHECK(!tx.transmitting());
+    tx.waitForRig();
+    calls = rig.take();
+    CHECK(std::find(calls.begin(), calls.end(), "stop") != calls.end());
+    CHECK(calls.back() == "mode " + before);
+    CHECK(!tx.startTune());
+    CHECK(!tx.transmitting());
+    rig.close();
   }
 
   // ----------------------------------------------- text out, echo back, a graceful stop

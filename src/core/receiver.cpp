@@ -39,6 +39,7 @@ Receiver::Receiver(AudioEngine* engine, EventQueue* events)
   olivia_.onChar = psk_.onChar;
   cwCfg_.sampleRate = kInternalRate;
   cw_.configure(cwCfg_);
+  cwScope_.configure(kInternalRate, cwCfg_.toneHz);
   cw_.onChar = psk_.onChar;
 }
 
@@ -108,6 +109,7 @@ void Receiver::configureCw(const CwConfig& c) {
   cwCfg_ = c;
   cwCfg_.sampleRate = kInternalRate;
   cw_.configure(cwCfg_);
+  cwScope_.configure(kInternalRate, cwCfg_.toneHz);
 }
 
 DemodStatus Receiver::audioStatus() const {
@@ -312,7 +314,10 @@ void Receiver::processInternal(const float* inConst, size_t n) {
   if (isCw(mode_)) {
     // Not the silence of a transmission: the decoder measures its signals against the
     // noise, and what it heard before keying was printed then (muteChanged).
-    if (!mutedNow_) cw_.process(in, n);
+    if (!mutedNow_) {
+      cw_.process(in, n);
+      cwScope_.process(in, n);
+    }
   } else if (isPsk(mode_)) {
     psk_.process(in, n);   // samplePos_ is the RTTY engines' clock and stands still with them
     if (skimmerOn_) pskSkimmer_.process(in, n);
@@ -387,7 +392,15 @@ void Receiver::flushEvents() {
       olivia_.toneLevels(tones.levels);
       events_->push(std::move(tones));
     }
-    events_->push(DemodStatusEvent{kStatusSlot, isCw(mode_) ? cw_.status() : isOlivia(mode_) ? olivia_.status() : psk_.status(), afcEpoch_.load()});
+    const DemodStatus audioStatus = isCw(mode_) ? cw_.status() : isOlivia(mode_) ? olivia_.status() : psk_.status();
+    if (isCw(mode_)) {
+      // The scope looks where the decoder has the station, not where the cursor is.
+      cwScope_.setTone(cwCfg_.toneHz + audioStatus.afcOffsetHz);
+      std::vector<ScopePoint> pts;
+      cwScope_.take(pts);
+      if (!pts.empty()) events_->push(ScopeEvent{kStatusSlot, std::move(pts)});
+    }
+    events_->push(DemodStatusEvent{kStatusSlot, audioStatus, afcEpoch_.load()});
     if (engine_) events_->push(LevelEvent{engine_->inputPeak(), engine_->inputOverruns()});
     return;
   }

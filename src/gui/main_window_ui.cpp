@@ -264,6 +264,33 @@ GtkWidget* MainWindow::buildScopeColumn() {
     gtk_box_append(GTK_BOX(r), squelchScale_);
     gtk_box_append(GTK_BOX(col), r);
   }
+  // CW: the sending speed and the pitch, at hand while working a station.
+  {
+    cwRow_ = gtk_box_new(GTK_ORIENTATION_VERTICAL, 2);
+    auto row = [&](const char* title, double lo, double hi, double step, const char* tip, GCallback changed) {
+      GtkWidget* r = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 4);
+      GtkWidget* l = gtk_label_new(title);
+      gtk_widget_add_css_class(l, "caption");
+      gtk_widget_set_hexpand(l, TRUE);
+      gtk_label_set_xalign(GTK_LABEL(l), 0.f);
+      gtk_box_append(GTK_BOX(r), l);
+      GtkWidget* spin = gtk_spin_button_new_with_range(lo, hi, step);
+      gtk_editable_set_width_chars(GTK_EDITABLE(spin), 4);
+      gtk_widget_set_tooltip_text(spin, tip);
+      g_signal_connect(spin, "value-changed", changed, this);
+      gtk_box_append(GTK_BOX(r), spin);
+      gtk_box_append(GTK_BOX(cwRow_), r);
+      return spin;
+    };
+    cwWpmSpin_ = row("Speed", 5, 60, 1, "CW sending speed in words per minute; takes effect at once, also while sending. The speed of the station being read is in the AFC readout", G_CALLBACK(onCwWpmChanged));
+    cwPitchSpin_ = row("Pitch", 200, 3800, 10, "CW pitch in Hz: the audio frequency of the station to read, and of the tone sent as audio, which follows at once, also while sending. A click on the waterfall sets it as well; with the rig in CW, set it to the rig's pitch", G_CALLBACK(onCwPitchChanged));
+    GtkWidget* zb = gtk_button_new_with_label("Zero beat");
+    gtk_widget_set_tooltip_text(zb, "Tune to the strongest station within 300 Hz of the cursor (Ctrl+B). With a rig connected the dial moves until the station is heard on the Pitch; without one the cursor moves onto the station");
+    gtk_actionable_set_action_name(GTK_ACTIONABLE(zb), "win.zero-beat");
+    gtk_box_append(GTK_BOX(cwRow_), zb);
+    gtk_widget_set_visible(cwRow_, FALSE);
+    gtk_box_append(GTK_BOX(col), cwRow_);
+  }
   return col;
 }
 
@@ -732,7 +759,7 @@ void MainWindow::installActions() {
   static const char* names[] = {"prefs", "reset-afc", "clear-rx", "logbook", "export-adif", "export-cabrillo", "upload-log", "about",
                                 "log-qso", "clear-qso", "abort-tx", "start-tx", "stop-tx", "clear-notches",
                                 "clear-text", "profile-clone", "profile-rename", "profile-delete",
-                                "profile-reset", "cw-id", "help", "other-shift", "close", nullptr};
+                                "profile-reset", "cw-id", "help", "other-shift", "close", "zero-beat", nullptr};
   for (int i = 0; names[i]; ++i) {
     GSimpleAction* a = g_simple_action_new(names[i], nullptr);
     g_signal_connect(a, "activate", G_CALLBACK(onAction), this);
@@ -767,6 +794,8 @@ void MainWindow::installActions() {
   gtk_application_set_accels_for_action(app, "win.modem-only", modemOnlyAccels);
   const char* clearTextAccels[] = {"<Control>k", nullptr};
   gtk_application_set_accels_for_action(app, "win.clear-text", clearTextAccels);
+  const char* zeroBeatAccels[] = {"<Control>b", nullptr};
+  gtk_application_set_accels_for_action(app, "win.zero-beat", zeroBeatAccels);
   // Plain F1 runs a macro, so Help takes Ctrl+F1.
   const char* helpAccels[] = {"<Control>F1", nullptr};
   gtk_application_set_accels_for_action(app, "win.help", helpAccels);

@@ -40,6 +40,21 @@ inline double signalCenterNear(const std::vector<float>& power, double binHz, do
   return c;
 }
 
+// The strongest narrow signal within halfSpanHz of `hz` (CW, for zero beat): the centre of
+// the power about its highest bin. Negative when nothing there stands 6 dB over the noise.
+inline double strongestSignalNear(const std::vector<float>& power, double binHz, double hz, double halfSpanHz,
+                                  float noiseFloor) {
+  if (power.empty() || binHz <= 0) return -1.0;
+  const long last = static_cast<long>(power.size()) - 1;
+  const long k0 = std::clamp(static_cast<long>(std::ceil((hz - halfSpanHz) / binHz)), 0L, last);
+  const long k1 = std::clamp(static_cast<long>(std::floor((hz + halfSpanHz) / binHz)), 0L, last);
+  long best = k0;
+  for (long k = k0; k <= k1; ++k) if (power[k] > power[best]) best = k;
+  if (power[best] < 4.f * noiseFloor) return -1.0;
+  // A keyed tone is a few bins wide: its skirts down to half its height, not the neighbours.
+  return spectralCentroid(power, binHz, best * binHz, std::max(2 * binHz, 12.0), 0.5f * power[best]);
+}
+
 // The middle of a band of tones `widthHz` wide (Olivia, Contestia) near `hz`: where a
 // window of that width holds the most power, looked for half a width either side of `hz`.
 // `hz` itself when what is there does not stand 3 dB over the noise, taken over the band.

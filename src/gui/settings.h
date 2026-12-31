@@ -7,6 +7,7 @@
 // and ~/.config/gtty/gtty.conf records which profile is active. A legacy
 // single-file gtty.conf is migrated into the "Default" profile on first load.
 #pragma once
+#include <algorithm>
 #include <string>
 #include <vector>
 
@@ -44,6 +45,16 @@ struct BandPreset {
   }
   double& lastFor(RxMode m) { return isCw(m) ? cwLastHz : isOlivia(m) ? oliviaLastHz : isAudioMode(m) ? pskLastHz : lastHz; }
   double lastFor(RxMode m) const { return isCw(m) ? cwLastHz : isOlivia(m) ? oliviaLastHz : isAudioMode(m) ? pskLastHz : lastHz; }
+  // Where the dial goes when the mode becomes CW with the dial at `dialHz` on this band:
+  // where it last was in CW (`cwLast`, 0 = not yet), else the CW preset. 0 = it stays, being
+  // below the band's RTTY, PSK and Olivia frequencies already, which is where CW is.
+  double dialForCw(double dialHz, double cwLast) const {
+    double digital = hz;
+    if (pskHz > 0) digital = std::min(digital, pskHz);
+    if (oliviaHz > 0) digital = std::min(digital, oliviaHz);
+    if (cwHz <= 0 || dialHz < digital) return 0;
+    return cwLast > 0 && cwLast < digital ? cwLast : cwHz;
+  }
 };
 std::vector<BandPreset> defaultBands();
 
@@ -98,7 +109,7 @@ struct Settings {
   double pskAfcRangeHz = 20;       // PSK: how far AFC follows a signal from where it was tuned
   double oliviaSearchHz = 0;       // Olivia: how far either side of the cursor a signal is looked for (0 = a quarter of its bandwidth)
   int oliviaHoldBlocks = 2;        // Olivia: blocks the text is held back by until the signal is confirmed (0..2)
-  double cwToneHz = 700;           // CW: audio frequency (pitch) of the station to read; with the rig in CW, its pitch setting
+  double cwToneHz = 700;           // CW: audio frequency (pitch) of the station to read, and of the tone sent as audio; with the rig in CW, its pitch setting
   // The audio frequency the mode's decoder is tuned to: CW keeps its own, a pitch is not a PSK carrier.
   double& carrierFor(RxMode m) { return isCw(m) ? cwToneHz : pskCarrierHz; }
   double carrierFor(RxMode m) const { return isCw(m) ? cwToneHz : pskCarrierHz; }
@@ -146,8 +157,9 @@ struct Settings {
   std::vector<MacroDef> macros = defaultMacros();           // RTTY
   std::vector<MacroDef> textMacros = defaultTextMacros();   // PSK, Olivia and Contestia
   // The set of the mode in use.
-  std::vector<MacroDef>& macrosFor(RxMode m) { return isAudioMode(m) ? textMacros : macros; }
-  const std::vector<MacroDef>& macrosFor(RxMode m) const { return isAudioMode(m) ? textMacros : macros; }
+  std::vector<MacroDef> cwMacros = defaultCwMacros();       // CW
+  std::vector<MacroDef>& macrosFor(RxMode m) { return isCw(m) ? cwMacros : isAudioMode(m) ? textMacros : macros; }
+  const std::vector<MacroDef>& macrosFor(RxMode m) const { return isCw(m) ? cwMacros : isAudioMode(m) ? textMacros : macros; }
   // logging
   std::string scpPath;
   std::string logDbPath;

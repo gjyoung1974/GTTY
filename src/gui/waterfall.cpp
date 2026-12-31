@@ -131,6 +131,10 @@ double Waterfall::signalCenterNear(double hz, double widthHz) const {
   return gtty::signalCenterNear(avgPower_, binHz_, hz, std::pow(10.f, floorDb_ / 10.f), widthHz);
 }
 
+double Waterfall::strongestSignalNear(double hz, double halfSpanHz) const {
+  return gtty::strongestSignalNear(avgPower_, binHz_, hz, halfSpanHz, std::pow(10.f, floorDb_ / 10.f));
+}
+
 double Waterfall::bandCenterNear(double hz, double widthHz) const {
   return gtty::bandCenterNear(avgPower_, binHz_, hz, std::pow(10.f, floorDb_ / 10.f), widthHz);
 }

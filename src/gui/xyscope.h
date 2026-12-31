@@ -7,6 +7,8 @@
 // signal tuned in stands upright (no reversal up, reversal down) and leans when it is off.
 // Olivia: a bar for each tone and for the places between and beside them; a signal tuned
 // in fills the marked places and no others.
+// CW: the keying of the station being read as a strip running right to left, a word or so
+// wide at its speed, and under it a pointer for how far the station is off the cursor.
 #pragma once
 #include <gtk/gtk.h>
 
@@ -27,7 +29,7 @@ class XyScope {
   GAction* detachAction() const { return G_ACTION(detachAction_); }
   void closeDetached();
   void addPoints(const std::vector<ScopePoint>& pts);
-  enum class Mode { Xy, Phase, Tones };
+  enum class Mode { Xy, Phase, Tones, Keying };
   void setMode(Mode m);
   // How the RTTY display is drawn. Tube: an oscilloscope screen, lit where the samples
   // fall (for the receiver's ScopeTube). Lines: the samples joined, newest brightest (for
@@ -38,6 +40,9 @@ class XyScope {
   // band either side; entry 2 * (margin + k) is tone k (OliviaDemod::toneLevels).
   void setTones(const std::vector<float>& levels, int margin);
   void setLevels(float mark, float space) { mark_ = mark; space_ = space; queueDraw(); }
+  // Keying (CW): the station being read is `offsetHz` off the cursor, of `rangeHz` either
+  // side that it may be, and sends at `wpm` (0 = there is no station).
+  void setStation(double offsetHz, double rangeHz, double wpm) { cwOffsetHz_ = offsetHz; cwRangeHz_ = rangeHz; cwWpm_ = wpm; queueDraw(); }
   // What the widget shows, on any cairo context (the widget's own, or an image).
   void render(cairo_t* cr, int w, int h);
 
@@ -61,6 +66,7 @@ class XyScope {
   std::vector<float> tones_;
   int toneMargin_ = 0;
   float mark_ = 0, space_ = 0;
+  double cwOffsetHz_ = 0, cwRangeHz_ = 50, cwWpm_ = 0;
   Mode mode_ = Mode::Xy;
   Style style_ = Style::Tube;
   static constexpr size_t kMaxPoints = 600;   // lines
@@ -68,6 +74,9 @@ class XyScope {
   static constexpr double kGlowUnit = 0.40;   // a full-size tone reaches this share of the side from the middle
   static constexpr float kGlowGain = 0.16f;   // how fast the screen brightens where samples fall
   static constexpr double kPersistSec = 0.16; // the glow falls to 1/e in this time: about one character
+  static constexpr size_t kMaxKeying = 2400;  // keying: twelve seconds of points, a strip at 5 WPM
+  static constexpr double kKeyingPointSec = 0.005;   // CwKeyScope's
+  static constexpr double kKeyingDits = 56;   // the strip is this many dits wide: a word and its gap
   static constexpr size_t kMaxVectors = 48;   // phase scope: about a second and a half of symbols
   static constexpr int kSize = 120;   // the eye's square, in px
 };

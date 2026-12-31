@@ -631,12 +631,17 @@ variant of its modem (QPSK in PSK, Contestia in Olivia) and fldigi's number for 
 (`modem.get_id`). The Mode control, the settings file, `modem.get_names` and the ADIF export read the table, so
 a mode whose modem exists is added as a row. PSK and Olivia are the "audio modes": tuned
 by one audio frequency, sent as audio through a `TextModulator`, one decoder on the
-primary slot. CW is tuned and printed the same way and is not sent: `canTransmit()` is
-false for it, and the transmitter refuses text, Tune and the CW ID in that mode.
+primary slot. CW is tuned and printed the same way. It is sent in one of two ways
+(`TxConfig::cwMethod`): as audio through `CwModulator`, a `TextModulator` like the others,
+or through the rig's keyer, for which the transmitter takes the CAT text method's path
+(`RigControl::sendText()`, Hamlib `send_morse`) with pacing counted in Morse
+(`morseSeconds()`). A K1EL WinKeyer (`src/core/rig/winkeyer.cpp`, `TxConfig::CwMethod::WinKeyer`)
+takes the same path with a thread of its own on its serial port, which paces the text by
+the keyer's echoes and status bytes. The CW ID is not sent in CW, and Tune not by the rig's keyer.
 
 ### CW (src/core/modem/cw_demod.cpp, src/core/modem/cwsweep/)
 
-Receive only (issue #157). The decoding is done by the engine of
+Receiving (issue #157; sending is the transmitter's, above). The decoding is done by the engine of
 [cwsweep](https://github.com/gjyoung1974/cw-sweep), the same author's multi-channel CW
 decoder, whose core is in `src/core/modem/cwsweep/` as it is there, in its own namespace
 (`cw`); the README in that directory lists the two differences. In short: an STFT

@@ -486,11 +486,11 @@ Open:
 
 ## 10. CW
 
-Receive only, from issue #157 (2026-12-31, `feat/cw-receive`): the Mode
+From issue #157 (2026-12-31, `feat/cw-receive`): the Mode
 control's **CW**, decoded by the engine of cwsweep (`src/core/modem/cwsweep`,
 its commit `7e9bd9f`) behind `CwDemod`, which prints the station nearest the
 cursor. With it: a tone setting and band frequencies of its own, speed in the
-AFC readout, the transmitter refusing to send in the mode, ADIF and Cabrillo
+AFC readout, sending through the rig's keyer over CAT, a K1EL WinKeyer or as a keyed audio tone, ADIF and Cabrillo
 `CW`, the cluster filter, fldigi's modem name and number, `gtty-cli --cw`
 (decode, listen, and a test signal from encode). On simulated signals only.
 
@@ -504,11 +504,25 @@ AFC readout, the transmitter refusing to send in the mode, ADIF and Cabrillo
       only the one under the cursor is printed. The others, with the
       callsigns cwsweep's `callsign.cpp` finds, belong in the Skimmer list, on
       the waterfall and in the spot feed.
-- [ ] **A tuning display** in place of the empty scope: the keying envelope of
-      the station being read, or its dits and dahs as they are decided.
-- [ ] **Sending CW**: through the rig's keyer over CAT (Hamlib `send_morse`)
-      or a K1EL WinKeyer, as asked for in #157 beside the TinyFSK adapter.
-      Until then the mode is receive only and says so.
+- [x] **A tuning display** in place of the empty scope: the keying envelope of
+      the station being read (`CwKeyScope`, `XyScope::Mode::Keying`), with
+      Speed and Pitch controls under it.
+- [ ] **The scope from the decoder**: its dits and dahs as the engine decides
+      them, in place of a circuit of the scope's own.
+- [x] **Sending CW**: through the rig's keyer over CAT (Hamlib `send_morse`),
+      a K1EL WinKeyer (`WinKeyer`, asked for in #157), or as a keyed audio
+      tone (`CwModulator`).
+- [ ] **Sending on the air.** None of them has keyed a transmitter, and the
+      WinKeyer code has met only the simulator written from K1EL's manual
+      (`tests/winkeyer_sim.h`). The keyer's
+      pacing is counted, not read from the rig: Hamlib's `rig_wait_morse`
+      or the rig's buffer state would say when it has finished.
+- [ ] **The WinKeyer on Windows** (`winkeyer_win.cpp` is a stub, as
+      TinyFSK's is), its paddle mode, sidetone, weight and PTT lead and tail
+      as settings, and following its speed pot.
+- [ ] **A key line on DTR or RTS.**
+- [ ] **Prosigns in sent text** (`<AR>`, `<SK>`, `<KN>`), as the decoder
+      prints them.
 - [ ] **One Morse table.** `cw.cpp` (the CW ID) and `cwsweep/morse.cpp` each
       have their own; the CW ID's has no prosigns.
 - [ ] **Keeping `cwsweep/` in step** with cwsweep: the two differences are in

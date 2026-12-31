@@ -294,6 +294,7 @@ void MainWindow::setPskCarrier(double hz, bool resetAfc) {
   const double edge = 100 + signalHalfWidthHz();
   settings_.carrierFor(settings_.rxMode) = std::round(std::clamp(hz, edge, Receiver::kInternalRate / 2 - edge));
   applyRttyParams(resetAfc);
+  syncCwControls();
 }
 
 // The controls and panes that belong to one mode only. The RTTY engines, their vote and
@@ -304,16 +305,16 @@ void MainWindow::updateModeUi() {
   gtk_widget_set_visible(atcCheck_, !p);
   gtk_widget_set_visible(revCheck_, !p);
   gtk_widget_set_visible(lockCheck_, !p);
-  // CW is received only: nothing to key.
-  const bool sends = canTransmit(settings_.rxMode);
-  gtk_widget_set_sensitive(txButton_, sends);
-  gtk_widget_set_sensitive(tuneButton_, sends);
-  gtk_widget_set_visible(netCheck_, sends);
-  setTooltipIfChanged(txButton_, sends ? "" : "CW is received only: gtty does not send it");
-  setTooltipIfChanged(tuneButton_, !sends ? "CW is received only: gtty does not send it" : p ? "Key the transmitter with a steady carrier to set the drive: PSK and Olivia want no ALC action at all. Switches off after the time-out set in Preferences → Transmit"
+  // The rig's CW keyer takes text: it has no steady carrier to give, and sends on the rig's own frequency.
+  const bool keyer = cwViaRig();
+  gtk_widget_set_sensitive(tuneButton_, !keyer);
+  gtk_widget_set_visible(netCheck_, !cwKeyer());
+  setTooltipIfChanged(tuneButton_, keyer ? "Not available with the rig's CW keyer: use the rig's own tune"
+                                     : cw() ? "Key the transmitter with a steady tone to set the drive; switches off after the time-out set in Preferences → Transmit" : p ? "Key the transmitter with a steady carrier to set the drive: PSK and Olivia want no ALC action at all. Switches off after the time-out set in Preferences → Transmit"
                                      : "Key the transmitter with a steady mark tone to set drive and ALC; switches off after the time-out set in Preferences → Transmit");
   setTooltipIfChanged(netCheck_, p ? "Transmit where AFC has the received signal" : "Transmit on the AFC-tracked receive tones");
-  scope_.setMode(isOlivia(settings_.rxMode) ? XyScope::Mode::Tones : p ? XyScope::Mode::Phase : XyScope::Mode::Xy);
+  scope_.setMode(cw() ? XyScope::Mode::Keying : isOlivia(settings_.rxMode) ? XyScope::Mode::Tones : p ? XyScope::Mode::Phase : XyScope::Mode::Xy);
+  if (cwRow_) gtk_widget_set_visible(cwRow_, cw());
   if (imdLabel_) {
     gtk_widget_set_visible(imdLabel_, psk());
     gtk_label_set_text(GTK_LABEL(imdLabel_), "IMD —");
@@ -325,8 +326,16 @@ void MainWindow::updateModeUi() {
 
 bool MainWindow::rigModeWrongForPsk() const {
   const std::string& m = rigState_.mode;
-  if (!canTransmit(settings_.rxMode)) return false;   // CW is read with the rig in CW, or on a sideband
-  return rigState_.connected && (m == "RTTY" || m == "RTTYR" || m == "CW" || m == "CWR") && settings_.tx.pskTxMode.empty();
+  if (!sendsAudio()) return false;
+  return rigState_.connected && (m == "RTTY" || m == "RTTYR" || m == "CW" || m == "CWR") && audioTxMode().empty();
+}
+
+// CW through the rig's keyer or a WinKeyer with the rig, as it is or as it will be set, in
+// another mode: the rig is keyed in CW only.
+bool MainWindow::rigModeWrongForKeyer() const {
+  auto isCwMode = [](const std::string& m) { return m == "CW" || m == "CWR"; };
+  if (!cwKeyer() || !rigState_.connected) return false;
+  return !isCwMode(settings_.tx.cwTxMode.empty() ? rigState_.mode : settings_.tx.cwTxMode);
 }
 
 // RTTY keyed as audio (AFSK) while the rig is, or will be put, in its FSK mode: most rigs
@@ -339,7 +348,7 @@ bool MainWindow::rigModeWrongForAfsk() const {
 
 bool MainWindow::audioLowerSideband(bool tx) const {
   auto lower = [](const std::string& m) { return m == "LSB" || m == "PKTLSB"; };
-  if (tx && !settings_.tx.pskTxMode.empty()) return lower(settings_.tx.pskTxMode);
+  if (tx && !audioTxMode().empty()) return lower(audioTxMode());
   return rigState_.connected && lower(rigState_.mode);
 }
 
@@ -349,14 +358,19 @@ void MainWindow::updateWarnings() {
   if (audioMode() && rigModeWrongForPsk()) {
     text = "Rig in " + rigState_.mode;
     tip = std::string(modeName()) + " goes out as audio, which the rig does not take in " + rigState_.mode +
-          ": set USB, LSB or a data mode on the rig, or a rig mode on TX under Preferences → Transmit → PSK, Olivia and Contestia";
+          ": set USB, LSB or a data mode on the rig, or a rig mode on TX under Preferences → Transmit → " + (cw() ? "CW" : "PSK, Olivia and Contestia");
+  } else if (rigModeWrongForKeyer()) {
+    const std::string m = settings_.tx.cwTxMode.empty() ? rigState_.mode : settings_.tx.cwTxMode;
+    text = "Keyer in " + m;
+    tip = "CW is sent by a keyer, which keys the rig in CW and not in " + m +
+          ": set CW on the rig or as the rig mode on TX, or send an audio tone (Preferences → Transmit → CW)";
   } else if (rigModeWrongForAfsk()) {
     const std::string m = settings_.tx.txMode.empty() ? rigState_.mode : settings_.tx.txMode;
     text = "AFSK in " + m;
     tip = "RTTY is keyed as audio (AFSK), which most rigs do not take in " + m +
           ": PTT keys and no power comes out. Set Rig mode on TX to PKTLSB, PKTUSB, LSB or USB "
           "under Preferences → Transmit, or key true FSK";
-  } else if (audioMode() && canTransmit(settings_.rxMode) && !engine_.outputOpen()) {
+  } else if (sendsAudio() && !engine_.outputOpen()) {
     text = "No audio output";
     tip = std::string(modeName()) + " goes out as audio and no output device is open: nothing would be sent (Preferences → Audio)";
   }
@@ -368,7 +382,7 @@ void MainWindow::updateWarnings() {
 }
 
 void MainWindow::warnKeyingOnce() {
-  if (keyingWarned_ || !audioMode() || !canTransmit(settings_.rxMode) || settings_.tx.method == TxConfig::Method::Afsk) return;
+  if (keyingWarned_ || !sendsAudio() || settings_.tx.method == TxConfig::Method::Afsk) return;
   keyingWarned_ = true;
   toast(std::string(modeName()) + " goes out as audio, not by the " +
         (settings_.tx.method == TxConfig::Method::CatText ? "rig's keyer" : "FSK line") +
@@ -379,7 +393,8 @@ bool MainWindow::setModem(RxMode m) {
   if (m == settings_.rxMode) return true;
   if (tx_.transmitting()) { toast("Stop transmitting first"); return false; }
   // The dial stays where it is: a signal found off its usual segment is still there. The
-  // band buttons go to the new mode's frequencies from now on.
+  // band buttons go to the new mode's frequencies from now on. (The Mode control moves the
+  // dial for CW, which is not heard where the other modes are: onModemNotify().)
   settings_.rxMode = m;
   // A word or line begun in one mode is not finished by the other.
   for (auto& w : rxWord_) w.clear();
@@ -404,7 +419,22 @@ void MainWindow::onModemNotify(GObject*, GParamSpec*, gpointer p) {
   if (self->suppressControlEvents_) return;
   const guint sel = gtk_drop_down_get_selected(GTK_DROP_DOWN(self->modemDrop_));
   const RxMode m = sel < kModemCount ? kModemTable[sel].mode : RxMode::Rtty;
-  if (self->setModem(m)) return;
+  // Into CW from the Mode control: the dial goes to the band's CW segment, unless it is
+  // there already. Looked up first: the band's memory for CW takes the dial as soon as the
+  // mode has changed. (A logger that changes the mode sets the frequency itself.)
+  double cwDial = 0;
+  if (isCw(m) && !self->cw()) {
+    const std::string band = bandForFrequency(self->dialFreqHz());
+    for (const BandPreset& b : self->settings_.bands)
+      if (!band.empty() && b.label == band) {
+        const bool remembered = b.cwLastHz > 0 && bandForFrequency(b.cwLastHz) == band;
+        cwDial = b.dialForCw(self->dialFreqHz(), remembered ? b.cwLastHz : 0);
+      }
+  }
+  if (self->setModem(m)) {
+    if (cwDial > 0) self->setDial(cwDial);
+    return;
+  }
   self->suppressControlEvents_ = true;
   gtk_drop_down_set_selected(GTK_DROP_DOWN(self->modemDrop_), modemIndex(self->settings_.rxMode));
   self->suppressControlEvents_ = false;
@@ -424,6 +454,7 @@ void MainWindow::syncControlsFromSettings() {
   gtk_check_button_set_active(GTK_CHECK_BUTTON(lockCheck_), settings_.lockTones);
   gtk_check_button_set_active(GTK_CHECK_BUTTON(autoRxCheck_), settings_.autoRx);
   gtk_range_set_value(GTK_RANGE(squelchScale_), settings_.squelch);
+  syncCwControls();
   for (size_t i = 0; i < macroButtons_.size(); ++i) {
     char lbl[64];
     snprintf(lbl, sizeof lbl, "F%zu %s", i + 1, activeMacros()[i].label.c_str());
@@ -432,6 +463,57 @@ void MainWindow::syncControlsFromSettings() {
   }
   suppressControlEvents_ = false;
   updateModeUi();
+}
+
+// The Speed and Pitch controls under the scope, as the settings have them: the pitch moves
+// with a click on the waterfall, and both with Preferences.
+void MainWindow::syncCwControls() {
+  if (!cwWpmSpin_ || !cwPitchSpin_) return;
+  const bool prev = suppressControlEvents_;
+  suppressControlEvents_ = true;
+  if (gtk_spin_button_get_value(GTK_SPIN_BUTTON(cwWpmSpin_)) != settings_.tx.cwWpm)
+    gtk_spin_button_set_value(GTK_SPIN_BUTTON(cwWpmSpin_), settings_.tx.cwWpm);
+  if (gtk_spin_button_get_value(GTK_SPIN_BUTTON(cwPitchSpin_)) != settings_.cwToneHz)
+    gtk_spin_button_set_value(GTK_SPIN_BUTTON(cwPitchSpin_), settings_.cwToneHz);
+  suppressControlEvents_ = prev;
+}
+
+void MainWindow::onCwWpmChanged(GtkSpinButton* s, gpointer p) {
+  auto* self = static_cast<MainWindow*>(p);
+  if (self->suppressControlEvents_) return;
+  self->settings_.tx.cwWpm = gtk_spin_button_get_value(s);
+  self->tx_.setCwWpm(self->settings_.tx.cwWpm);   // from the next character on, also while sending
+}
+
+void MainWindow::onCwPitchChanged(GtkSpinButton* s, gpointer p) {
+  auto* self = static_cast<MainWindow*>(p);
+  if (self->suppressControlEvents_ || !self->cw()) return;
+  self->setPskCarrier(gtk_spin_button_get_value(s), true);
+  // The tone going out follows at once, as the speed does: with Net on a retune otherwise
+  // waits for the next transmission, and the control seemed to do nothing while sending.
+  if (self->tx_.transmitting() && self->sendsAudio()) self->tx_.setPskCarrier(self->carrierHz());
+}
+
+void MainWindow::zeroBeat() {
+  if (!cw()) return;
+  constexpr double kSpanHz = 300;   // either side of the cursor: about a CW filter
+  const double pitch = carrierHz();
+  const double at = wf_.strongestSignalNear(pitch, kSpanHz);
+  if (at < 0) { toast("Zero beat: no signal within 300 Hz of the cursor"); return; }
+  const double delta = std::round(at - pitch);
+  if (rig_.isOpen() && rigState_.connected && rigState_.freqHz > 0) {
+    if (tx_.transmitting()) { toast("Zero beat: not while transmitting"); return; }
+    if (delta == 0) { toast("Zero beat: the station is on the pitch"); return; }
+    // The dial follows the station: up for one heard above the pitch (down on a lower sideband).
+    queueQsy(std::round(rigState_.freqHz + (lsbLike() ? -delta : delta)));
+    rx_.resetAfc();
+    primaryAfc_ = 0;
+    char buf[80];
+    snprintf(buf, sizeof buf, "Zero beat: dial moved %+.0f Hz", lsbLike() ? -delta : delta);
+    toast(buf);
+    return;
+  }
+  setPskCarrier(at, true);   // no rig to move: the cursor, and with it the tone sent, goes to the station
 }
 
 void MainWindow::onControlChanged(GtkWidget*, gpointer p) {
@@ -578,6 +660,7 @@ void MainWindow::handle(const Event& e) {
       gtk_widget_queue_draw(qualityBar_);
       updateQualityTooltip();
       scope_.setLevels(st->status.markLevel, st->status.spaceLevel);
+      if (cw()) scope_.setStation(st->status.afcOffsetHz, settings_.afc ? rx_.cwConfig().afcRangeHz : CwDemod::kOnToneHz, st->status.wpm);
       if (audioMode()) {
         const double c = carrierHz() + primaryAfc_;
         wf_.setTones(c - signalHalfWidthHz(), c + signalHalfWidthHz());
@@ -972,6 +1055,7 @@ void MainWindow::onAction(GSimpleAction* a, GVariant*, gpointer p) {
   else if (name == "profile-reset") self->resetProfile();
   else if (name == "cw-id") self->sendCwId();
   else if (name == "other-shift") self->applyOtherShift();
+  else if (name == "zero-beat") self->zeroBeat();
   else if (name == "reset-afc") { self->rx_.resetAfc(); self->primaryAfc_ = 0; }
   else if (name == "clear-rx") self->clearRx();
   else if (name == "clear-text") self->clearText();

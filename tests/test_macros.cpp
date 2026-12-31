@@ -42,5 +42,44 @@ int main() {
   CHECK_EQ(zt.substr(19, 17)[10], 'T');                      // YYYY-MM-DDTHH:MMZ
   auto d = defaultMacros();
   CHECK_EQ(d.size(), size_t(12));
+  // CW, for contesting: every button keys and unkeys, sends capitals and what has a Morse
+  // code, and the exchange is the contest's after a cut report.
+  {
+    const auto cw = defaultCwMacros();
+    CHECK_EQ(cw.size(), size_t(12));
+    MacroContext c;
+    c.myCall = "N0CALL";
+    c.call = "K1ABC";
+    c.exchSent = "042";
+    auto sent = [&](size_t i) {
+      std::string text;
+      const auto acts = expandMacro(cw[i].text, c);
+      CHECK(!acts.empty() && acts.front().type == MacroAction::Type::Tx);
+      bool rx = false;
+      for (const auto& a : acts) {
+        if (a.type == MacroAction::Type::Text) text += a.text;
+        if (a.type == MacroAction::Type::Rx) rx = true;
+        if (a.type == MacroAction::Type::Log) CHECK(rx);   // logged once it has been sent
+      }
+      CHECK(rx);
+      for (char ch : text)
+        CHECK(ch == ' ' || (ch >= 'A' && ch <= 'Z') || (ch >= '0' && ch <= '9') || ch == '?' || ch == '/');
+      return text;
+    };
+    for (size_t i = 0; i < cw.size(); ++i) CHECK(!sent(i).empty());
+    CHECK_EQ(cw[0].label, std::string("CQ"));               // Auto CQ repeats the first button
+    CHECK_EQ(sent(0), std::string("CQ TEST N0CALL N0CALL"));
+    CHECK_EQ(sent(1), std::string("K1ABC 5NN 042"));
+    CHECK_EQ(sent(2), std::string("TU N0CALL"));
+    CHECK_EQ(sent(3), std::string("N0CALL"));
+    CHECK_EQ(sent(4), std::string("TU 5NN 042"));
+    CHECK_EQ(sent(5), std::string("042 042"));
+    auto logs = [&](size_t i) {
+      for (const auto& a : expandMacro(cw[i].text, c)) if (a.type == MacroAction::Type::Log) return true;
+      return false;
+    };
+    CHECK(logs(2) && logs(4) && logs(11));
+    CHECK(!logs(0) && !logs(1) && !logs(3));
+  }
   TEST_MAIN_END();
 }

@@ -129,6 +129,27 @@ std::vector<MacroDef> defaultMacros() {
   };
 }
 
+// F1 to F4 are the run: CQ, the exchange to a caller, the thanks that logs him, and my
+// call. F5 is the exchange when answering somebody's CQ, which logs as it is sent. The
+// rest are what is asked for and repeated. Every one keys and unkeys by itself. The
+// exchange is the contest's (<XCHG>: a serial number, a zone, a state), after the report.
+std::vector<MacroDef> defaultCwMacros() {
+  return {
+      {"CQ", "<TX>CQ TEST <MYCALL> <MYCALL><RX>"},
+      {"EXCH", "<TX><CALL> 5NN <XCHG><RX>"},
+      {"TU", "<TX>TU <MYCALL><RX><LOG>"},
+      {"MYCALL", "<TX><MYCALL><RX>"},
+      {"S&P EXCH", "<TX>TU 5NN <XCHG><RX><LOG>"},
+      {"NR", "<TX><XCHG> <XCHG><RX>"},
+      {"CALL", "<TX><CALL><RX>"},
+      {"AGN", "<TX>AGN<RX>"},
+      {"NR?", "<TX>NR?<RX>"},
+      {"CALL?", "<TX>CALL?<RX>"},
+      {"QRL?", "<TX>QRL?<RX>"},
+      {"73", "<TX><CALL> TU 73 DE <MYCALL> SK<RX><LOG>"},
+  };
+}
+
 std::vector<MacroDef> defaultTextMacros() {
   return {
       {"CQ", "<TX>CQ CQ CQ de <MYCALL> <MYCALL> <MYCALL> pse k <RX>"},

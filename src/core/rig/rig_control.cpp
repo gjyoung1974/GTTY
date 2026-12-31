@@ -251,6 +251,24 @@ bool RigControl::stopText() {
   return rig_stop_morse(rig_, RIG_VFO_CURR) == RIG_OK;
 }
 
+bool RigControl::setKeySpeed(int wpm) {
+  std::lock_guard<std::mutex> lk(mu_);
+  if (!rig_) return false;
+  value_t v;
+  v.i = wpm;
+  int rc = rig_set_level(rig_, RIG_VFO_CURR, RIG_LEVEL_KEYSPD, v);
+  if (rc != RIG_OK) setError(rigerror2(rc));
+  return rc == RIG_OK;
+}
+
+int RigControl::keySpeed() {
+  std::lock_guard<std::mutex> lk(mu_);
+  if (!rig_) return 0;
+  value_t v;
+  v.i = 0;
+  return rig_get_level(rig_, RIG_VFO_CURR, RIG_LEVEL_KEYSPD, &v) == RIG_OK ? v.i : 0;
+}
+
 std::string bandForFrequency(double hz) {
   double k = hz / 1000.0;
   struct B { double lo, hi; const char* name; };

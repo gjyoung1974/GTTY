@@ -53,6 +53,21 @@ Press **Ctrl+T** or the **TX** button to key the transmitter; text typed in the 
 
 Your transmitted text is echoed in red into the Best guess pane and written to the session file.
 
+## CW
+
+In CW the text you type, a macro or a logger's text goes out as Morse, in one of three ways (*Preferences → Transmit → CW → Keying*), whatever the keying method RTTY uses:
+
+- **The rig's keyer (CAT)**, the default. The text goes to the rig's own keyer over CAT (Hamlib's `send_morse`), with the rig in CW: the rig makes the code, its timing and its sidetone. It needs the rig connected and a rig whose Hamlib backend has the command. gtty sets the keyer's speed as each transmission starts, sends the text a couple of dozen characters at a time, and holds PTT for as long as the text takes at that speed: the rig does not report when it has finished. A rig that will not take the speed is asked for its own. **Tune** is not available (the keyer has no steady carrier to give: use the rig's), and **Net** does not apply: the rig sends on its own frequency. The header warns when the rig is not in CW.
+- **Audio tone.** A tone keyed in the sound device's output, at the cursor's pitch, for a rig on a sideband (not in CW, where it takes no audio). On the upper sideband the signal is on the dial frequency plus the tone, which is where the station you are reading is. It uses the audio level of PSK, Olivia and Contestia; keep the drive below where the ALC moves, or the keying gets hard edges and clicks. **Tune** gives a steady tone.
+
+- **K1EL WinKeyer.** The text goes to a WinKeyer (WK2, WK3, or what speaks their host protocol) on the serial port named under *WinKeyer serial device*, and the keyer keys the rig's key line, with the rig in CW. It is opened when the settings are applied and stays open, in host mode: its own speed pot and standalone settings are then not in force, the paddle is iambic B, and touching the paddle drops what gtty had given it. gtty sets its speed as each transmission starts, keeps about thirty characters ahead of what it is sending, shows each character as the keyer reports it sent, and ends the transmission when the keyer has finished. **Tune** holds the key down. Some punctuation is a prosign to the keyer: `<` or `+` is AR, `>` SK, `=` BT, `(` KN, `[` AS. The keyer's own PTT output works as it is set up in the keyer; gtty keys PTT through the rig as well, if that is on. Not on Windows yet.
+
+**Speed (WPM)** is for all three, 5 to 60. **Rig mode on TX** selects a mode on the rig for the transmission and puts the old one back: CW for a keyer, a sideband or data mode for the tone.
+
+Letters go out in capitals; figures and `/ ? . , = + - @` have codes. A new line is a word gap, and a character without a code is left out. Apart from the WinKeyer's there are no prosigns yet (`=` is BT, `+` is AR). The CW ID is not sent in CW, where your call is in the text.
+
+None of the three has been tried on a transmitter yet: on simulated signals, Hamlib's dummy rig and a WinKeyer simulated from K1EL's manual only.
+
 ## After transmitting
 
 - **Auto RX**: return to receive once the transmit buffer has been empty for the **Auto RX delay** (2 s by default). With Auto RX off the transmitter stays keyed, sending diddle, until you press RX, which is what you want when typing a long over by hand. The box in the control row mirrors this setting.

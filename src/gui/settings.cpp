@@ -357,6 +357,13 @@ bool Settings::loadFrom(const std::string& path) {
   autoCqIntervalSec = integer(kf, "tx", "auto_cq_interval", autoCqIntervalSec);
   autoCqMacro = integer(kf, "tx", "auto_cq_macro", autoCqMacro);
   tx.monitorLevel = static_cast<float>(dbl(kf, "tx", "monitor_level", tx.monitorLevel));
+  {
+    const std::string m = str(kf, "tx", "cw_method", "rig");
+    tx.cwMethod = m == "audio" ? TxConfig::CwMethod::Audio : m == "winkeyer" ? TxConfig::CwMethod::WinKeyer : TxConfig::CwMethod::Rig;
+  }
+  tx.cwKeyerDevice = str(kf, "tx", "cw_keyer_device", tx.cwKeyerDevice);
+  tx.cwWpm = std::clamp(dbl(kf, "tx", "cw_wpm", tx.cwWpm), 5.0, 60.0);
+  tx.cwTxMode = str(kf, "tx", "cw_tx_mode", tx.cwTxMode);
   tx.cwIdAtEnd = boolean(kf, "tx", "cwid_at_end", tx.cwIdAtEnd);
   tx.cwIdText = str(kf, "tx", "cwid_text", tx.cwIdText);
   tx.cwIdWpm = dbl(kf, "tx", "cwid_wpm", tx.cwIdWpm);
@@ -399,6 +406,11 @@ bool Settings::loadFrom(const std::string& path) {
     std::string kl = "label_" + std::to_string(i + 1), kt = "text_" + std::to_string(i + 1);
     textMacros[i].label = str(kf, "macros_text", kl.c_str(), textMacros[i].label);
     textMacros[i].text = str(kf, "macros_text", kt.c_str(), textMacros[i].text);
+  }
+  for (size_t i = 0; i < cwMacros.size(); ++i) {
+    std::string kl = "label_" + std::to_string(i + 1), kt = "text_" + std::to_string(i + 1);
+    cwMacros[i].label = str(kf, "macros_cw", kl.c_str(), cwMacros[i].label);
+    cwMacros[i].text = str(kf, "macros_cw", kt.c_str(), cwMacros[i].text);
   }
   scpPath = str(kf, "log", "scp_path", scpPath);
   logDbPath = str(kf, "log", "db_path", logDbPath);
@@ -569,6 +581,10 @@ bool Settings::saveTo(const std::string& path) const {
   g_key_file_set_integer(kf, "tx", "auto_cq_interval", autoCqIntervalSec);
   g_key_file_set_integer(kf, "tx", "auto_cq_macro", autoCqMacro);
   g_key_file_set_double(kf, "tx", "monitor_level", tx.monitorLevel);
+  g_key_file_set_string(kf, "tx", "cw_method", tx.cwMethod == TxConfig::CwMethod::Audio ? "audio" : tx.cwMethod == TxConfig::CwMethod::WinKeyer ? "winkeyer" : "rig");
+  g_key_file_set_string(kf, "tx", "cw_keyer_device", tx.cwKeyerDevice.c_str());
+  g_key_file_set_double(kf, "tx", "cw_wpm", tx.cwWpm);
+  g_key_file_set_string(kf, "tx", "cw_tx_mode", tx.cwTxMode.c_str());
   g_key_file_set_boolean(kf, "tx", "cwid_at_end", tx.cwIdAtEnd);
   g_key_file_set_string(kf, "tx", "cwid_text", tx.cwIdText.c_str());
   g_key_file_set_double(kf, "tx", "cwid_wpm", tx.cwIdWpm);
@@ -612,6 +628,11 @@ bool Settings::saveTo(const std::string& path) const {
     std::string kl = "label_" + std::to_string(i + 1), kt = "text_" + std::to_string(i + 1);
     g_key_file_set_string(kf, "macros_text", kl.c_str(), textMacros[i].label.c_str());
     g_key_file_set_string(kf, "macros_text", kt.c_str(), textMacros[i].text.c_str());
+  }
+  for (size_t i = 0; i < cwMacros.size(); ++i) {
+    std::string kl = "label_" + std::to_string(i + 1), kt = "text_" + std::to_string(i + 1);
+    g_key_file_set_string(kf, "macros_cw", kl.c_str(), cwMacros[i].label.c_str());
+    g_key_file_set_string(kf, "macros_cw", kt.c_str(), cwMacros[i].text.c_str());
   }
   g_key_file_set_string(kf, "log", "scp_path", scpPath.c_str());
   g_key_file_set_string(kf, "log", "db_path", logDbPath.c_str());

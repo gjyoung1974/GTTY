@@ -187,7 +187,7 @@ int main() {
   CHECK(h.mode_ == ModemMode::Psk31);
   CHECK_EQ(S("modem.set_by_name", {V::string("OLIVIA-8/250")}), std::string("BPSK31"));
   CHECK_EQ(I("modem.get_bandwidth"), 250);
-  // CW (receive only) is a modem a logger can choose and reads back as fldigi's.
+  // CW is a modem a logger can choose and reads back as fldigi's.
   CHECK_EQ(S("modem.set_by_name", {V::string("CW")}), std::string("OLIVIA-8/250"));
   CHECK(h.mode_ == ModemMode::Cw);
   CHECK_EQ(S("modem.get_name"), std::string("CW"));

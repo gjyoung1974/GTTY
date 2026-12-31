@@ -23,7 +23,7 @@
 //                         Olivia's tones. --lsb: as on the lower sideband (QPSK, Olivia and Contestia differ)
 //          --cw [--tone HZ] [--wpm N]
 //                         decode / listen: CW, the station at this pitch (700). encode: a test signal
-//                         keyed at N words per minute (20); gtty itself does not transmit CW
+//                         keyed at N words per minute (20)
 #include <cctype>
 #include <chrono>
 #include <cstdio>

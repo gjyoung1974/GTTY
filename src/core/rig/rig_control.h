@@ -176,8 +176,13 @@ class RigControl {
   bool hasIfShift() const;
   // Sends text through the rig's own keyer (Hamlib rig_send_morse). In RTTY/FSK
   // mode on Elecraft K3/K4/KX3 and Kenwood TS-890 this keys FSK directly.
-  bool sendText(const std::string& text);
-  bool stopText();
+  // In CW it sends Morse at the keyer's speed.
+  virtual bool sendText(const std::string& text);
+  virtual bool stopText();
+  // The speed of the rig's CW keyer in words a minute (RIG_LEVEL_KEYSPD). keySpeed()
+  // returns 0 when the rig does not tell.
+  virtual bool setKeySpeed(int wpm);
+  virtual int keySpeed();
 
   std::function<void(const RigState&)> onState;  // called from the poller thread
 

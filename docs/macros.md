@@ -9,7 +9,28 @@ The twelve macro buttons, tied to **F1–F12**, send canned messages. A macro is
 
 **Right-click a button** to edit its label and text. Changes are saved to the active configuration at once.
 
-There are two sets of twelve. RTTY has one, in capitals, each transmission ending on a line of its own. PSK, Olivia and Contestia share the other, in upper and lower case and without the line breaks. The buttons, the F keys and Auto CQ use the set of the mode in use, and a right-click edits that set.
+There are three sets of twelve. RTTY has one, in capitals, each transmission ending on a line of its own. PSK, Olivia and Contestia share another, in upper and lower case and without the line breaks. CW has its own, for contesting (below). The buttons, the F keys and Auto CQ use the set of the mode in use, and a right-click edits that set.
+
+## The CW set
+
+In CW the buttons are a contest's, as short as the code is slow. Each keys the transmitter, sends and returns to receive by itself.
+
+| Key | Button | Sends | For |
+|---|---|---|---|
+| F1 | CQ | `CQ TEST <MYCALL> <MYCALL>` | Calling CQ; the button Auto CQ repeats |
+| F2 | EXCH | `<CALL> 5NN <XCHG>` | Running: the exchange to the station that called |
+| F3 | TU | `TU <MYCALL>` | Running: thanks, and the QSO is logged |
+| F4 | MYCALL | `<MYCALL>` | Searching: answering somebody's CQ |
+| F5 | S&P EXCH | `TU 5NN <XCHG>` | Searching: your exchange after theirs, and the QSO is logged |
+| F6 | NR | `<XCHG> <XCHG>` | Your exchange again, when asked |
+| F7 | CALL | `<CALL>` | Their call again, as a correction or to pick one out of several |
+| F8 | AGN | `AGN` | Everything again |
+| F9 | NR? | `NR?` | Their exchange again |
+| F10 | CALL? | `CALL?` | Their call again |
+| F11 | QRL? | `QRL?` | Is the frequency in use |
+| F12 | 73 | `<CALL> TU 73 DE <MYCALL> SK` | Ending a QSO outside a contest, logged |
+
+`<XCHG>` is the exchange of the contest chosen under *Preferences → Contest*: a serial number, a zone, a state. Without a contest it is empty, and a button that uses it says so and sends the report alone; for a plain serial number without setting a contest up, put `<CNTR>` in its place. The report is the cut `5NN`; write `<RST>` for the one in the log row. The speed is the **Speed** control under the scope.
 
 ## Tags
 

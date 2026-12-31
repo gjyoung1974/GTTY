@@ -19,6 +19,7 @@
 #include "core/dsp/scope_tube.h"
 #include "core/dsp/spectrum.h"
 #include "core/events.h"
+#include "core/dsp/cw_key_scope.h"
 #include "core/modem/cw_demod.h"
 #include "core/modem/decoder_bank.h"
 #include "core/modem/modem_mode.h"
@@ -114,6 +115,7 @@ class Receiver {
   DemodConfig cfg_;
   DecoderBank bank_;
   ScopeTube tube_;   // the tuning scope's own mark and space circuits (RTTY)
+  CwKeyScope cwScope_;   // and in CW the keying of the station being read
   bool tubeOn_ = true;
   Voter voter_;
   RxMode mode_ = RxMode::Rtty;
