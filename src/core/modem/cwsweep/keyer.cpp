@@ -4,6 +4,7 @@
 #include "keyer.hpp"
 
 #include <algorithm>
+#include <cstdint>
 #include <cmath>
 
 namespace cw {

@@ -19,6 +19,7 @@
 // the key-down state add their LLR. Text is committed once all surviving
 // hypotheses agree on it.
 
+#include <cstdint>
 #include <string>
 #include <vector>
 
