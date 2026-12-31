@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright (C) 2026 gtty contributors
-set(GTTY_CORE_TESTS test_baudot test_modem test_ml test_macros test_callsign test_wsjtx test_xmlrpc test_sockets test_cluster test_callbook test_cw test_voter test_codec2 test_skimmer test_spots test_pskreporter test_fllog test_xlog test_line_breaks test_noise_floor test_rx_highlight test_trailing_noise test_sideband test_rig_width test_qsy_hold test_rx_during_tx test_audio_devices test_psk31 test_psk_modes test_olivia test_fldigi_rpc test_log test_transmitter test_dsp_io test_log_upload test_hf_channel test_cabrillo test_n1mm test_scoring test_scope_tube)
+set(GTTY_CORE_TESTS test_baudot test_modem test_ml test_macros test_callsign test_wsjtx test_xmlrpc test_sockets test_cluster test_callbook test_cw test_cw_demod test_voter test_codec2 test_skimmer test_spots test_pskreporter test_fllog test_xlog test_line_breaks test_noise_floor test_rx_highlight test_trailing_noise test_sideband test_rig_width test_qsy_hold test_rx_during_tx test_audio_devices test_psk31 test_psk_modes test_olivia test_fldigi_rpc test_log test_transmitter test_dsp_io test_log_upload test_hf_channel test_cabrillo test_n1mm test_scoring test_scope_tube)
 # The serial ports are tried on pseudo-terminals and on a made-up /dev, which Windows
 # does not have: its serial code (src/core/rig/*_win.cpp) has no tests yet.
 if(NOT WIN32)

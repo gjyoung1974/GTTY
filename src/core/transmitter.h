@@ -132,9 +132,10 @@ class Transmitter : private TxSource {
   void pumpCatText();
   bool keyedCwId() const;        // CW ID goes out by keying PTT (non-AFSK methods)
   bool cwIdPossible() const;
+  bool receiveOnly() const;      // the mode is one gtty does not send (CW): a message says so
   bool tinyFskReady();           // the TinyFSK adapter can send, or a message says why not
   bool psk() const { return isPsk(mode_); }
-  bool audio() const { return isAudioMode(mode_); }   // PSK or Olivia
+  bool audio() const { return isAudioMode(mode_); }   // PSK or Olivia (and CW, in which nothing is sent)
   // The modulator of the audio mode in use.
   TextModulator& textMod() { return isOlivia(mode_) ? static_cast<TextModulator&>(olivia_) : psk_; }
   const TextModulator& textMod() const { return isOlivia(mode_) ? static_cast<const TextModulator&>(olivia_) : psk_; }

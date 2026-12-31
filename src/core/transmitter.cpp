@@ -157,6 +157,7 @@ std::string Transmitter::wrapLines(const std::string& text) {
 }
 
 void Transmitter::sendText(const std::string& typed) {
+  if (!canTransmit(mode_)) return;   // not kept for the next mode either
   lastTxActivity_ = std::chrono::steady_clock::now();
   if (audio()) {
     // Varicode and Olivia carry ASCII as typed. A line end goes out as CR LF, as fldigi sends it.
@@ -296,7 +297,14 @@ bool Transmitter::tinyFskReady() {
   return !why;
 }
 
+bool Transmitter::receiveOnly() const {
+  if (canTransmit(mode_)) return false;
+  if (events_) events_->push(MessageEvent{std::string(modemModeName(mode_)) + " is received only: gtty does not send it", true});
+  return true;
+}
+
 void Transmitter::startTx() {
+  if (receiveOnly()) return;
   if (tuning_) abortTx();
   if (txOn_) {
     stopping_ = false;
@@ -345,6 +353,7 @@ void Transmitter::startTx() {
 }
 
 bool Transmitter::startTune() {
+  if (receiveOnly()) return false;
   if (txOn_ && !tuning_) return false;
   if (tuning_) return true;
   if (!tinyFskReady()) return false;
@@ -385,6 +394,7 @@ bool Transmitter::cwIdPossible() const {
 
 void Transmitter::sendCwId() {
   if (cfg_.cwIdText.empty()) return;
+  if (receiveOnly()) return;
   if (!cwIdPossible()) {
     if (events_) events_->push(MessageEvent{"CW ID: not available with TinyFSK hardware PTT", true});
     return;

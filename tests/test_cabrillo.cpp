@@ -98,6 +98,7 @@ int main() {
   }
   CHECK_EQ(std::string(cabrilloMode("rtty")), std::string("RY"));
   CHECK_EQ(std::string(cabrilloMode("OLIVIA 8/250")), std::string("DG"));
+  CHECK_EQ(std::string(cabrilloMode("CW")), std::string("CW"));
 
   // ----------------------------------------------- the whole log
   CabrilloHeader h;
@@ -147,6 +148,10 @@ int main() {
     CHECK(has(multi, "CATEGORY-OPERATOR: MULTI-OP\r\n"));
     CHECK(has(multi, "599 04 ON  0\r\n"));
     CHECK(has(multi, "CATEGORY-MODE: DIGI\r\n"));    // not RTTY alone
+    Qso c = q;                                       // received in CW (issue #157)
+    c.mode = "CW";
+    CHECK(has(cabrilloLog(h, {c}), "CATEGORY-MODE: CW\r\n"));
+    CHECK(has(cabrilloLog(h, {q, c}), "CATEGORY-MODE: MIXED\r\n"));
 
     const std::string empty = cabrilloLog(CabrilloHeader{}, {});
     CHECK(has(empty, "CONTEST:\r\n"));               // the tags a robot looks for are always there

@@ -10,13 +10,13 @@
 namespace gtty {
 
 enum class ModemMode {
-  Rtty, Psk31, Psk63, Qpsk31, Qpsk63,
+  Rtty, Cw, Psk31, Psk63, Qpsk31, Qpsk63,
   Olivia4_125, Olivia4_250, Olivia8_250, Olivia8_500, Olivia16_500, Olivia16_1000, Olivia32_1000,
   Contestia4_125, Contestia4_250, Contestia8_250, Contestia8_500, Contestia16_500, Contestia16_1000, Contestia32_1000,
 };
 
 // The modem a mode runs on: the modes of one kind differ in its parameters only.
-enum class ModemKind { Rtty, Psk, Olivia };
+enum class ModemKind { Rtty, Psk, Olivia, Cw };
 
 struct ModemInfo {
   ModemMode mode;
@@ -37,6 +37,8 @@ struct ModemInfo {
 // In the order of the Mode control.
 inline constexpr ModemInfo kModemTable[] = {
     {ModemMode::Rtty, ModemKind::Rtty, "RTTY", "RTTY", "RTTY", "", 0.0, 0, 0, 110, false},
+    // CW is received only (issue #157): the keyed tone of one station, tuned by its pitch.
+    {ModemMode::Cw, ModemKind::Cw, "CW", "CW", "CW", "", 0.0, 0, 0, 1, false},
     {ModemMode::Psk31, ModemKind::Psk, "PSK31", "BPSK31", "PSK", "PSK31", 31.25, 0, 0, 59, false},
     {ModemMode::Psk63, ModemKind::Psk, "PSK63", "BPSK63", "PSK", "PSK63", 62.5, 0, 0, 60, false},
     {ModemMode::Qpsk31, ModemKind::Psk, "QPSK31", "QPSK31", "PSK", "QPSK31", 31.25, 0, 0, 72, true},
@@ -73,14 +75,21 @@ inline bool isPsk(ModemMode m) { return modemInfo(m).kind == ModemKind::Psk; }
 inline bool isOlivia(ModemMode m) { return modemInfo(m).kind == ModemKind::Olivia; }
 inline bool isContestia(ModemMode m) { return isOlivia(m) && modemInfo(m).variant; }
 inline bool isQpsk(ModemMode m) { return modemInfo(m).kind == ModemKind::Psk && modemInfo(m).variant; }
+inline bool isCw(ModemMode m) { return modemInfo(m).kind == ModemKind::Cw; }
 // PSK and Olivia go out as audio on a sideband and are tuned by one audio frequency, the
-// middle of the signal; RTTY has its mark and space, and may be keyed.
+// middle of the signal, and so is CW, by its pitch; RTTY has its mark and space, and may
+// be keyed.
 inline bool isAudioMode(ModemMode m) { return modemInfo(m).kind != ModemKind::Rtty; }
+// gtty decodes CW and does not send it: no text, no Tune, no CW ID in that mode.
+inline bool canTransmit(ModemMode m) { return !isCw(m); }
+// The band the CW decoder marks on the waterfall: a station within it is read with AFC on
+// (CwConfig::afcRangeHz either side of the tone).
+inline constexpr double kCwWidthHz = 100.0;
 // How wide the signal is: the symbol rate in PSK, the band of tones in Olivia, 0 in RTTY
 // (whose width is its shift, a setting).
 inline double modemWidthHz(ModemMode m) {
   const ModemInfo& i = modemInfo(m);
-  return i.kind == ModemKind::Psk ? i.baud : i.kind == ModemKind::Olivia ? i.bandwidthHz : 0.0;
+  return i.kind == ModemKind::Psk ? i.baud : i.kind == ModemKind::Olivia ? i.bandwidthHz : i.kind == ModemKind::Cw ? kCwWidthHz : 0.0;
 }
 // Symbol rate of a PSK mode; PSK31's for a mode that is not PSK.
 inline double pskBaud(ModemMode m) { return isPsk(m) ? modemInfo(m).baud : 31.25; }

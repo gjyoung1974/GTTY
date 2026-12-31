@@ -124,8 +124,29 @@ bool looksLikeRtty(const Spot& s) {
   return false;
 }
 
+// CW by what the spot says, or by a frequency below the band's digital segment when it
+// names no mode at all.
+bool looksLikeCw(const Spot& s) {
+  const std::string c = upper(s.comment);
+  if (c == "CW" || c.find("CW ") == 0 || c.find(" CW") != std::string::npos) return true;
+  static const char* others[] = {"RTTY", "FT8", "FT4", "PSK", "JS8", "JT65", "JT9", "MSK", "OLIVIA", "CONTESTIA", "WSPR",
+                                 "MFSK", "SSB", "USB", "LSB", "FM ", "SSTV", "AM ", "FSK441", "Q65"};
+  for (const char* o : others) {
+    if (c.find(o) != std::string::npos) return false;
+    if (c == trim(o)) return false;
+  }
+  const double k = s.freqHz / 1000.0;
+  struct Seg { double lo, hi; };
+  static const Seg segs[] = {{1800, 1838},   {3500, 3570},   {7000, 7040},   {10100, 10130}, {14000, 14070},
+                             {18068, 18095}, {21000, 21070}, {24890, 24915}, {28000, 28070}, {50000, 50100}};
+  for (const auto& g : segs)
+    if (k >= g.lo && k < g.hi) return true;
+  return false;
+}
+
 bool spotMatchesMode(const Spot& s, ModemKind kind) {
   if (kind == ModemKind::Rtty) return looksLikeRtty(s);
+  if (kind == ModemKind::Cw) return looksLikeCw(s);
   const std::string c = upper(s.comment);
   if (kind == ModemKind::Olivia) return c.find("OLIVIA") != std::string::npos || c.find("CONTESTIA") != std::string::npos;
   if (c.find("PSK") != std::string::npos) return true;

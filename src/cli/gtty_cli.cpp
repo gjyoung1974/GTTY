@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 gtty contributors
 // gtty-cli: command-line RTTY tools built on the gtty core.
-//   gtty-cli encode "TEXT" out.wav [opts]     generate a WAV file: AFSK RTTY, or PSK, Olivia or Contestia
+//   gtty-cli encode "TEXT" out.wav [opts]     generate a WAV file: AFSK RTTY, or PSK, Olivia, Contestia or a CW test signal
 //   gtty-cli decode in.wav [opts]             decode a recording
 //   gtty-cli listen [opts]                    decode live audio to stdout
 //   gtty-cli record out.wav [--seconds N]     capture live audio to a WAV file
@@ -21,6 +21,9 @@
 //                         encode / decode / listen: PSK, Olivia or Contestia (tones/bandwidth, as 8/250)
 //                         instead of RTTY, at this audio frequency (1500): the PSK carrier, the middle of
 //                         Olivia's tones. --lsb: as on the lower sideband (QPSK, Olivia and Contestia differ)
+//          --cw [--tone HZ] [--wpm N]
+//                         decode / listen: CW, the station at this pitch (700). encode: a test signal
+//                         keyed at N words per minute (20); gtty itself does not transmit CW
 #include <cctype>
 #include <chrono>
 #include <cstdio>
@@ -37,6 +40,7 @@
 #include "core/dsp/resampler.h"
 #include "core/version.h"
 #include "core/events.h"
+#include "core/modem/cw.h"
 #include "core/modem/olivia_modulator.h"
 #include "core/modem/psk_modulator.h"
 #include "core/modem/rtty_modulator.h"
@@ -75,6 +79,8 @@ struct Opts {
   bool iq = false;        // treat a stereo file as I/Q baseband
   ModemMode modem = ModemMode::Rtty;   // decode / listen: PSK or Olivia instead of RTTY
   double carrier = 1500;  // PSK audio carrier, or the middle of Olivia's tones
+  double cwTone = 700;    // CW: the pitch of the station to read
+  double cwWpm = 20;      // CW encode: the speed of the test signal
   bool lsb = false;       // PSK, Olivia: the signal is, or is to be, as on the lower sideband
   double iqCenter = 0;    // audio frequency the baseband center is shifted to (0 = rate/4)
   std::vector<std::string> positional;
@@ -134,6 +140,9 @@ Opts parse(int argc, char** argv) {
       const std::string v = next();
       if (!modemFromName((a == "--olivia" ? "OLIVIA " : "CONTESTIA ") + v, o.modem) && o.badOption.empty()) o.badOption = a + " " + v;
     }
+    else if (a == "--cw") o.modem = ModemMode::Cw;
+    else if (a == "--tone") o.cwTone = atof(next().c_str());
+    else if (a == "--wpm") o.cwWpm = atof(next().c_str());
     else if (a == "--lsb") o.lsb = true;
     else if (a == "--carrier") o.carrier = atof(next().c_str());
     // A mistyped option must not be taken for a file name ("No such file or directory").
@@ -158,9 +167,14 @@ DemodConfig demodConfig(const Opts& o) {
   return c;
 }
 
-// Switch the receiver to PSK or Olivia when asked to.
+// Switch the receiver to PSK, Olivia or CW when asked to.
 void applyPsk(Receiver& rx, const Opts& o) {
   if (!isAudioMode(o.modem)) return;
+  CwConfig cc = rx.cwConfig();
+  cc.toneHz = o.cwTone;
+  cc.afc = o.afc;
+  cc.squelch = static_cast<float>(o.squelch);
+  rx.configureCw(cc);
   PskConfig c = rx.pskConfig();
   c.carrierHz = o.carrier;
   c.afc = o.afc;
@@ -188,6 +202,16 @@ void applyFilterOverrides(Receiver& rx, const Opts& o) {
 // PSK, Olivia or Contestia: the text as the transmitter sends it, with its preamble and
 // postamble or its edge tones, between two stretches of silence.
 std::vector<float> encodeAudioMode(const Opts& o, const std::string& text) {
+  if (isCw(o.modem)) {   // a keyed tone, as the CW ID is made: something for the decoder to read
+    const auto el = morseElements(text, o.cwWpm > 0 ? o.cwWpm : 20);
+    CwTone tone;
+    tone.prepare(el, o.rate, o.cwTone, 0.6f);
+    std::vector<float> out(static_cast<size_t>(o.rate * 0.5), 0.f);
+    const size_t at = out.size(), n = static_cast<size_t>(cwDuration(el) * o.rate) + 1;
+    out.resize(at + n + static_cast<size_t>(o.rate * 0.5), 0.f);
+    tone.generate(out.data() + at, n);
+    return out;
+  }
   PskModulator psk(o.rate);
   OliviaModulator olivia(o.rate);
   TextModulator* mod = &psk;
@@ -323,7 +347,9 @@ int cmdDecode(const Opts& o) {
     DemodStatus st = rx.audioStatus();
     st.afcOffsetHz = last.afcOffsetHz;
     st.quality = last.quality;
-    std::cout << "== " << modemModeName(o.modem) << " (chars " << st.chars << ", AFC " << st.afcOffsetHz << " Hz, quality " << st.quality << ") ==\n";
+    std::cout << "== " << modemModeName(o.modem) << " (chars " << st.chars << ", AFC " << st.afcOffsetHz << " Hz, quality " << st.quality;
+    if (isCw(o.modem)) std::cout << ", " << last.wpm << " WPM";
+    std::cout << ") ==\n";
     const size_t slot = static_cast<size_t>(rx.primarySlot());
     if (slot < text.size() && !o.quiet) std::cout << text[slot] << "\n";
     return 0;

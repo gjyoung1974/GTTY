@@ -15,6 +15,15 @@ add_library(gttycore STATIC
   modem/voter.cpp
   modem/skimmer.cpp
   modem/cw.cpp
+  modem/cw_demod.cpp
+  modem/cwsweep/morse.cpp
+  modem/cwsweep/lm.cpp
+  modem/cwsweep/stft.cpp
+  modem/cwsweep/keyer.cpp
+  modem/cwsweep/decoder.cpp
+  modem/cwsweep/softdecoder.cpp
+  modem/cwsweep/callsign.cpp
+  modem/cwsweep/engine.cpp
   modem/varicode.cpp
   modem/psk_demod.cpp
   modem/psk_skimmer.cpp

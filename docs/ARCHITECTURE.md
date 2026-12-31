@@ -624,14 +624,46 @@ tone, by sideband) and tunes the main decoders to a clicked entry.
 
 ### Modes (src/core/modem/modem_mode.h)
 
-`kModemTable` has one row per mode: its kind (RTTY, PSK or Olivia), the names it goes by
+`kModemTable` has one row per mode: its kind (RTTY, PSK, Olivia or CW), the names it goes by
 in the window, over XML-RPC (fldigi's) and in ADIF, and the parameter that sets it apart
 from the other modes of its kind (the PSK symbol rate; Olivia's tones and bandwidth), the
 variant of its modem (QPSK in PSK, Contestia in Olivia) and fldigi's number for it
 (`modem.get_id`). The Mode control, the settings file, `modem.get_names` and the ADIF export read the table, so
 a mode whose modem exists is added as a row. PSK and Olivia are the "audio modes": tuned
 by one audio frequency, sent as audio through a `TextModulator`, one decoder on the
-primary slot.
+primary slot. CW is tuned and printed the same way and is not sent: `canTransmit()` is
+false for it, and the transmitter refuses text, Tune and the CW ID in that mode.
+
+### CW (src/core/modem/cw_demod.cpp, src/core/modem/cwsweep/)
+
+Receive only (issue #157). The decoding is done by the engine of
+[cwsweep](https://github.com/gjyoung1974/cw-sweep), the same author's multi-channel CW
+decoder, whose core is in `src/core/modem/cwsweep/` as it is there, in its own namespace
+(`cw`); the README in that directory lists the two differences. In short: an STFT
+channelizer (50 Hz wide, a frame every 5 ms) over the whole passband, a noise floor and
+detection per bin, and for each station found a filter matched to its dits with AFC, the
+likelihood of key-down per frame for a Rician carrier with the signal level marginalised
+(QSB), a timing model of dit length, weight and letter and word gaps fitted as the station
+sends, and a beam search over Morse patterns scored by those likelihoods and a weak
+character bigram model.
+
+`CwDemod` is what the receiver sees. The engine reads every station from 150 to 4000 Hz;
+`CwDemod` passes on the text of one, the channel nearest `CwConfig::toneHz` within
+`afcRangeHz` (50 Hz; 15 Hz with AFC off), so that retuning chooses among stations already
+being read and resets nothing. It spells the prosigns out, ends the line when the channel
+has not keyed for four seconds (`ChannelInfo::idleSec`, looked at every tenth of a second
+of audio, so that the text does not depend on how the audio is cut up) and reports the
+channel's offset, signal to noise and speed as a `DemodStatus` (`wpm` is CW's).
+
+In the receiver CW is one more decoder on the primary slot. Unlike the others it is not
+fed the silence of a transmission: it measures signals against the noise floor. When the
+transmitter is keyed, `finish()` prints what the followed station had not yet committed
+and marks the history as not to be looked at; on return to receive, and on a change of
+mode, `reset()` drops the engine, so nothing begun before is finished after.
+
+A CW Skimmer would be the engine's other channels sent out as `SkimmerTextEvent`s, and its
+callsign extraction (`callsign.cpp`, unused so far); sending CW needs a keyed transmit path
+(the rig's keyer over CAT, or a WinKeyer), which gtty does not have.
 
 ### PSK31 and PSK63 (src/core/modem/psk_demod.cpp)
 

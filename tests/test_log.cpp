@@ -54,6 +54,8 @@ int main() {
     CHECK_EQ(m, std::string("OLIVIA")); CHECK_EQ(sub, std::string("OLIVIA 8/250"));
     adifMode("CONTESTIA 4/250", m, sub);
     CHECK_EQ(m, std::string("CONTESTI")); CHECK(sub.empty());
+    adifMode("CW", m, sub);
+    CHECK_EQ(m, std::string("CW")); CHECK(sub.empty());
     adifMode("FT8", m, sub);              // nothing gtty has: stands as it is
     CHECK_EQ(m, std::string("FT8")); CHECK(sub.empty());
   }

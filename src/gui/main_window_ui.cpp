@@ -110,7 +110,7 @@ void MainWindow::buildUi(AdwApplication* app) {
   wf_.radioFrequency = [this](double audioHz) { return dialFreqHz() > 0 ? audioMarkRadioFrequency(audioHz) : -1.0; };
   wf_.onLabelClick = [this](double markHz, const std::string& call) { tuneToSkimmed(markHz, call); };
   wf_.onNudge = [this](double deltaHz) {
-    if (audioMode()) { setPskCarrier(settings_.pskCarrierHz + deltaHz / 5.0, true); return; }   // 2 Hz steps
+    if (audioMode()) { setPskCarrier(carrierHz() + deltaHz / 5.0, true); return; }   // 2 Hz steps
     if (fixedToneRtty()) {
       if (tx_.transmitting()) { toast("Not while transmitting"); return; }
       if (!rigState_.connected || rigState_.freqHz <= 0) { toast("Waiting for rig frequency"); return; }
@@ -125,7 +125,7 @@ void MainWindow::buildUi(AdwApplication* app) {
     if (!rig_.isOpen()) { toast("Rig not connected"); return; }
     if (tx_.transmitting()) { toast("Not while transmitting"); return; }
     if (!rigState_.connected || rigState_.freqHz <= 0) { toast("Waiting for rig frequency"); return; }
-    double delta = hz - (audioMode() ? settings_.pskCarrierHz : settings_.rtty.centerFreq());
+    double delta = hz - (audioMode() ? carrierHz() : settings_.rtty.centerFreq());
     queueQsy(std::round(rigState_.freqHz + (lsbLike() ? -delta : delta)));
     rx_.resetAfc();
   };

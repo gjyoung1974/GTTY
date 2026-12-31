@@ -105,6 +105,28 @@ float peakOf(const std::vector<float>& x) {
 int main() {
   const RttyParams p;
 
+  // ----------------------------------------------- CW is received only (issue #157)
+  {
+    TxConfig tc;
+    tc.cwIdText = "N0CALL";
+    Bench b(tc);
+    b.tx.setMode(ModemMode::Cw);
+    b.tx.sendText("cq de N0CALL");
+    CHECK_EQ(b.tx.pending(), size_t{0});
+    b.tx.startTx();
+    CHECK(!b.tx.transmitting());
+    CHECK(!b.tx.startTune());
+    CHECK(!b.tx.tuning());
+    b.tx.sendCwId();
+    CHECK(!b.tx.transmitting());
+    CHECK(!b.tx.sendingCwId());
+    b.tx.setMode(ModemMode::Psk31);        // nothing typed in CW goes out in the next mode
+    CHECK_EQ(b.tx.pending(), size_t{0});
+    b.tx.startTx();
+    CHECK(b.tx.transmitting());
+    b.tx.abortTx();
+  }
+
   // ----------------------------------------------- text out, echo back, a graceful stop
   {
     TxConfig tc;

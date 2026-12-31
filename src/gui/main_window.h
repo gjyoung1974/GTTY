@@ -82,8 +82,13 @@ class MainWindow {
   void applyRttyParams(bool resetAfc);   // the modem parameters of both modes, and the waterfall cursors
   // The mode in use is PSK; is PSK or Olivia, the modes sent as audio and tuned by one
   // frequency (settings_.pskCarrierHz: the PSK carrier, the middle of Olivia's band).
+  // CW is one of them as far as tuning goes (its frequency is settings_.cwToneHz, the
+  // pitch of the station read), and is not sent.
   bool psk() const { return isPsk(settings_.rxMode); }
   bool audioMode() const { return isAudioMode(settings_.rxMode); }
+  bool cw() const { return isCw(settings_.rxMode); }
+  // The audio frequency the decoder of the audio mode in use is tuned to.
+  double carrierHz() const { return settings_.carrierFor(settings_.rxMode); }
   const char* modeName() const { return modemModeName(settings_.rxMode); }
   // Half the width of the PSK or Olivia signal: where the waterfall cursors go either side of its middle.
   double signalHalfWidthHz() const { return modemWidthHz(settings_.rxMode) / 2.0; }

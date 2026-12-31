@@ -37,6 +37,9 @@ Receiver::Receiver(AudioEngine* engine, EventQueue* events)
     if ((c >= 32 && c < 127) || c == '\n' || c == '\r') pendingText_[voteSlot()].push_back(c);
   };
   olivia_.onChar = psk_.onChar;
+  cwCfg_.sampleRate = kInternalRate;
+  cw_.configure(cwCfg_);
+  cw_.onChar = psk_.onChar;
 }
 
 void Receiver::setMode(RxMode m) {
@@ -59,6 +62,7 @@ void Receiver::setMode(RxMode m) {
     olivia_.configure(oliviaCfg_);
   }
   olivia_.reset();
+  cw_.reset();
   configurePskSkimmer();
 }
 
@@ -99,9 +103,16 @@ void Receiver::configurePsk(const PskConfig& c) {
   olivia_.configure(oliviaCfg_);
 }
 
+void Receiver::configureCw(const CwConfig& c) {
+  std::lock_guard<std::mutex> lk(mu_);
+  cwCfg_ = c;
+  cwCfg_.sampleRate = kInternalRate;
+  cw_.configure(cwCfg_);
+}
+
 DemodStatus Receiver::audioStatus() const {
   std::lock_guard<std::mutex> lk(mu_);
-  return isOlivia(mode_) ? olivia_.status() : psk_.status();
+  return isCw(mode_) ? cw_.status() : isOlivia(mode_) ? olivia_.status() : psk_.status();
 }
 
 void Receiver::rebuildVoter() {
@@ -248,12 +259,14 @@ void Receiver::muteChanged(bool muted) {
       for (size_t i = 0; i < trailing_.size(); ++i) trailing_[i].finish(pendingText_[i]);
     }
     if (isOlivia(mode_)) olivia_.finish();
+    if (isCw(mode_)) cw_.finish();
     flushEvents();
   } else {
     voter_.reset();
     for (auto& t : trailing_) t.reset();
     psk_.reset();
     olivia_.reset();
+    cw_.reset();
     spectrum_.restart();   // the waterfall shows the band again at once, not as the silence leaves the window
   }
   mutedNow_ = muted;
@@ -266,6 +279,7 @@ void Receiver::finish() {
     for (size_t i = 0; i < trailing_.size(); ++i) trailing_[i].finish(pendingText_[i]);
   }
   if (isOlivia(mode_)) olivia_.finish();
+  if (isCw(mode_)) cw_.finish();
   flushEvents();
 }
 
@@ -295,7 +309,11 @@ void Receiver::processInternal(const float* inConst, size_t n) {
     for (auto& sample : filtered_) sample = adaptiveNotch_.process(sample);
     in = filtered_.data();
   }
-  if (isPsk(mode_)) {
+  if (isCw(mode_)) {
+    // Not the silence of a transmission: the decoder measures its signals against the
+    // noise, and what it heard before keying was printed then (muteChanged).
+    if (!mutedNow_) cw_.process(in, n);
+  } else if (isPsk(mode_)) {
     psk_.process(in, n);   // samplePos_ is the RTTY engines' clock and stands still with them
     if (skimmerOn_) pskSkimmer_.process(in, n);
   } else if (isOlivia(mode_)) {
@@ -363,13 +381,13 @@ void Receiver::flushEvents() {
             if ((c >= 32 && c < 127) || c == '\n' || c == '\r') text.push_back(c);
           if (!text.empty()) events_->push(SkimmerTextEvent{hz, q, text});
         });
-    } else {
+    } else if (isOlivia(mode_)) {
       ToneEvent tones;
       tones.margin = OliviaDemod::kToneMargin;
       olivia_.toneLevels(tones.levels);
       events_->push(std::move(tones));
     }
-    events_->push(DemodStatusEvent{kStatusSlot, isOlivia(mode_) ? olivia_.status() : psk_.status(), afcEpoch_.load()});
+    events_->push(DemodStatusEvent{kStatusSlot, isCw(mode_) ? cw_.status() : isOlivia(mode_) ? olivia_.status() : psk_.status(), afcEpoch_.load()});
     if (engine_) events_->push(LevelEvent{engine_->inputPeak(), engine_->inputOverruns()});
     return;
   }

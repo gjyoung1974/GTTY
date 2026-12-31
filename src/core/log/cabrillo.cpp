@@ -42,7 +42,8 @@ int bandBottomKhz(const std::string& band) {
 }  // namespace
 
 const char* cabrilloMode(const std::string& mode) {
-  return upperOf(mode) == "RTTY" ? "RY" : "DG";
+  const std::string m = upperOf(mode);
+  return m == "RTTY" ? "RY" : m == "CW" ? "CW" : "DG";
 }
 
 int cabrilloKhz(const Qso& q) {
@@ -79,9 +80,13 @@ std::string cabrilloLog(const CabrilloHeader& h, const std::vector<Qso>& qsos) {
     if (!v.empty()) out += ' ' + v;
     out += "\r\n";
   };
-  // RTTY alone is RTTY; anything else gtty sends is a digital mode.
-  bool allRtty = true;
-  for (const Qso& q : qsos) if (upperOf(q.mode) != "RTTY") allRtty = false;
+  // RTTY alone is RTTY and CW alone is CW; anything else gtty sends is a digital mode,
+  // and CW among the others makes the log a mixed one.
+  bool allRtty = true, allCw = !qsos.empty(), anyCw = false;
+  for (const Qso& q : qsos) {
+    if (upperOf(q.mode) != "RTTY") allRtty = false;
+    if (upperOf(q.mode) == "CW") anyCw = true; else allCw = false;
+  }
   const bool multiOp = upperOf(oneLine(h.categoryOperator)) == "MULTI-OP";
 
   tag("START-OF-LOG", "3.0");
@@ -91,7 +96,7 @@ std::string cabrilloLog(const CabrilloHeader& h, const std::vector<Qso>& qsos) {
   tag("CATEGORY-OPERATOR", upperOf(h.categoryOperator));
   tag("CATEGORY-ASSISTED", upperOf(h.categoryAssisted));
   tag("CATEGORY-BAND", upperOf(h.categoryBand));
-  tag("CATEGORY-MODE", allRtty ? "RTTY" : "DIGI");
+  tag("CATEGORY-MODE", allCw ? "CW" : anyCw ? "MIXED" : allRtty ? "RTTY" : "DIGI");
   tag("CATEGORY-POWER", upperOf(h.categoryPower));
   tag("CATEGORY-STATION", upperOf(h.categoryStation));
   tag("CATEGORY-TRANSMITTER", upperOf(h.categoryTransmitter));

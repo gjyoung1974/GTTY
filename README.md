@@ -35,6 +35,9 @@ The modem-only view (**Ctrl+M**) is for when a contest logger drives gtty: the b
   callsign and frequency; click one to tune to it.
 - **PSK31, PSK63, QPSK, Olivia and Contestia** besides RTTY, on the Mode control.
   [Tuning](docs/tuning.md)
+- **CW receive**: the station under the cursor decoded at any speed, with the engine of
+  [cwsweep](https://github.com/gjyoung1974/cw-sweep). gtty does not send CW.
+  [Tuning](docs/tuning.md#cw)
 - **Waterfall, spectrum and XY tuning scope**, click or drag to tune, AFC, notch
   filters. [The main window](docs/main-window.md)
 - **Transmit** by AFSK audio, true FSK through a serial UART (45.45 baud, 5N2) or a

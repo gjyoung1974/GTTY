@@ -19,6 +19,7 @@
 #include "core/dsp/scope_tube.h"
 #include "core/dsp/spectrum.h"
 #include "core/events.h"
+#include "core/modem/cw_demod.h"
 #include "core/modem/decoder_bank.h"
 #include "core/modem/modem_mode.h"
 #include "core/modem/olivia_demod.h"
@@ -30,7 +31,7 @@
 
 namespace gtty {
 
-// What the receiver decodes. In PSK and Olivia the RTTY engines and the vote rest and one
+// What the receiver decodes. In PSK, Olivia and CW the RTTY engines and the vote rest and one
 // decoder of the mode prints on the primary slot. The Skimmer reads RTTY or, in the PSK
 // modes, PSK; in Olivia it rests.
 using RxMode = ModemMode;
@@ -60,13 +61,17 @@ class Receiver {
   const PskConfig& pskConfig() const { return pskCfg_; }
   void configurePsk(const PskConfig& c);
   const OliviaConfig& oliviaConfig() const { return oliviaCfg_; }
+  // The CW decoder: the pitch of the station to read, AFC and squelch. The PSK and Olivia
+  // decoder keep their own carrier.
+  const CwConfig& cwConfig() const { return cwCfg_; }
+  void configureCw(const CwConfig& c);
   // The receiver is on the lower sideband: Olivia's tones and QPSK's quarter turns are the
   // other way round. (BPSK does not care.)
   void setAudioReverse(bool lowerSideband);
   // Olivia: how far either side of the centre a signal is looked for (negative: a quarter
   // of the bandwidth) and how many blocks its text is held back by.
   void setOliviaOptions(double searchHz, int holdBlocks);
-  // Of the PSK or Olivia decoder, whichever the mode uses.
+  // Of the PSK, Olivia or CW decoder, whichever the mode uses.
   DemodStatus audioStatus() const;
   void setSlotEnabled(size_t slot, bool enabled, bool votes);
   // Edit one engine's configuration under the DSP lock (filter length, mode presets, ...).
@@ -116,6 +121,8 @@ class Receiver {
   PskDemod psk_;
   OliviaConfig oliviaCfg_;
   OliviaDemod olivia_;
+  CwConfig cwCfg_;
+  CwDemod cw_;
   // Per text slot (engines, then the vote): sets the noise after a transmission apart from its last word.
   std::vector<TrailingNoise> trailing_;
   std::vector<float> lastConfidence_;   // of each engine's latest code

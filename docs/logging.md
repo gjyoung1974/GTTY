@@ -103,7 +103,7 @@ After the contest, **Export Cabrillo…** in the menu writes the contest's QSOs,
 QSO: 14073 RY 2026-09-26 0006 N0CALL        599 05 CA  VA3PC         599 04 ON
 ```
 
-RTTY is `RY`; PSK, Olivia and Contestia are `DG`. The frequency is in kHz, the bottom of the band when no rig was connected. A multi-operator log gets the transmitter column, always `0`.
+RTTY is `RY`; PSK, Olivia and Contestia are `DG`; a QSO logged in CW is `CW`, and `CATEGORY-MODE` is then `CW`, or `MIXED` when the log has other modes too. The frequency is in kHz, the bottom of the band when no rig was connected. A multi-operator log gets the transmitter column, always `0`.
 
 Read the file before you send it: it is plain text, and the sponsor's robot answers with what it does not like. Set **Contest** back to blank when the contest is over.
 

@@ -90,6 +90,13 @@ int main() {
   CHECK_EQ(c.bands[4].presetFor(RxMode::Rtty), 14080000.0);
   CHECK_EQ(c.bands[4].presetFor(RxMode::Qpsk31), 14071000.0);
   CHECK_EQ(c.bands[4].presetFor(RxMode::Contestia8_250), 14071500.0);
+  // CW: its own tone, band frequencies and memory.
+  CHECK_EQ(c.cwToneHz, 700.0);
+  CHECK_EQ(c.bands[4].presetFor(RxMode::Cw), 14030000.0);
+  CHECK(&c.carrierFor(RxMode::Cw) == &c.cwToneHz && &c.carrierFor(RxMode::Psk31) == &c.pskCarrierHz);
+  c.cwToneHz = 600;
+  c.bands[4].cwHz = 14025000;
+  c.bands[4].lastFor(RxMode::Cw) = 14012300;
   CHECK_EQ(c.tx.pskLevel, c.tx.afskLevel);   // a file from before the level existed keeps the AFSK level
   CHECK(c.textMacros[0].text.find("de <MYCALL>") != std::string::npos);
   CHECK(&c.macrosFor(RxMode::Olivia8_250) == &c.textMacros && &c.macrosFor(RxMode::Rtty) == &c.macros);
@@ -136,6 +143,19 @@ int main() {
   CHECK_EQ(again.pskAfcRangeHz, 8.0);
   CHECK_EQ(again.oliviaSearchHz, 100.0);
   CHECK_EQ(again.oliviaHoldBlocks, 1);
+  CHECK_EQ(again.cwToneHz, 600.0);
+  CHECK_EQ(again.pskCarrierHz, 1234.0);                // the PSK carrier is not the CW tone
+  CHECK_EQ(again.bands[4].cwHz, 14025000.0);
+  CHECK_EQ(again.bands[4].cwLastHz, 14012300.0);
+  {   // CW as the mode in use comes back after a restart
+    again.rxMode = RxMode::Cw;
+    again.save();
+    Settings cw;
+    cw.load();
+    CHECK(cw.rxMode == RxMode::Cw);
+    cw.rxMode = RxMode::Psk31;
+    cw.save();
+  }
   CHECK_EQ(again.waterfallZoom, 4);
   CHECK_EQ(again.textMacros[0].label, std::string("CQ psk"));
   CHECK_EQ(again.macros[0].label, std::string("CQ"));   // RTTY's set is untouched

@@ -3,7 +3,10 @@ Upstream-Name: gtty
 Upstream-Contact: Gordon Young <gjyoung1974@gmail.com>
 Source: https://github.com/gjyoung1974/GTTY
 Comment:
- All of the source is gtty's own: no file is taken from another program. The
+ All of the source is gtty's own. The CW decoding engine in
+ src/core/modem/cwsweep is taken from cwsweep, a program of the same author
+ (https://github.com/gjyoung1974/cw-sweep); no file is taken from anyone
+ else's program. The
  modes and protocols it implements are other people's designs, written here
  from their published descriptions: Olivia by Pawel Jalocha, SP9VRC, and
  Contestia by Nick Fedoseev, UT2UZ; PSK31 and its Varicode by Peter Martinez,

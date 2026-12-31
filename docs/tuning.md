@@ -184,6 +184,37 @@ An Olivia QSO is logged with its mode, e.g. OLIVIA 8/250, and exported to ADIF a
 
 gtty's Olivia has been checked against fldigi's own code in both directions on simulated signals, in all seven modes; Contestia in four of them (4/125, 8/250, 16/500 on the lower sideband, 32/1000), and Olivia on the lower sideband in two. Neither has been on the air yet.
 
+## CW
+
+gtty reads CW: choose **CW** under **Mode**. It does not send it. In CW the **TX** and **Tune** buttons are greyed out, macros and the CW ID send nothing, and a logger that asks for a transmission over XML-RPC gets none. (The CW ID at the end of an RTTY or PSK transmission is a different thing and is as it was.)
+
+The decoder is the engine of [cwsweep](https://github.com/gjyoung1974/cw-sweep). It reads every keyed signal in the receiver's passband at once and finds each station's speed, weight and spacing as it sends, by hand or by keyer, from about 8 to 50 words per minute. Of those stations gtty prints one, the one nearest the cursor.
+
+- **Waterfall.** The cursor is 100 Hz wide. Click on a signal, or drag the cursor over it: with **AFC** on, the station nearest the middle of the cursor and within it (50 Hz either side) is read, and the AFC readout shows how far off it is, with its speed: `AFC +12 Hz  24 WPM`. With **AFC** off a station has to be within 15 Hz of where you clicked, which keeps a stronger neighbor out. Moving the cursor to another station loses nothing: it was being read already, and what it sends from then on is printed.
+- **Tone.** The cursor's audio frequency is CW's own (700 Hz to begin with), under *Preferences → RTTY → CW*; a click on the waterfall sets it as well. It is not the PSK carrier, which is where you left it when you go back.
+- **Text** is in capitals, with a space between words. The prosigns are spelled out: `<AR>`, `<SK>`, `<AS>` and `<KN>`; BT is `=`. A new line begins when the station has not keyed for four seconds, or has gone. Text comes a word or so late: the decoder decides on a character when what follows it has made it certain.
+- **The first words of a station** not heard before are read from about two seconds before it was noticed, once its speed and spacing are known, which takes a word or two. They then appear at once.
+- **Nothing is printed without a station.** A signal has to stand out of the noise and be keyed for the decoder to follow it, so noise prints nothing with the squelch at 0 (ten minutes of simulated noise: no character). A burst of tone is read as the dit or dah it is: an `E` or a `T` now and then on a frequency where a carrier comes and goes. The **Squelch** slider keeps weak stations out: at its top only signals 30 dB over the noise (in 50 Hz) print.
+- **The rig** can be in CW or on a sideband. With the rig in CW, set *Tone* to the rig's CW pitch: a station heard on that pitch is on the dial frequency, and that is what the log and the spots give for it; a station heard higher or lower is that much off the dial. On a sideband the station's frequency is the dial plus its audio frequency (minus, on the lower sideband), as in PSK. A narrow CW filter is no hindrance: the decoder finds the edges of the passband and measures the noise inside it.
+- **Band buttons** go to a frequency in each band's CW segment (14.030 MHz on 20 m), with a column of their own in *Preferences → Bands* and their own memory.
+- **When you key the transmitter** by other means (a paddle, a logger's keyer), what was read is printed at once and nothing is read from your own signal; reading starts afresh afterwards.
+- **No Skimmer** and no scope display: the Skimmer reads RTTY and PSK, and the scope is empty in CW.
+
+A CW QSO is logged with the mode CW, exported to ADIF as `MODE` CW and to Cabrillo as `CW`. Over XML-RPC the modem is `CW`, as in fldigi.
+
+On simulated signals (`gtty-cli encode --cw`, then `gtty-cli channel`; a 300-character QSO, three runs each) the character error rate is:
+
+| Channel | SNR in 3 kHz | 15 WPM | 25 WPM | 35 WPM |
+|---|---|---|---|---|
+| White noise | −5 dB and better | 0 % | 0 % | 0 % |
+| White noise | −10 dB | 2 % | 7 % | 28 % |
+| Mid latitudes, quiet | +10 dB | 2 % | 2 % | 5 % |
+| Mid latitudes, quiet | 0 dB | 8 % | 9 % | 12 % |
+| Mid latitudes, moderate | +10 dB | 9 % | 7 % | 7 % |
+| Mid latitudes, moderate | 0 dB | 23 % | 23 % | 25 % |
+
+The fading channels are the simulator's two paths of equal strength, on which a single carrier fades out completely every few seconds; what is sent during a fade is lost to any decoder. CW reception has not been tried on the air yet.
+
 ## Rig receiver filter
 
 With a rig connected the **Filter** dropdown under the scope selects the receiver filter width (250 Hz to 3000 Hz) through Hamlib, and **IF shift** moves the passband when the rig supports it. A width can also be applied automatically when the rig connects. See [Rig control](rig-control.md).

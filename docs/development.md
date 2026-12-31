@@ -9,7 +9,7 @@ nav_order: 17
 
 | Directory | Contents |
 |---|---|
-| `src/core` | GUI-independent library: Baudot codec; the RTTY modulator, demodulators, decoder bank and voter; the PSK and Olivia/Contestia modems; both Skimmers; PortAudio engine; Hamlib wrapper, FSK keyer, serial PTT and the radio's decode port; logbook, ADIF, callsign and SCP tools; macros; cluster and callbook clients; WSJT-X UDP, the XML-RPC server and the fldigi method table, the click feed for contest loggers, the logbook server clients, the spot feed and PSK Reporter; TX/RX orchestration |
+| `src/core` | GUI-independent library: Baudot codec; the RTTY modulator, demodulators, decoder bank and voter; the PSK and Olivia/Contestia modems; the CW decoder and the cwsweep engine it runs on (`modem/cwsweep`); both Skimmers; PortAudio engine; Hamlib wrapper, FSK keyer, serial PTT and the radio's decode port; logbook, ADIF, callsign and SCP tools; macros; cluster and callbook clients; WSJT-X UDP, the XML-RPC server and the fldigi method table, the click feed for contest loggers, the logbook server clients, the spot feed and PSK Reporter; TX/RX orchestration |
 | `src/cli` | `gtty-cli` |
 | `src/gui` | The GTK4/libadwaita application: main window, Preferences dialog, waterfall, XY scope, settings and configurations, the keyring |
 | `tests` | ctest unit tests, one program per area (`tests/CMakeLists.txt` lists them), `tests/integration`, gtty driven by other programs' own client code, and two benches: `bench_channel` and `tinyfsk_sim` |

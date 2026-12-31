@@ -85,9 +85,9 @@ The pane is cleared when the transmitter returns to receive unless *Clear the TX
 
 ## Band buttons
 
-One button per band from 160 m to 6 m, each tuned to the customary RTTY segment, in PSK to the customary PSK frequency (14.070 MHz on 20 m), and in Olivia and Contestia to the Olivia calling frequency (14.0715 MHz). The current band is highlighted. With a rig connected the button QSYs the rig; without one it sets the manual dial frequency. Edit the frequencies under *Preferences → Bands*. Hovering a button shows its frequency.
+One button per band from 160 m to 6 m, each tuned to the customary RTTY segment, in PSK to the customary PSK frequency (14.070 MHz on 20 m), and in Olivia and Contestia to the Olivia calling frequency (14.0715 MHz), and in CW to a frequency in the CW segment (14.030 MHz). The current band is highlighted. With a rig connected the button QSYs the rig; without one it sets the manual dial frequency. Edit the frequencies under *Preferences → Bands*. Hovering a button shows its frequency.
 
-Each band remembers where the dial last was, for RTTY, for PSK and for Olivia separately and across restarts, and its button returns you there. Click the button of the band you are already on to go to the preset frequency instead.
+Each band remembers where the dial last was, for RTTY, for PSK, for Olivia and for CW separately and across restarts, and its button returns you there. Click the button of the band you are already on to go to the preset frequency instead.
 
 ## Modem-only view
 
@@ -125,7 +125,7 @@ The controls sit in one row when the window is wide enough and wrap onto further
 | **Tune** | Key a steady mark tone to set the drive level; switches off after the configured time-out |
 | **Abort** | Drop PTT immediately and discard unsent text (**Esc**) |
 | **Clear text** | Clear the receive and transmit panes (**Ctrl+K**) |
-| **Mode** | **RTTY**, **PSK31**, **PSK63**, **QPSK31**, **QPSK63**, or one of seven **OLIVIA** and seven **CONTESTIA** modes (tones/bandwidth). The band buttons, the macros, the log and the rig mode on TX follow it: see [Tuning](tuning.md#psk31-and-psk63) and [Olivia and Contestia](tuning.md#olivia-and-contestia) |
+| **Mode** | **RTTY**, **CW** (receive only: see [CW](tuning.md#cw)), **PSK31**, **PSK63**, **QPSK31**, **QPSK63**, or one of seven **OLIVIA** and seven **CONTESTIA** modes (tones/bandwidth). The band buttons, the macros, the log and the rig mode on TX follow it: see [Tuning](tuning.md#psk31-and-psk63) and [Olivia and Contestia](tuning.md#olivia-and-contestia) |
 | **Zoom** | Show the whole waterfall range (1×) or a half, a quarter or an eighth of it around the signal tuned in. Ctrl + scroll wheel on the waterfall does the same |
 | **Baud** | 45.45, 50, 75 or 100 baud |
 | **Shift** | 170, 200, 425, 450 or 850 Hz; the mark tone stays where it is |
@@ -138,7 +138,7 @@ The controls sit in one row when the window is wide enough and wrap onto further
 | **Auto RX** | Return to receive automatically once the transmit buffer has been empty for the configured delay |
 | **Auto CQ** | Repeat the CQ macro with a pause between calls until a callsign is entered. Not shown in modem-only view, where the logger sends the CQs |
 
-In PSK, Olivia and Contestia the row shows only what applies: **Baud**, **Shift**, **Tones**, **ATC**, **Rev** and **Lock** are put away. **Tune** keys a steady carrier and **Net** transmits where AFC has the received signal. The macro buttons show the set for these modes. A warning beside the frequency in the header bar stays for as long as the rig is in a mode that takes no audio (RTTY, CW), or no audio output device is open. In RTTY the same warning reads *AFSK in RTTY* when the tones go out as audio and the rig is in its RTTY (FSK) mode, where most rigs take none.
+In PSK, Olivia and Contestia the row shows only what applies: **Baud**, **Shift**, **Tones**, **ATC**, **Rev** and **Lock** are put away. **Tune** keys a steady carrier and **Net** transmits where AFC has the received signal. The macro buttons show the set for these modes. A warning beside the frequency in the header bar stays for as long as the rig is in a mode that takes no audio (RTTY, CW), or no audio output device is open. In RTTY the same warning reads *AFSK in RTTY* when the tones go out as audio and the rig is in its RTTY (FSK) mode, where most rigs take none. In CW, which gtty only receives, **TX** and **Tune** are greyed out and **Net** is put away as well.
 
 ## Status line
 

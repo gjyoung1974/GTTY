@@ -32,7 +32,7 @@ Spots are listed by frequency with the callsign, the spot time, the comment and 
 
 Options under *Preferences → Cluster → Band map* and in the sidebar:
 
-- **Only spots of the mode in use** (on by default). In RTTY: a spot whose comment mentions RTTY, or that names no other mode and lies in a customary RTTY or digital segment; spots mentioning FT8, PSK, CW, SSB and the like are left out. In PSK: one that mentions PSK, or names no other mode and lies within a few kHz of the PSK frequencies. In Olivia and Contestia: one that names either, since they have no segment to go by. The list follows the mode when you change it; all spots are kept meanwhile.
+- **Only spots of the mode in use** (on by default). In RTTY: a spot whose comment mentions RTTY, or that names no other mode and lies in a customary RTTY or digital segment; spots mentioning FT8, PSK, CW, SSB and the like are left out. In PSK: one that mentions PSK, or names no other mode and lies within a few kHz of the PSK frequencies. In Olivia and Contestia: one that names either, since they have no segment to go by. In CW: one that says CW (as the Reverse Beacon Network's do), or names no other mode and lies in the CW part of a band, below the digital segment. The list follows the mode when you change it; all spots are kept meanwhile.
 - **Current band only**, mirrored by the **This band** box in the sidebar header.
 - **Drop spots older than** 30 minutes by default. The list holds at most 2000 spots, shown or not.
 

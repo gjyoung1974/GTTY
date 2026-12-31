@@ -242,17 +242,24 @@ void MainWindow::applyRttyParams(bool resetAfc) {
   pc.afcRangeHz = settings_.pskAfcRangeHz;
   pc.squelch = settings_.squelch;
   rx_.configurePsk(pc);
+  CwConfig cc = rx_.cwConfig();
+  cc.toneHz = settings_.cwToneHz;
+  cc.afc = settings_.afc;
+  cc.afcRangeHz = kCwWidthHz / 2;
+  cc.squelch = settings_.squelch;
+  rx_.configureCw(cc);
+  const double carrier = carrierHz();   // of the audio mode in use
   rx_.setOliviaOptions(settings_.oliviaSearchHz > 0 ? settings_.oliviaSearchHz : -1.0, settings_.oliviaHoldBlocks);
   rx_.setAudioReverse(audioLowerSideband(false));
   if (!tx_.transmitting()) tx_.setAudioReverse(audioLowerSideband(true));
   rx_.setMode(settings_.rxMode);
   if (!tx_.transmitting()) tx_.setMode(settings_.rxMode);
-  if (!tx_.transmitting() || !settings_.netTx) tx_.setPskCarrier(pc.carrierHz);
+  if (!tx_.transmitting() || !settings_.netTx) tx_.setPskCarrier(carrier);
   wf_.setCarrierMode(audioMode());
   wf_.setHoverBand(fixedToneRtty());
   if (audioMode()) {
-    wf_.setNominalTones(pc.carrierHz - signalHalfWidthHz(), pc.carrierHz + signalHalfWidthHz());
-    wf_.setTones(pc.carrierHz - signalHalfWidthHz(), pc.carrierHz + signalHalfWidthHz());
+    wf_.setNominalTones(carrier - signalHalfWidthHz(), carrier + signalHalfWidthHz());
+    wf_.setTones(carrier - signalHalfWidthHz(), carrier + signalHalfWidthHz());
   } else {
     wf_.setNominalTones(active.markFreq, active.spaceFreq());
     wf_.setTones(active.markFreq, active.spaceFreq());
@@ -270,7 +277,7 @@ void MainWindow::applyRttyParams(bool resetAfc) {
 }
 
 double MainWindow::tunedAudioHz() const {
-  return (audioMode() ? settings_.pskCarrierHz : activeRtty().markFreq) + primaryAfc_;
+  return (audioMode() ? carrierHz() : activeRtty().markFreq) + primaryAfc_;
 }
 
 void MainWindow::setWaterfallZoom(int factor) {
@@ -285,7 +292,7 @@ void MainWindow::setWaterfallZoom(int factor) {
 
 void MainWindow::setPskCarrier(double hz, bool resetAfc) {
   const double edge = 100 + signalHalfWidthHz();
-  settings_.pskCarrierHz = std::round(std::clamp(hz, edge, Receiver::kInternalRate / 2 - edge));
+  settings_.carrierFor(settings_.rxMode) = std::round(std::clamp(hz, edge, Receiver::kInternalRate / 2 - edge));
   applyRttyParams(resetAfc);
 }
 
@@ -297,7 +304,13 @@ void MainWindow::updateModeUi() {
   gtk_widget_set_visible(atcCheck_, !p);
   gtk_widget_set_visible(revCheck_, !p);
   gtk_widget_set_visible(lockCheck_, !p);
-  setTooltipIfChanged(tuneButton_, p ? "Key the transmitter with a steady carrier to set the drive: PSK and Olivia want no ALC action at all. Switches off after the time-out set in Preferences → Transmit"
+  // CW is received only: nothing to key.
+  const bool sends = canTransmit(settings_.rxMode);
+  gtk_widget_set_sensitive(txButton_, sends);
+  gtk_widget_set_sensitive(tuneButton_, sends);
+  gtk_widget_set_visible(netCheck_, sends);
+  setTooltipIfChanged(txButton_, sends ? "" : "CW is received only: gtty does not send it");
+  setTooltipIfChanged(tuneButton_, !sends ? "CW is received only: gtty does not send it" : p ? "Key the transmitter with a steady carrier to set the drive: PSK and Olivia want no ALC action at all. Switches off after the time-out set in Preferences → Transmit"
                                      : "Key the transmitter with a steady mark tone to set drive and ALC; switches off after the time-out set in Preferences → Transmit");
   setTooltipIfChanged(netCheck_, p ? "Transmit where AFC has the received signal" : "Transmit on the AFC-tracked receive tones");
   scope_.setMode(isOlivia(settings_.rxMode) ? XyScope::Mode::Tones : p ? XyScope::Mode::Phase : XyScope::Mode::Xy);
@@ -312,6 +325,7 @@ void MainWindow::updateModeUi() {
 
 bool MainWindow::rigModeWrongForPsk() const {
   const std::string& m = rigState_.mode;
+  if (!canTransmit(settings_.rxMode)) return false;   // CW is read with the rig in CW, or on a sideband
   return rigState_.connected && (m == "RTTY" || m == "RTTYR" || m == "CW" || m == "CWR") && settings_.tx.pskTxMode.empty();
 }
 
@@ -342,7 +356,7 @@ void MainWindow::updateWarnings() {
     tip = "RTTY is keyed as audio (AFSK), which most rigs do not take in " + m +
           ": PTT keys and no power comes out. Set Rig mode on TX to PKTLSB, PKTUSB, LSB or USB "
           "under Preferences → Transmit, or key true FSK";
-  } else if (audioMode() && !engine_.outputOpen()) {
+  } else if (audioMode() && canTransmit(settings_.rxMode) && !engine_.outputOpen()) {
     text = "No audio output";
     tip = std::string(modeName()) + " goes out as audio and no output device is open: nothing would be sent (Preferences → Audio)";
   }
@@ -354,7 +368,7 @@ void MainWindow::updateWarnings() {
 }
 
 void MainWindow::warnKeyingOnce() {
-  if (keyingWarned_ || !audioMode() || settings_.tx.method == TxConfig::Method::Afsk) return;
+  if (keyingWarned_ || !audioMode() || !canTransmit(settings_.rxMode) || settings_.tx.method == TxConfig::Method::Afsk) return;
   keyingWarned_ = true;
   toast(std::string(modeName()) + " goes out as audio, not by the " +
         (settings_.tx.method == TxConfig::Method::CatText ? "rig's keyer" : "FSK line") +
@@ -549,7 +563,10 @@ void MainWindow::handle(const Event& e) {
     if (st->slot == Receiver::kStatusSlot && st->afcEpoch == rx_.afcEpoch()) {
       primaryAfc_ = st->status.afcOffsetHz;
       char buf[64];
-      snprintf(buf, sizeof buf, "AFC %+.0f Hz%s", std::round(st->status.afcOffsetHz) + 0.0, st->status.squelched ? "  SQL" : "");
+      if (cw() && st->status.wpm > 0)
+        snprintf(buf, sizeof buf, "AFC %+.0f Hz  %.0f WPM%s", std::round(st->status.afcOffsetHz) + 0.0, std::round(st->status.wpm) + 0.0, st->status.squelched ? "  SQL" : "");
+      else
+        snprintf(buf, sizeof buf, "AFC %+.0f Hz%s", std::round(st->status.afcOffsetHz) + 0.0, st->status.squelched ? "  SQL" : "");
       gtk_label_set_text(GTK_LABEL(afcLabel_), buf);
       if (psk()) {
         if (st->status.imdValid) snprintf(buf, sizeof buf, "IMD %.0f dB", std::round(st->status.imdDb) + 0.0);
@@ -562,7 +579,7 @@ void MainWindow::handle(const Event& e) {
       updateQualityTooltip();
       scope_.setLevels(st->status.markLevel, st->status.spaceLevel);
       if (audioMode()) {
-        const double c = settings_.pskCarrierHz + primaryAfc_;
+        const double c = carrierHz() + primaryAfc_;
         wf_.setTones(c - signalHalfWidthHz(), c + signalHalfWidthHz());
       } else {
         const RttyParams active = activeRtty();
@@ -635,6 +652,12 @@ bool MainWindow::lsbLike() const {
 // the dial is the mark of a signal on the tones, so a channel there must not count the
 // whole audio tone again (it put stations about 2 kHz off).
 double MainWindow::audioMarkRadioFrequency(double audioMarkHz) const {
+  // CW with the rig in CW: the dial is the frequency of a station heard at the rig's pitch,
+  // which the tone setting stands for. On a sideband the dial is that of the carrier, as below.
+  if (cw() && rigState_.connected && (rigState_.mode == "CW" || rigState_.mode == "CWR")) {
+    const double off = std::round(audioMarkHz - settings_.cwToneHz);
+    return lsbLike() ? dialFreqHz() - off : dialFreqHz() + off;
+  }
   const double tone = activeRtty().markFreq;
   return markRadioFrequency(dialFreqHz(), rigState_.connected ? rigState_.mode : "", lsbLike(), tone,
                             audioMarkHz - tone);
@@ -1204,10 +1227,10 @@ void MainWindow::applyDecoderSettings() {
   rx_.setSkimmer(settings_.skimmerEnabled, settings_.waterfallLoHz, settings_.waterfallHiHz, settings_.skimmerStepHz);
   if (skimmerAction_) g_simple_action_set_state(skimmerAction_, g_variant_new_boolean(settings_.skimmerEnabled));
   if (!settings_.skimmerEnabled || !settings_.skimmerWaterfallCalls) { wf_.clearCallLabels(); wfLabels_.clear(); }
-  const bool oliviaNow = isOlivia(settings_.rxMode);   // the Skimmer reads RTTY and PSK
+  const bool oliviaNow = isOlivia(settings_.rxMode) || cw();   // the Skimmer reads RTTY and PSK
   if (oliviaNow) { wf_.clearCallLabels(); wfLabels_.clear(); }
   if (!settings_.skimmerEnabled || oliviaNow) { skim_.clear(); skimDirty_ = true; }
-  gtk_label_set_text(GTK_LABEL(skimStatus_), oliviaNow ? "the Skimmer reads RTTY and PSK, not Olivia or Contestia"
+  gtk_label_set_text(GTK_LABEL(skimStatus_), cw() ? "the Skimmer reads RTTY and PSK, not CW" : oliviaNow ? "the Skimmer reads RTTY and PSK, not Olivia or Contestia"
                      : !settings_.skimmerEnabled ? "skimmer off (menu or Preferences → Decoders)"
                      : psk() ? "listening for PSK signals across the passband" : "listening across the passband");
 }

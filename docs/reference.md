@@ -73,7 +73,7 @@ nav_order: 16
 | **Cluster** | Host, port, login, commands; only spots of the mode in use, this band, maximum age |
 | **Callbook** | Service, username, password, auto-fill |
 | **Online logs** | For LoTW, QRZ.com, Wavelog and World Radio League each: upload off, as logged or on request; TQSL program and Station Location; QRZ.com logbook API key; Wavelog address, station location ID and token; World Radio League API key and logbook |
-| **Bands** | Dial frequency per band button, for RTTY, for PSK, and for Olivia and Contestia |
+| **Bands** | Dial frequency per band button, for RTTY, for PSK, for Olivia and Contestia, and for CW |
 | **Contest** | The contest (its Cabrillo name), the exchange you send and the date its QSOs count from; the header of the Cabrillo log: location, categories, club, operators, name, address |
 | **Integration** | WSJT-X UDP (GridTracker, QLog, KLog, Wavelog) host, port and what to exchange; XML-RPC bind address and port; send RX clicks to Not1MM (xdotool, X11 only); logbook server (fllog, QLog) host and port; Xlog host and port; N1MM Logger+ UDP broadcasts host, port and what to send; skimmer spot feed bind address and port; PSK Reporter |
 
@@ -97,6 +97,7 @@ nav_order: 16
 | Auto CQ | F1 every 5 s |
 | Tune time-out | 10 s |
 | CW ID | Off, 20 WPM, mark tone |
+| CW (receive) | Tone 700 Hz (`[cw] tone`); AFC takes a station within 50 Hz |
 | Waterfall | 300–3000 Hz, follows the rig's sideband |
 | Font size | 12 px |
 | Manual dial | 14080 kHz |

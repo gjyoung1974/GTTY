@@ -41,6 +41,8 @@ gtty-cli tinyfsk /dev/ttyUSB0 --baud 45 --text "RYRY DE N0CALL K"   # this trans
 gtty-cli decode --iq --center 1000 sdr.wav      # a stereo I/Q SDR recording
 gtty-cli decode psk.wav --psk31 --carrier 1437  # a PSK31 recording, carrier at 1437 Hz
 gtty-cli decode ol.wav --olivia 8/250           # an Olivia 8/250 recording centred on 1500 Hz
+gtty-cli decode cw.wav --cw --tone 650         # the CW station at 650 Hz in a recording
+gtty-cli encode "CQ DE N0CALL" cw.wav --cw --wpm 25   # a CW test signal
 gtty-cli encode "CQ de N0CALL" p.wav --psk31    # a PSK31 WAV, carrier at 1500 Hz
 gtty-cli encode "CQ de N0CALL" c.wav --contestia 8/250 --carrier 1200
 ```
@@ -99,6 +101,9 @@ An option gtty-cli does not know is an error (exit status 2), not a file name. O
 | `--iq` | Treat a stereo file as I/Q baseband (an SDR recording) |
 | `--psk31`, `--psk63`, `--qpsk31`, `--qpsk63` | PSK instead of RTTY, for `encode`, `decode` and `listen`. The RTTY options do not apply; `--no-afc` and `--squelch` do |
 | `--olivia T/BW`, `--contestia T/BW` | The same for Olivia or Contestia, by tones and bandwidth: `4/125`, `4/250`, `8/250`, `8/500`, `16/500`, `16/1000` or `32/1000` |
+| `--cw` | CW instead of RTTY, for `decode` and `listen`: the station nearest `--tone` is read. `--no-afc` (the station has to be within 15 Hz of the tone, not 50) and `--squelch` apply. With `encode` it writes a test signal, keyed at `--wpm`; gtty itself does not transmit CW |
+| `--tone HZ` | CW: the audio frequency of the station to read, or of the test signal (700) |
+| `--wpm N` | CW `encode`: the speed of the test signal in words per minute (20) |
 | `--lsb` | The audio is from, or for, the lower sideband: Olivia's and Contestia's tones and QPSK's phase steps are turned over |
 | `--carrier HZ` | Audio frequency of the PSK carrier, or of the middle of the Olivia signal (1500). A PSK signal has to be within a quarter of its symbol rate of it (about 8 Hz in PSK31), an Olivia signal within a quarter of its bandwidth |
 | `--center HZ` | Audio frequency the I/Q center is shifted to (default a quarter of the sample rate) |

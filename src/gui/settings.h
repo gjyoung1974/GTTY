@@ -35,13 +35,15 @@ struct BandPreset {
   double pskLastHz = 0;  // where the dial last was on this band in PSK
   double oliviaHz = 0;      // Olivia and Contestia calling frequency (dial, upper sideband, the signal 1500 Hz above)
   double oliviaLastHz = 0;  // where the dial last was on this band in Olivia or Contestia
-  // The preset and the memory of a mode: RTTY, PSK and Olivia are not in the same place.
+  double cwHz = 0;          // where CW is heard: a dial frequency in the band's CW segment
+  double cwLastHz = 0;      // where the dial last was on this band in CW
+  // The preset and the memory of a mode: RTTY, PSK, Olivia and CW are not in the same place.
   double presetFor(RxMode m) const {
-    const double hz = isOlivia(m) ? oliviaHz : isAudioMode(m) ? pskHz : 0;
+    const double hz = isCw(m) ? cwHz : isOlivia(m) ? oliviaHz : isAudioMode(m) ? pskHz : 0;
     return hz > 0 ? hz : this->hz;
   }
-  double& lastFor(RxMode m) { return isOlivia(m) ? oliviaLastHz : isAudioMode(m) ? pskLastHz : lastHz; }
-  double lastFor(RxMode m) const { return isOlivia(m) ? oliviaLastHz : isAudioMode(m) ? pskLastHz : lastHz; }
+  double& lastFor(RxMode m) { return isCw(m) ? cwLastHz : isOlivia(m) ? oliviaLastHz : isAudioMode(m) ? pskLastHz : lastHz; }
+  double lastFor(RxMode m) const { return isCw(m) ? cwLastHz : isOlivia(m) ? oliviaLastHz : isAudioMode(m) ? pskLastHz : lastHz; }
 };
 std::vector<BandPreset> defaultBands();
 
@@ -96,6 +98,10 @@ struct Settings {
   double pskAfcRangeHz = 20;       // PSK: how far AFC follows a signal from where it was tuned
   double oliviaSearchHz = 0;       // Olivia: how far either side of the cursor a signal is looked for (0 = a quarter of its bandwidth)
   int oliviaHoldBlocks = 2;        // Olivia: blocks the text is held back by until the signal is confirmed (0..2)
+  double cwToneHz = 700;           // CW: audio frequency (pitch) of the station to read; with the rig in CW, its pitch setting
+  // The audio frequency the mode's decoder is tuned to: CW keeps its own, a pitch is not a PSK carrier.
+  double& carrierFor(RxMode m) { return isCw(m) ? cwToneHz : pskCarrierHz; }
+  double carrierFor(RxMode m) const { return isCw(m) ? cwToneHz : pskCarrierHz; }
   // rtty / demod
   RttyParams rtty;
   bool afc = true;

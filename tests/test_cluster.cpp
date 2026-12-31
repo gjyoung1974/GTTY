@@ -46,6 +46,16 @@ int main() {
   CHECK(spotMatchesMode(s, ModemKind::Olivia));
   CHECK(parseSpotLine("DX de N0CALL:   14072.5  VK3ABC                                  1500Z", s));
   CHECK(!spotMatchesMode(s, ModemKind::Olivia));  // nothing says so
+  CHECK(!spotMatchesMode(s, ModemKind::Cw));      // the digital segment
+  // CW: what the spot says, or the band's CW segment when it names no mode.
+  CHECK(parseSpotLine("DX de N0CALL-#: 14072.5  VK3ABC       CW 18 dB 24 WPM CQ         1500Z", s));
+  CHECK(spotMatchesMode(s, ModemKind::Cw));
+  CHECK(!spotMatchesMode(s, ModemKind::Psk));
+  CHECK(!spotMatchesMode(s, ModemKind::Rtty));
+  CHECK(parseSpotLine("DX de N0CALL:   14023.0  VK3ABC       up 1                       1500Z", s));
+  CHECK(spotMatchesMode(s, ModemKind::Cw));
+  CHECK(parseSpotLine("DX de N0CALL:   14023.0  VK3ABC       RTTY                       1500Z", s));
+  CHECK(!spotMatchesMode(s, ModemKind::Cw));
 
   CHECK(parseSpotLine("DX de N0CALL:   14205.0  VK3ABC       cq dx                      1500Z", s));
   CHECK(!looksLikeRtty(s));   // SSB segment, no RTTY mention

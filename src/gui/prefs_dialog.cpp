@@ -45,7 +45,7 @@ struct Prefs {
   bool applyingPreset = false;
   GtkWidget *txMethod, *fskDevice, *fskInvert, *tinyfskPtt, *diddle, *wrapColumn, *afskLevel, *pttViaRig, *txMode, *preamble, *pttLead;
   GtkWidget *pskTxMode, *pskPreamble, *pskPostamble, *pskLevel, *pskCarrier, *pskAfcRange;
-  GtkWidget *oliviaSearch, *oliviaHold, *oliviaEdgeTones;
+  GtkWidget *oliviaSearch, *oliviaHold, *oliviaEdgeTones, *cwTone;
   GtkWidget *autoRx, *autoRxDelay, *clearTxOnRx, *wordMode, *autoCqInterval, *autoCqMacro;
   GtkWidget *rxTimestamps, *rxLogToFile, *rxLogDir;
   GtkWidget *rpcEnabled, *rpcBind, *rpcPort;
@@ -65,7 +65,7 @@ struct Prefs {
   GtkWidget *contestId, *contestExchange, *contestSince;
   GtkWidget *cabLocation, *cabOperator, *cabAssisted, *cabBand, *cabPower, *cabTransmitter, *cabOverlay, *cabStation;
   GtkWidget *cabClub, *cabOperators, *cabName, *cabEmail, *cabAddress, *cabSoapbox;
-  std::vector<GtkWidget*> bandRows, pskBandRows, oliviaBandRows;
+  std::vector<GtkWidget*> bandRows, pskBandRows, oliviaBandRows, cwBandRows;
 };
 
 // The pages sit in a view stack in a window of their own: an AdwPreferencesDialog is
@@ -410,6 +410,7 @@ gboolean onCloseRequest(GtkWindow*, gpointer p) {
   s.pskAfcRangeHz = value(pr->pskAfcRange);
   s.oliviaSearchHz = value(pr->oliviaSearch);
   s.oliviaHoldBlocks = selected(pr->oliviaHold);
+  s.cwToneHz = value(pr->cwTone);
   s.tx.ltrsPreamble = static_cast<int>(value(pr->preamble));
   s.tx.pttLeadMs = static_cast<int>(value(pr->pttLead));
   s.autoRx = active(pr->autoRx);
@@ -494,6 +495,8 @@ gboolean onCloseRequest(GtkWindow*, gpointer p) {
     s.bands[i].pskHz = value(pr->pskBandRows[i]) * 1000.0;
   for (size_t i = 0; i < pr->oliviaBandRows.size() && i < s.bands.size(); ++i)
     s.bands[i].oliviaHz = value(pr->oliviaBandRows[i]) * 1000.0;
+  for (size_t i = 0; i < pr->cwBandRows.size() && i < s.bands.size(); ++i)
+    s.bands[i].cwHz = value(pr->cwBandRows[i]) * 1000.0;
   if (pr->onApply) pr->onApply();
   return FALSE;   // close the window
 }
@@ -648,6 +651,9 @@ void showPrefsDialog(GtkWidget* parent, Settings& s, std::function<void()> onApp
     pr->oliviaSearch = spin(g5, "Search range (±Hz, 0 = a quarter of the bandwidth)", 0, 500, 5, s.oliviaSearchHz);
     adw_action_row_set_subtitle(ADW_ACTION_ROW(pr->oliviaSearch), "How far either side of the cursor a signal is looked for");
     pr->oliviaHold = combo(g5, "Hold text back until the signal is confirmed", {"Not at all", "By one block", "By two blocks"}, std::clamp(s.oliviaHoldBlocks, 0, 2));
+    GtkWidget* g6 = group(pg, "CW (receive only)");
+    pr->cwTone = spin(g6, "Tone (Hz)", 200, 3800, 10, s.cwToneHz);
+    adw_action_row_set_subtitle(ADW_ACTION_ROW(pr->cwTone), "Pitch of the station to read; a click on the waterfall sets it as well. With the rig in CW, its pitch setting: a station heard on this tone is then logged on the dial frequency");
     adw_action_row_set_subtitle(ADW_ACTION_ROW(pr->oliviaHold), "Text appears a block or two later, and noise prints less. A block is 1 to 4 seconds");
   }
   // --- Decoders
@@ -933,6 +939,9 @@ void showPrefsDialog(GtkWidget* parent, Settings& s, std::function<void()> onApp
     GtkWidget* gol = group(pg, "In Olivia and Contestia (kHz, upper sideband, the signal 1500 Hz above)");
     for (const auto& b : s.bands)
       pr->oliviaBandRows.push_back(spin(gol, b.label.c_str(), 100, 500000, 0.5, b.oliviaHz / 1000.0, 1));
+    GtkWidget* gcw = group(pg, "In CW (kHz)");
+    for (const auto& b : s.bands)
+      pr->cwBandRows.push_back(spin(gcw, b.label.c_str(), 100, 500000, 0.5, b.cwHz / 1000.0, 1));
   }
   // --- GridTracker
   {

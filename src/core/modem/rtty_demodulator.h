@@ -113,6 +113,8 @@ struct DemodStatus {
   // (negative; -30 is a clean transmitter), when the station has idled long enough to measure.
   bool imdValid = false;
   float imdDb = 0;
+  // CW: the speed of the station being read, in words per minute; 0 while there is none.
+  float wpm = 0;
 };
 
 class RttyDemodulator {

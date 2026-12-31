@@ -98,7 +98,7 @@ class MainWindow::RpcHost : public FldigiHost {
     return isOlivia(s.rxMode) ? modemWidthHz(s.rxMode) / 4 : w_.audioMode() ? w_.rx_.pskConfig().afcRangeHz : s.afcRangeHz;
   }
   double carrierHz(bool tracked) const override {
-    if (w_.audioMode()) return tracked ? w_.tunedAudioHz() : w_.settings_.pskCarrierHz;
+    if (w_.audioMode()) return tracked ? w_.tunedAudioHz() : w_.carrierHz();
     return w_.settings_.rtty.centerFreq() + (tracked ? w_.primaryAfc_ : 0.0);
   }
   void setCarrier(double hz) override {

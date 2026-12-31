@@ -64,11 +64,12 @@ std::vector<BandPreset> defaultBands() {
   // With them the customary PSK dial frequencies (USB; the activity sits 1 to 2 kHz above).
   // And the Olivia calling frequencies, as dial frequencies on the upper sideband with the
   // signal 1500 Hz up the audio (8/250 on HF; 6 m is where 16/500 is heard).
-  return {{"160m", 1838000, 0, 1838000, 0, 1837500},   {"80m", 3580000, 0, 3580000, 0, 3581500},
-          {"40m", 7040000, 0, 7070000, 0, 7071500},     {"30m", 10142000, 0, 10142000, 0, 10141500},
-          {"20m", 14080000, 0, 14070000, 0, 14071500},  {"17m", 18100000, 0, 18100000, 0, 18101500},
-          {"15m", 21080000, 0, 21070000, 0, 21071500},  {"12m", 24920000, 0, 24920000, 0, 24921500},
-          {"10m", 28080000, 0, 28120000, 0, 28121500},  {"6m", 50300000, 0, 50290000, 0, 50291500}};
+  // And a frequency in each band's CW segment, where there is usually something to read.
+  return {{"160m", 1838000, 0, 1838000, 0, 1837500, 0, 1825000},   {"80m", 3580000, 0, 3580000, 0, 3581500, 0, 3530000},
+          {"40m", 7040000, 0, 7070000, 0, 7071500, 0, 7025000},     {"30m", 10142000, 0, 10142000, 0, 10141500, 0, 10115000},
+          {"20m", 14080000, 0, 14070000, 0, 14071500, 0, 14030000},  {"17m", 18100000, 0, 18100000, 0, 18101500, 0, 18080000},
+          {"15m", 21080000, 0, 21070000, 0, 21071500, 0, 21030000},  {"12m", 24920000, 0, 24920000, 0, 24921500, 0, 24900000},
+          {"10m", 28080000, 0, 28120000, 0, 28121500, 0, 28030000},  {"6m", 50300000, 0, 50290000, 0, 50291500, 0, 50090000}};
 }
 
 std::vector<DecoderSlotSettings> defaultDecoderSettings() {
@@ -280,6 +281,8 @@ bool Settings::loadFrom(const std::string& path) {
     b.pskLastHz = dbl(kf, "band_memory_psk", b.label.c_str(), 0);
     b.oliviaHz = dbl(kf, "bands_olivia", b.label.c_str(), b.oliviaHz);
     b.oliviaLastHz = dbl(kf, "band_memory_olivia", b.label.c_str(), 0);
+    b.cwHz = dbl(kf, "bands_cw", b.label.c_str(), b.cwHz);
+    b.cwLastHz = dbl(kf, "band_memory_cw", b.label.c_str(), 0);
   }
 
   rtty.baud = dbl(kf, "rtty", "baud", rtty.baud);
@@ -302,6 +305,7 @@ bool Settings::loadFrom(const std::string& path) {
   pskAfcRangeHz = std::clamp(dbl(kf, "psk", "afc_range", pskAfcRangeHz), 2.0, 100.0);
   oliviaSearchHz = std::clamp(dbl(kf, "olivia", "search", oliviaSearchHz), 0.0, 500.0);
   oliviaHoldBlocks = std::clamp(integer(kf, "olivia", "hold_blocks", oliviaHoldBlocks), 0, 2);
+  cwToneHz = std::clamp(dbl(kf, "cw", "tone", cwToneHz), 200.0, 3800.0);
   // Until the ML engine took slot 3 that was codec2's, and there was no slot 4: a file
   // from then keeps what it says about codec2, and the ML engine starts with its defaults.
   const bool beforeMl = g_key_file_has_key(kf, "decoders", "enabled_3", nullptr) &&
@@ -495,6 +499,8 @@ bool Settings::saveTo(const std::string& path) const {
     if (b.pskLastHz > 0) g_key_file_set_double(kf, "band_memory_psk", b.label.c_str(), b.pskLastHz);
     g_key_file_set_double(kf, "bands_olivia", b.label.c_str(), b.oliviaHz);
     if (b.oliviaLastHz > 0) g_key_file_set_double(kf, "band_memory_olivia", b.label.c_str(), b.oliviaLastHz);
+    g_key_file_set_double(kf, "bands_cw", b.label.c_str(), b.cwHz);
+    if (b.cwLastHz > 0) g_key_file_set_double(kf, "band_memory_cw", b.label.c_str(), b.cwLastHz);
   }
 
   g_key_file_set_double(kf, "rtty", "baud", rtty.baud);
@@ -518,6 +524,7 @@ bool Settings::saveTo(const std::string& path) const {
   g_key_file_set_double(kf, "psk", "afc_range", pskAfcRangeHz);
   g_key_file_set_double(kf, "olivia", "search", oliviaSearchHz);
   g_key_file_set_integer(kf, "olivia", "hold_blocks", oliviaHoldBlocks);
+  g_key_file_set_double(kf, "cw", "tone", cwToneHz);
   for (size_t i = 0; i < decoders.size(); ++i) {
     std::string k = std::to_string(i);
     const auto& d = decoders[i];
