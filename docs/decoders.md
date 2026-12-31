@@ -15,7 +15,7 @@ gtty runs several demodulators on the same audio and lets them vote. Each engine
 | **B: matched filter** | A second instance of the same decoder with different settings, so two views of a fading signal are available at once | Selective mode, pane shown, votes |
 | **Correlator** | A joint-timing character decoder in the Gritty style. It correlates whole 7-bit characters against all 32 Baudot templates and picks the best start instant, so it has no separate bit clock to lose in a fade | Enabled, pane hidden, votes |
 | **ML** | A maximum-likelihood character decoder that keeps its timing through fades. A machine sends its characters back to back, so after one character it knows when the next starts and reads it there, however weak it is. The other engines look for each start bit anew and lose more characters than the fade lasted. It prints next to nothing on noise | Enabled, pane hidden, votes |
-| **codec2 FSK** | The FSK demodulator from libcodec2, as a comparison engine. Only present when gtty was built with libcodec2 | Disabled |
+| **codec2 FSK** | The FSK demodulator codec2 had until its version 2.0, as a comparison engine; gtty builds its own copy (from horusdemodlib) | Disabled |
 
 On the W6IWI off-air beacon recordings used for tuning, the engines measure as follows. The figure is the character error rate over the whole transmission, lines lost in a fade included; lower is better:
 

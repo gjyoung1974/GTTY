@@ -5,9 +5,10 @@
 #include <algorithm>
 #include <cmath>
 
+// The modem codec2 had until 2.0.0, from horusdemodlib: see horus_fsk/README.md.
 #ifdef GTTY_HAVE_CODEC2
 extern "C" {
-#include <codec2/fsk.h>
+#include "core/modem/horus_fsk/fsk.h"
 }
 #endif
 

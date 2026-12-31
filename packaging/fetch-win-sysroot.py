@@ -42,7 +42,6 @@ ROOTS = [
     "libsndfile",
     "sqlite",                  # sqlite3.pc and the library (MSYS2 calls the package sqlite)
     "curl",                    # callbook lookups, log uploads
-    "codec2",
     "libusb",                  # Hamlib's USB backends
     "adwaita-icon-theme",
     "librsvg",                 # the SVG icons

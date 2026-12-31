@@ -8,7 +8,7 @@ gtty \- amateur radio RTTY terminal
 .B gtty
 is a GTK4 RTTY terminal for amateur radio. It decodes Baudot RTTY from a sound
 card with several parallel demodulators (matched filters with selectable modes,
-a character correlator and optionally libcodec2) merged by a vote, skims the
+a character correlator and codec2's FSK modem) merged by a vote, skims the
 whole passband, transmits by AFSK audio or true FSK keying
 through a serial port, controls the transceiver with Hamlib, keeps an SQLite
 logbook with ADIF export, reports to GridTracker2 over the WSJT-X UDP protocol
