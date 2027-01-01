@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <chrono>
 #include <cstring>
+#include <thread>
 
 namespace gtty {
 
@@ -237,9 +238,29 @@ bool RigControl::hasIfShift() const {
   return rig_ && rig_has_set_level(rig_, RIG_LEVEL_IF);
 }
 
+bool RigControl::keyerPlaysMessages() const { return cfg_.model == RIG_MODEL_FT710; }
+
+// A command the backend has no call for, or has wrong. Nothing is read back: the rig
+// answers a set command only when it refuses it.
+bool RigControl::sendRaw(const std::string& cmd) {
+  int rc = rig_send_raw(rig_, reinterpret_cast<const unsigned char*>(cmd.data()), static_cast<int>(cmd.size()), nullptr, 0, nullptr);
+  if (rc != RIG_OK) setError(rigerror2(rc));
+  return rc == RIG_OK;
+}
+
 bool RigControl::sendText(const std::string& text) {
   std::lock_guard<std::mutex> lk(mu_);
   if (!rig_) return false;
+  if (keyerPlaysMessages()) {
+    // The text into CW memory 1, which the rig's menu has to have as TEXT (its default),
+    // then that memory played. A semicolon would end the command.
+    std::string t = text.substr(0, kKeyerMessageMax);
+    t.erase(std::remove(t.begin(), t.end(), ';'), t.end());
+    if (t.find_first_not_of(' ') == std::string::npos) return true;   // nothing to key
+    if (!sendRaw("KM1" + t + ";")) return false;
+    std::this_thread::sleep_for(std::chrono::milliseconds(50));
+    return sendRaw("KY01;");
+  }
   int rc = rig_send_morse(rig_, RIG_VFO_CURR, text.c_str());
   if (rc != RIG_OK) setError(rigerror2(rc));
   return rc == RIG_OK;
@@ -248,7 +269,23 @@ bool RigControl::sendText(const std::string& text) {
 bool RigControl::stopText() {
   std::lock_guard<std::mutex> lk(mu_);
   if (!rig_) return false;
+  if (keyerPlaysMessages()) return sendRaw("KY00;");
   return rig_stop_morse(rig_, RIG_VFO_CURR) == RIG_OK;
+}
+
+bool RigControl::setBreakIn(bool on) {
+  std::lock_guard<std::mutex> lk(mu_);
+  if (!rig_) return false;
+  int rc = rig_set_func(rig_, RIG_VFO_CURR, RIG_FUNC_FBKIN, on ? 1 : 0);
+  if (rc != RIG_OK) setError(rigerror2(rc));
+  return rc == RIG_OK;
+}
+
+int RigControl::breakIn() {
+  std::lock_guard<std::mutex> lk(mu_);
+  if (!rig_) return -1;
+  int on = 0;
+  return rig_get_func(rig_, RIG_VFO_CURR, RIG_FUNC_FBKIN, &on) == RIG_OK ? (on ? 1 : 0) : -1;
 }
 
 bool RigControl::setKeySpeed(int wpm) {

@@ -303,12 +303,15 @@ void Transmitter::waitForRig() {
 void Transmitter::keyRig() {
   auto k = std::make_shared<Keying>();
   const int keyWpm = cwViaRig() ? static_cast<int>(std::lround(cfg_.cwWpm)) : 0;
-  askRig([this, k, txMode = activeTxMode_, keys = keysPtt(), keyWpm] {
+  askRig([this, k, txMode = activeTxMode_, keys = keysPtt() && !rigKeysItself(), breakIn = rigKeysItself(), keyWpm] {
     savedMode_.clear();
     if (rig_->isOpen() && !txMode.empty()) {
       savedMode_ = rig_->state().mode;
       if (savedMode_ != txMode) rig_->setMode(txMode);
     }
+    // A keyer that keys the transmitter itself does it through break-in, which is put back
+    // as it was found. PTT would be a bare carrier.
+    breakInSet_ = breakIn && rig_->isOpen() && rig_->breakIn() == 0 && rig_->setBreakIn(true);
     // The rig's keyer at our speed, which the pacing of the text counts on. A rig that
     // does not take it is asked for its own.
     if (keyWpm > 0 && rig_->isOpen()) rigKeyWpm_ = rig_->setKeySpeed(keyWpm) ? 0 : rig_->keySpeed();
@@ -333,7 +336,7 @@ void Transmitter::keyRig() {
 // The receiver is unmuted as the PTT command goes out, which is when the rig returns to
 // receive, and not when the backend answers (with flrig that was a second later, issue #98).
 void Transmitter::unkeyRig() {
-  askRig([this, txMode = activeTxMode_, keys = keysPtt()] {
+  askRig([this, txMode = activeTxMode_, keys = keysPtt() && !rigKeysItself()] {
     bool told = false;
     auto receiving = [&] {
       told = true;
@@ -343,6 +346,7 @@ void Transmitter::unkeyRig() {
     if (keys && !rig_->setPtt(false, receiving) && events_)
       events_->push(MessageEvent{"PTT failed: " + rig_->state().error, true});
     if (!told) receiving();   // nothing was keyed, or the command could not be sent
+    if (breakInSet_) { breakInSet_ = false; if (rig_->isOpen()) rig_->setBreakIn(false); }
     if (rig_->isOpen() && !txMode.empty() && !savedMode_.empty() && savedMode_ != txMode) rig_->setMode(savedMode_);
   });
 }
@@ -708,8 +712,16 @@ void Transmitter::pumpCatText() {
   if (cwViaRig()) {
     // The keyer's buffer is kept about a second ahead, so that it does not run dry between
     // commands, and catBusyUntil_ is when it will have sent everything given to it.
-    if (now < catBusyUntil_ - std::chrono::seconds(1)) return;
-    std::string chunk = catPending_.substr(0, 24);
+    // A keyer that plays one message at a time gets the next when the last has been sent,
+    // and is given whole words, so that the pause between two messages falls in a gap.
+    const bool messages = rig_->keyerPlaysMessages();
+    if (now < catBusyUntil_ + std::chrono::milliseconds(messages ? 200 : -1000)) return;
+    size_t n = std::min<size_t>(catPending_.size(), messages ? RigControl::kKeyerMessageMax : 24);
+    if (messages && n < catPending_.size()) {
+      const size_t gap = catPending_.rfind(' ', n - 1);
+      if (gap != std::string::npos) n = gap + 1;
+    }
+    std::string chunk = catPending_.substr(0, n);
     catPending_.erase(0, chunk.size());
     if (rig_->sendText(chunk)) {
       if (events_) events_->push(TxEchoEvent{chunk});

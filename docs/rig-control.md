@@ -68,6 +68,8 @@ The radio's USB port presents two serial ports (a CP2105). Interface 00 (`/dev/t
 
 **PSK, Olivia and Contestia**: put the radio in DATA-U (Hamlib "PKTUSB") for receive and transmit and feed the USB codec; the keying method does not matter, these modes are always audio. On the lower sideband (LSB, DATA-L) gtty turns Olivia's tones and QPSK's phase steps over to match. Set the drive with **Tune** so the ALC does not move at all.
 
+**CW**: *Preferences → Transmit → CW → Keying*, **The rig's keyer (CAT)**, with the radio in CW. The FT-710's keyer gets the text through CW memory 1 (leave *CW MEMORY 1* as TEXT) and transmits through break-in, which gtty switches itself; see [CW](transmitting.md#cw). This is for the FT-710 only: the FTDX10 has not been tried.
+
 **AFSK instead**: the FT-710 ignores audio input in RTTY mode, so use Rig mode on TX **PKTUSB** (DATA-U) with Rev on, or **LSB** with Rev off, and feed the USB codec. Keep the ALC just barely moving.
 
 To test the CAT connection without the GUI run `gtty-cli rig --model 1049 --device /dev/ttyUSB0 --serial-baud 38400` with gtty closed.

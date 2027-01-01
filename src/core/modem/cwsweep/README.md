@@ -17,7 +17,11 @@ Differences from cwsweep:
 
 - each file has gtty's licence header (GPL-3.0-or-later; cwsweep is the same author's);
 - `ChannelInfo::idleSec` (`engine.hpp`, `engine.cpp`): the time since the keyer last saw
-  the key down on a channel, from which `CwDemod` ends a line when a station stops.
+  the key down on a channel, from which `CwDemod` ends a line when a station stops;
+- `Engine::detect` (`engine.cpp`): a signal also counts as keyed when its key-down level
+  is 10 dB over its own floor, not only when that floor is near the band's. Behind a
+  receiver's AGC a strong station's gaps are noisier than the band is while it keys, and
+  it was taken for a carrier and not read.
 
 Not taken: `synth` (cwsweep's test signal generator; gtty's tests key their signals with
 `CwTone`) and everything under `app/` (the sources, telnet server and PSK Reporter client).

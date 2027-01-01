@@ -47,3 +47,6 @@ tlfmarkers
 
 # Claude Code worktrees of other sessions
 .claude/worktrees/
+
+# graft's local graph cache — regenerable, not committed (run `graft build`).
+/graft/

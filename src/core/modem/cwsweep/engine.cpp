@@ -514,12 +514,15 @@ void Engine::detect() {
   }
 
   // New signals: local maxima above threshold that look keyed (quiet >20% of
-  // the time), seen on two consecutive passes.
+  // the time), seen on two consecutive passes. Quiet is judged against the band's
+  // floor, or against the bin's own key-down level: a receiver's AGC turns the gain
+  // down under a strong station and lets it up again in the gaps, so that the gaps
+  // carry more noise than the rest of the band did while the key was down.
   if (age() <= kWindow / 2) return;
   const int span = 2 * os_;  // +-1 resolution width
   for (int a = 0; a < nb; ++a) {
     bool cand = a >= span && a < nb - span && a >= bandLo_ && a <= bandHi_ && snr_[a] >= thr &&
-                noiseRaw_[a] <= 3.0 * noise_[a];
+                (noiseRaw_[a] <= 3.0 * noise_[a] || peak_[a] >= 10.0 * noiseRaw_[a]);
     for (int d = 1; cand && d <= span; ++d)
       cand = peak_[a] >= peak_[a - d] && peak_[a] >= peak_[a + d];
     candCount_[a] = cand ? candCount_[a] + 1 : 0;

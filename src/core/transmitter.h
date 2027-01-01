@@ -148,6 +148,8 @@ class Transmitter : private TxSource {
   bool cwReady();                // CW through a keyer has the keyer to send it, or a message says why not
   bool cwViaRig() const { return isCw(mode_) && cfg_.cwMethod == TxConfig::CwMethod::Rig; }
   bool cwViaWinKeyer() const { return isCw(mode_) && cfg_.cwMethod == TxConfig::CwMethod::WinKeyer; }
+  // The rig's keyer keys the transmitter itself, through break-in, and PTT is left alone.
+  bool rigKeysItself() const { return cwViaRig() && rig_ && rig_->keyerPlaysMessages(); }
   bool cwKeyer() const { return cwViaRig() || cwViaWinKeyer(); }   // a keyer makes the code, not gtty
   void stopKeyerText();          // the keyer of the CAT text path drops what it has been given
   double cwSpeed() const;        // the speed the rig's keyer is sending at
@@ -214,6 +216,7 @@ class Transmitter : private TxSource {
   std::string catPending_;
   std::chrono::steady_clock::time_point catBusyUntil_;
   std::string savedMode_;                 // the rig's mode before the transmission (rig thread only)
+  bool breakInSet_ = false;               // break-in was off and this transmission turned it on (rig thread only)
 };
 
 }  // namespace gtty

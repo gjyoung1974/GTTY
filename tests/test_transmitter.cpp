@@ -250,6 +250,44 @@ int main() {
     CHECK(calls.back() == "mode " + before);
     CHECK(!tx.startTune());
     CHECK(!tx.transmitting());
+
+    // A keyer that plays one message at a time and keys the transmitter itself (Yaesu
+    // FT-710): no PTT, which would be a carrier, but break-in, put back as it was; whole
+    // words to a message, and the next when the last has been sent.
+    struct MessageRig : KeyerRig {
+      int breakInNow = 0;
+      bool keyerPlaysMessages() const override { return true; }
+      bool setBreakIn(bool on) override { note(on ? "break-in on" : "break-in off"); breakInNow = on; return true; }
+      int breakIn() override { return breakInNow; }
+    };
+    MessageRig mrig;
+    CHECK(mrig.open(rc, err));
+    Transmitter mtx(&engine, &mrig, &events);
+    tc.cwWpm = 60;
+    CHECK(mtx.configure(tc, p, err));
+    mtx.setMode(ModemMode::Cw);
+    const std::string words = "cq cq cq de n0call n0call n0call cq cq cq de n0call n0call k";   // 60 characters
+    auto run = [&] {
+      mtx.startTx();
+      mtx.sendText(words);
+      mtx.stopTx();
+      for (int i = 0; i < 6000 && mtx.transmitting(); ++i) {
+        mtx.tick();
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+      }
+      CHECK(!mtx.transmitting());
+      mtx.waitForRig();
+      return mrig.take();
+    };
+    calls = run();
+    CHECK(calls == std::vector<std::string>({"mode CW", "break-in on", "wpm 60", "text CQ CQ CQ DE N0CALL N0CALL N0CALL CQ CQ CQ DE ", "text N0CALL N0CALL K", "break-in off", "mode " + before}));
+    CHECK(!mrig.state().ptt);
+    // Break-in that was on is left on.
+    mrig.breakInNow = 1;
+    calls = run();
+    CHECK(std::find(calls.begin(), calls.end(), "break-in off") == calls.end());
+    CHECK(std::find(calls.begin(), calls.end(), "ptt on") == calls.end());
+    mrig.close();
     rig.close();
   }
 
