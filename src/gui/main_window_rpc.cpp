@@ -182,10 +182,9 @@ class MainWindow::RpcHost : public FldigiHost {
   bool txStopping() const override { return w_.tx_.stopping(); }
   size_t pendingTx() const override { return w_.tx_.pending(); }
   void startLiveText(const std::string& text) override {
-    savedAutoRx_ = w_.settings_.autoRx;
-    savedProfile_ = w_.settings_.profile;
-    holdingLive_ = true;
-    w_.settings_.autoRx = false;
+    const auto inhibited = loggerTxInhibitReason();
+    if (!inhibited.empty()) throw std::runtime_error(inhibited);
+    w_.liveTxHold_ = true;   // Auto RX stays as it is set, and is not acted on (see poll())
     transmitText(text);
   }
   void appendLiveText(const std::string& text) override {
@@ -196,12 +195,7 @@ class MainWindow::RpcHost : public FldigiHost {
     w_.sendPendingTxText(true);
     w_.tx_.stopTx();  // finish queued text; the transmitter's tick releases PTT
   }
-  void releaseLiveHold() override {
-    if (!holdingLive_) return;
-    holdingLive_ = false;
-    if (w_.settings_.profile == savedProfile_) w_.settings_.autoRx = savedAutoRx_;
-    savedProfile_.clear();
-  }
+  void releaseLiveHold() override { w_.liveTxHold_ = false; }
   std::string contestClicks(const std::string& cursor) const override { return w_.contestClicks_.read(cursor); }
 
   std::string field(Field f) const override {
@@ -225,8 +219,6 @@ class MainWindow::RpcHost : public FldigiHost {
 
  private:
   void transmitText(const std::string& text) {
-    const auto inhibited = loggerTxInhibitReason();
-    if (!inhibited.empty()) throw std::runtime_error(inhibited);
     w_.rxWhenTxEmpty_ = false;
     w_.startTx();
     if (!w_.tx_.transmitting() || w_.tx_.stopping())
@@ -250,8 +242,6 @@ class MainWindow::RpcHost : public FldigiHost {
   }
   MainWindow& w_;
   guint liveTimer_ = 0;
-  bool holdingLive_ = false, savedAutoRx_ = false;
-  std::string savedProfile_;
 };
 
 xmlrpc::Value MainWindow::rpcDispatch(const std::string& m, const std::vector<xmlrpc::Value>& p) {

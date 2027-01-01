@@ -142,8 +142,12 @@ xmlrpc::Value FldigiRpc::call(const std::string& m, const std::vector<xmlrpc::Va
       throw std::runtime_error("Expected non-empty transmit text");
     if (arg(0).s.find('\0') != std::string::npos) throw std::runtime_error("Text contains a NUL byte");
     if (h.mode() != ModemMode::Rtty) throw std::runtime_error("Modem is not in RTTY mode");
-    const auto inhibited = h.loggerTxInhibitReason();
-    if (!inhibited.empty()) throw std::runtime_error(inhibited);
+    // The logger owns CAT in a live session only. gtty.transmit_text keeps what it had
+    // when it was released: gtty may hold the rig, and PTT may be the rig's or VOX.
+    if (m != "gtty.transmit_text") {
+      const auto inhibited = h.loggerTxInhibitReason();
+      if (!inhibited.empty()) throw std::runtime_error(inhibited);
+    }
     if (m == "gtty.live_append") {
       if (live_ != Live::Sending || !h.transmitting() || h.txStopping())
         throw std::runtime_error("No active live RTTY transmission");

@@ -230,10 +230,8 @@ int main(int argc, char** argv) {
     CHECK(throws(r, "gtty.live_start", text));
     live.tx = false;
     live.inhibit = "CAT is owned by logger";
-    for (const auto& method : {"gtty.live_start", "gtty.transmit_text"}) {
-      try { r.call(method, text); CHECK(false); }
-      catch (const std::runtime_error& e) { CHECK_EQ(std::string(e.what()), live.inhibit); }
-    }
+    try { r.call("gtty.live_start", text); CHECK(false); }
+    catch (const std::runtime_error& e) { CHECK_EQ(std::string(e.what()), live.inhibit); }
     CHECK_EQ(live.starts, 0);
     live.inhibit.clear();
     CHECK(r.call("gtty.live_start", text).type == V::Type::Nil);
@@ -443,15 +441,19 @@ int main(int argc, char** argv) {
     for (const auto& state : {std::pair<bool, bool>{true, false}, {false, true}, {true, true}}) {
       cat.catEnabled = state.first;
       cat.catOpen = state.second;
-      for (const auto& method : {"gtty.live_start", "gtty.transmit_text"}) {
-        try { r.call(method, text); CHECK(false); }
-        catch (const std::runtime_error& e) {
-          CHECK(std::string(e.what()).find("only CAT owner") != std::string::npos);
-        }
-        CHECK_EQ(cat.starts, 0);
-        CHECK(!cat.tx && !cat.hold && cat.txText.empty());
+      try { r.call("gtty.live_start", text); CHECK(false); }
+      catch (const std::runtime_error& e) {
+        CHECK(std::string(e.what()).find("only CAT owner") != std::string::npos);
       }
+      CHECK_EQ(cat.starts, 0);
+      CHECK(!cat.tx && !cat.hold && cat.txText.empty());
     }
+    // gtty.transmit_text is as it was released: it goes out with gtty holding the rig.
+    CHECK(r.call("gtty.transmit_text", text).type == V::Type::Nil);
+    CHECK(cat.tx && !cat.hold);
+    CHECK_EQ(cat.txText, std::string("CQ"));
+    r.call("main.abort", {});
+    cat.starts = 0;
     cat.catEnabled = cat.catOpen = false;
     r.call("gtty.live_start", text);
     cat.catEnabled = true;  // enabled after start, even if open failed

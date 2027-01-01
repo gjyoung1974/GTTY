@@ -70,10 +70,6 @@ With a logger in charge, the [modem-only view](main-window.md#modem-only-view) (
 
 ### Contest Logger: click feed and literal transmit
 
-The active implementation is the `gtty.transmit_text` and `gtty.live_*`
-interface described here; the experimental `logger_tx_v1` interface is not
-part of the current dispatcher.
-
 Two methods outside fldigi's set, `gtty.get_contest_clicks` and `gtty.transmit_text`, let a logger take the words you click in gtty and send text through it. They were contributed by darvark for [Contest Logger](https://github.com/darvark/contest_logger). Both are experimental: the click gesture and the format of the feed may change while other loggers are being fitted to it.
 
 #### What a double-click does
@@ -133,7 +129,7 @@ by this interface: do not mix local operation, profiles/settings changes or comp
 clients with live operation. There are no client/session IDs; any trusted client can
 append/end the one current live session.
 
-Both `live_start` and `transmit_text` explicitly refuse **enabled/configured GTTY
+`live_start` and `live_append` refuse **enabled/configured GTTY
 rig control or an actually open CAT backend**, independently of the PTT method.
 Disabling the setting alone is insufficient while the backend remains open, and
 an enabled setting is refused even if opening CAT failed. They also refuse any
@@ -142,7 +138,8 @@ Configure a **separate DTR/RTS PTT
 port owned by gtty**, or **TinyFSK with hardware PTT**, instead. DTR/RTS on the rig's
 shared port is conservatively refused too. VOX/external PTT without a gtty-owned
 line is refused. AFSK requires an open audio output. These restrictions apply only
-to these logger TX methods, not standalone gtty or the older fldigi commands.
+to the live methods, not to `gtty.transmit_text`, standalone gtty or the fldigi commands:
+`gtty.transmit_text` still works with gtty controlling the rig and with rig or VOX PTT.
 They do not change CAT frequency/mode or silently rewrite the TX configuration.
 The start checks the transmitter state and, for dedicated serial PTT, the reported
 PTT state; failures abort/clear the attempted transmission without retrying.
@@ -160,11 +157,10 @@ The inactivity limit is disabled during requested drain, but the 120-second cap
 still applies and may truncate an overlong message/drain. Limits abort and
 invalidate the session, rather than gracefully drain it. RX, modem changes and
 unsafe configuration changes detected by the live monitor also invalidate it.
-Auto RX is temporarily disabled for live and restored on completion/abort.
+Auto RX is not acted on during a live session; the setting itself is left as it is.
 The live session is fenced by its starting profile: a different current profile
 invalidates it before an append/end can act, including when the new profile is
-already transmitting. Restoring the live Auto RX override never overwrites another
-profile's Auto RX setting. Profile changes are still local GTK actions, not
+already transmitting. Profile changes are still local GTK actions, not
 transactions owned by this API: this monitor cannot prevent a profile from opening
 CAT before the next check. Do not switch profiles/settings while operating live.
 

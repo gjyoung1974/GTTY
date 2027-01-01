@@ -65,7 +65,8 @@ class FldigiHost {
   virtual void clearTx() = 0;
   virtual bool hasUnsentTx() const = 0;
   virtual void transmitContestText(const std::string& text) = 0;
-  // Refuse logger TX configurations with CAT side effects or without GTTY-owned PTT.
+  // Why a live session is refused: a configuration with CAT side effects or without
+  // GTTY-owned PTT. Empty when there is nothing against it. Not asked for gtty.transmit_text.
   virtual std::string loggerTxInhibitReason() const = 0;
   virtual std::string loggerTxContext() const = 0;  // active configuration/profile
   virtual bool txStopping() const = 0;

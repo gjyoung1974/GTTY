@@ -480,7 +480,8 @@ void MainWindow::poll() {
     if (tx_.pending() == 0) stopTx();
   }
   // Auto RX: drop back to receive once everything typed or queued has gone out.
-  if (tx_.transmitting() && !tx_.stopping() && settings_.autoRx && txSentAny_) {
+  // Not in a logger's live session, which holds TX while its text has run out.
+  if (tx_.transmitting() && !tx_.stopping() && settings_.autoRx && !liveTxHold_ && txSentAny_) {
     std::string unsent = unsentTxText();
     bool empty = unsent.empty() && tx_.pending() == 0;
     int64_t now = g_get_monotonic_time();
