@@ -79,6 +79,14 @@ pkg_check_modules(CURL IMPORTED_TARGET libcurl)   # optional: callbook lookups (
 pkg_check_modules(ALSA IMPORTED_TARGET alsa)      # optional (Linux): what each sound card input/output is (Mic, Line, ...)
 pkg_check_modules(PULSE IMPORTED_TARGET libpulse) # optional (Linux): sound card names as PipeWire/PulseAudio show them
 pkg_check_modules(CODEC2 IMPORTED_TARGET codec2)  # optional: libcodec2 FSK comparison decoder
+# codec2 2.0 (Homebrew) no longer installs fsk.h, which the decoder is written against.
+if(CODEC2_FOUND)
+  find_path(CODEC2_FSK_INCLUDE_DIR codec2/fsk.h HINTS ${CODEC2_INCLUDE_DIRS})
+  if(NOT CODEC2_FSK_INCLUDE_DIR)
+    message(STATUS "libcodec2 ${CODEC2_VERSION} has no codec2/fsk.h; the codec2 comparison decoder will not be built.")
+    set(CODEC2_FOUND FALSE)
+  endif()
+endif()
 if(NOT CODEC2_FOUND)
   message(STATUS "libcodec2 not found; the codec2 comparison decoder will not be built (libcodec2-dev).")
 endif()
