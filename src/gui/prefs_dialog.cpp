@@ -66,6 +66,11 @@ struct Prefs {
   GtkWidget *cabLocation, *cabOperator, *cabAssisted, *cabBand, *cabPower, *cabTransmitter, *cabOverlay, *cabStation;
   GtkWidget *cabClub, *cabOperators, *cabName, *cabEmail, *cabAddress, *cabSoapbox;
   std::vector<GtkWidget*> bandRows, pskBandRows, oliviaBandRows, cwBandRows;
+  struct MacroRows {
+    std::vector<GtkWidget*> labels;
+    std::vector<GtkWidget*> texts;
+  };
+  std::vector<MacroRows> macroRows;
 };
 
 // The pages sit in a view stack in a window of their own: an AdwPreferencesDialog is
@@ -96,6 +101,29 @@ GtkWidget* entry(GtkWidget* g, const char* title, const std::string& value) {
   gtk_editable_set_text(GTK_EDITABLE(r), value.c_str());
   adw_preferences_group_add(ADW_PREFERENCES_GROUP(g), r);
   return r;
+}
+GtkWidget* macroTextRow(GtkWidget* g, const char* title, const std::string& value) {
+  GtkWidget* r = adw_action_row_new();
+  adw_preferences_row_set_title(ADW_PREFERENCES_ROW(r), title);
+  GtkWidget* view = gtk_text_view_new();
+  gtk_text_view_set_wrap_mode(GTK_TEXT_VIEW(view), GTK_WRAP_WORD_CHAR);
+  gtk_text_buffer_set_text(gtk_text_view_get_buffer(GTK_TEXT_VIEW(view)), value.c_str(), -1);
+  GtkWidget* scroll = gtk_scrolled_window_new();
+  gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(scroll), GTK_POLICY_NEVER, GTK_POLICY_AUTOMATIC);
+  gtk_scrolled_window_set_child(GTK_SCROLLED_WINDOW(scroll), view);
+  gtk_widget_set_size_request(scroll, 420, 64);
+  adw_action_row_add_suffix(ADW_ACTION_ROW(r), scroll);
+  adw_preferences_group_add(ADW_PREFERENCES_GROUP(g), r);
+  return view;
+}
+std::string macroText(GtkWidget* view) {
+  GtkTextBuffer* buffer = gtk_text_view_get_buffer(GTK_TEXT_VIEW(view));
+  GtkTextIter start, end;
+  gtk_text_buffer_get_bounds(buffer, &start, &end);
+  gchar* value = gtk_text_buffer_get_text(buffer, &start, &end, FALSE);
+  std::string result = value ? value : "";
+  g_free(value);
+  return result;
 }
 GtkWidget* secretEntry(GtkWidget* g, const char* title, const std::string& value) {
   GtkWidget* r = adw_password_entry_row_new();
@@ -427,6 +455,17 @@ gboolean onCloseRequest(GtkWindow*, gpointer p) {
   s.rxTimestamps = active(pr->rxTimestamps);
   s.rxLogToFile = active(pr->rxLogToFile);
   s.rxLogDir = text(pr->rxLogDir);
+  if (pr->macroRows.size() >= 3) {
+    std::vector<std::vector<MacroDef>*> sets = {&s.macros, &s.textMacros, &s.cwMacros};
+    for (size_t set = 0; set < sets.size(); ++set) {
+      auto& macros = *sets[set];
+      for (size_t i = 0; i < macros.size() && i < pr->macroRows[set].labels.size() &&
+                       i < pr->macroRows[set].texts.size(); ++i) {
+        macros[i].label = text(pr->macroRows[set].labels[i]);
+        macros[i].text = macroText(pr->macroRows[set].texts[i]);
+      }
+    }
+  }
   s.rpcEnabled = active(pr->rpcEnabled);
   s.rpcBind = text(pr->rpcBind);
   s.rpcPort = static_cast<int>(value(pr->rpcPort));
@@ -826,6 +865,32 @@ void showPrefsDialog(GtkWidget* parent, Settings& s, std::function<void()> onApp
       adw_style_manager_set_color_scheme(adw_style_manager_get_default(),
           i == 1 ? ADW_COLOR_SCHEME_FORCE_LIGHT : i == 2 ? ADW_COLOR_SCHEME_FORCE_DARK : ADW_COLOR_SCHEME_DEFAULT);
     }), nullptr);
+  }
+
+  // --- Macros
+  {
+    GtkWidget* pg = page(dlg, "Macros", "accessories-text-editor-symbolic");
+    const std::vector<std::pair<const char*, const std::vector<MacroDef>*>> sets = {
+        {"RTTY", &s.macros},
+        {"PSK / Olivia / Contestia", &s.textMacros},
+        {"CW", &s.cwMacros},
+    };
+    pr->macroRows.reserve(sets.size());
+    for (const auto& [title, macros] : sets) {
+      GtkWidget* g = group(pg, title);
+      Prefs::MacroRows rows;
+      rows.labels.reserve(macros->size());
+      rows.texts.reserve(macros->size());
+      for (size_t i = 0; i < macros->size(); ++i) {
+        std::string key = "F" + std::to_string(i + 1);
+        std::string labelTitle = key + " label";
+        std::string textTitle = key + " text";
+        rows.labels.push_back(entry(g, labelTitle.c_str(), (*macros)[i].label));
+        rows.texts.push_back(macroTextRow(g, textTitle.c_str(), (*macros)[i].text));
+      }
+      pr->macroRows.push_back(std::move(rows));
+      note(g, "Tags use <ANGLE_BRACKETS>, for example <TX>, <RX>, <MYCALL>, <CALL>, <RST>, <CNTR>, <XCHG>, <LOG> and <CWID>. Names are case-insensitive.");
+    }
   }
 
   // --- DX cluster
