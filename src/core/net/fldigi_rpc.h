@@ -4,6 +4,9 @@
 // whatever implements FldigiHost. The window does; the tests use a stand-in, so the
 // method table is exercised without a display.
 #pragma once
+#include <chrono>
+#include <functional>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -11,6 +14,10 @@
 #include "core/net/xmlrpc_server.h"
 
 namespace gtty {
+
+struct TxConfig;
+std::string loggerTxInhibitReason(const TxConfig& config, bool ownsPttLine, bool outputOpen,
+                                  bool catEnabled, bool catOpen);
 
 // What the methods read and act on. All calls come on the thread FldigiRpc::call() is
 // made on: the window's main loop.
@@ -58,6 +65,16 @@ class FldigiHost {
   virtual void clearTx() = 0;
   virtual bool hasUnsentTx() const = 0;
   virtual void transmitContestText(const std::string& text) = 0;
+  // Why a live session is refused: a configuration with CAT side effects or without
+  // GTTY-owned PTT. Empty when there is nothing against it. Not asked for gtty.transmit_text.
+  virtual std::string loggerTxInhibitReason() const = 0;
+  virtual std::string loggerTxContext() const = 0;  // active configuration/profile
+  virtual bool txStopping() const = 0;
+  virtual size_t pendingTx() const = 0;           // queued/in-flight modem text
+  virtual void startLiveText(const std::string& text) = 0;
+  virtual void appendLiveText(const std::string& text) = 0;
+  virtual void endLiveText() = 0;                 // asynchronous drain, never wait
+  virtual void releaseLiveHold() = 0;
   virtual std::string contestClicks(const std::string& cursor) const = 0;
 
   // The log row.
@@ -72,14 +89,28 @@ class FldigiHost {
 
 class FldigiRpc {
  public:
-  explicit FldigiRpc(FldigiHost& host) : host_(host) {}
+  using Clock = std::chrono::steady_clock;
+  using Now = std::function<Clock::time_point()>;
+  static constexpr auto liveIdleLimit = std::chrono::seconds(10);
+  static constexpr auto liveTxLimit = std::chrono::seconds(120);
+  explicit FldigiRpc(FldigiHost& host, Now now = [] { return Clock::now(); })
+      : host_(host), now_(std::move(now)) {}
   // Throws std::runtime_error for a method gtty does not have, or an argument it cannot use.
   xmlrpc::Value call(const std::string& method, const std::vector<xmlrpc::Value>& params);
   // Every method answered, as system.listMethods gives them.
   static const std::vector<std::string>& methods();
+  // Owner-thread timer, also checked before each RPC. Not a hardware watchdog.
+  void pollLive();
 
  private:
+  enum class Live { None, Sending, Draining };
+  void releaseLive();
   FldigiHost& host_;
+  Now now_;
+  Live live_ = Live::None;
+  std::string liveContext_;
+  Clock::time_point liveStarted_{};
+  std::optional<Clock::time_point> liveEmptySince_;
   std::string rigName_;   // a logger may name the rig (rig.set_name)
 };
 

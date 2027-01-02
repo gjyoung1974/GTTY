@@ -11,9 +11,28 @@
 #include "core/log/adif.h"
 #include "core/log/logbook.h"
 #include "core/rig/rig_control.h"
+#include "core/transmitter.h"
 #include "core/version.h"
 
 namespace gtty {
+
+std::string loggerTxInhibitReason(const TxConfig& tx, bool ownsPttLine, bool outputOpen,
+                                  bool catEnabled, bool catOpen) {
+  if (catEnabled || catOpen)
+    return "Logger TX refused: disable and close GTTY CAT control; logger must be the only CAT owner";
+  if (!tx.txMode.empty())
+    return "Logger TX refused: clear Rig mode on TX; logger owns CAT mode";
+  if (tx.method == TxConfig::Method::CatText)
+    return "Logger TX refused: CAT text keying is not allowed; logger owns CAT";
+  const bool tinyPtt = tx.method == TxConfig::Method::TinyFsk && tx.tinyfskPtt;
+  if (tx.pttViaRig && !tinyPtt && !ownsPttLine)
+    return "Logger TX refused: rig/CAT PTT may use CAT; configure a separate GTTY DTR/RTS PTT port or TinyFSK PTT";
+  if (!tinyPtt && !ownsPttLine)
+    return "Logger TX refused: GTTY must control PTT (separate DTR/RTS port or TinyFSK PTT), not VOX/external PTT";
+  if (tx.method == TxConfig::Method::Afsk && !outputOpen)
+    return "Logger TX refused: AFSK audio output device is not open";
+  return {};
+}
 
 namespace {
 std::string upperCase(std::string s) {
@@ -35,7 +54,7 @@ const std::vector<std::string>& FldigiRpc::methods() {
       "main.get_sideband", "main.set_sideband", "main.run_macro", "main.get_max_macro_id", "main.get_status1",
       "main.get_status2", "main.get_lock", "main.set_lock", "main.get_rsid", "main.set_rsid",
       "text.get_rx_length", "text.get_rx", "text.clear_rx", "text.add_tx", "text.add_tx_bytes", "text.clear_tx",
-      "gtty.get_contest_clicks", "gtty.transmit_text",
+      "gtty.get_contest_clicks", "gtty.transmit_text", "gtty.live_start", "gtty.live_append", "gtty.live_end",
       "log.get_call", "log.set_call", "log.get_name", "log.set_name", "log.get_rst_in", "log.set_rst_in",
       "log.get_rst_out", "log.set_rst_out", "log.get_exchange", "log.set_exchange", "log.get_serial_number",
       "log.set_serial_number", "log.get_serial_number_sent", "log.get_frequency", "log.get_date_on", "log.get_date_off", "log.get_time_on",
@@ -49,12 +68,51 @@ const std::vector<std::string>& FldigiRpc::methods() {
   return k;
 }
 
+void FldigiRpc::releaseLive() {
+  live_ = Live::None;
+  liveContext_.clear();
+  liveEmptySince_.reset();
+  host_.releaseLiveHold();
+}
+
+void FldigiRpc::pollLive() {
+  if (live_ == Live::None) return;
+  if (host_.loggerTxContext() != liveContext_) {
+    releaseLive();
+    host_.abortTx();
+    return;
+  }
+  if (!host_.transmitting()) { releaseLive(); return; }
+  const auto now = now_();
+  if (host_.mode() != ModemMode::Rtty || !host_.loggerTxInhibitReason().empty() ||
+      now - liveStarted_ >= liveTxLimit) {
+    releaseLive();
+    host_.abortTx();
+    return;
+  }
+  if (live_ != Live::Sending) return;
+  if (host_.txStopping()) { releaseLive(); return; }
+  if (host_.pendingTx() > 0 || host_.hasUnsentTx()) {
+    liveEmptySince_.reset();
+  } else if (!liveEmptySince_) {
+    liveEmptySince_ = now;
+  } else if (now - *liveEmptySince_ >= liveIdleLimit) {
+    releaseLive();
+    host_.abortTx();
+  }
+}
+
 xmlrpc::Value FldigiRpc::call(const std::string& m, const std::vector<xmlrpc::Value>& p) {
   using V = xmlrpc::Value;
   using F = FldigiHost::Field;
   FldigiHost& h = host_;
   auto arg = [&](size_t i) -> const V& { static const V none; return i < p.size() ? p[i] : none; };
   auto hz = [](double v) { return V::integer(static_cast<int64_t>(std::lround(v))); };
+  pollLive();
+  if (live_ != Live::None &&
+      (m == "main.tx" || m == "main.run_macro" || m == "text.add_tx" ||
+       m == "text.add_tx_bytes" || m == "text.clear_tx"))
+    throw std::runtime_error("Live TX session owns the transmitter and TX buffer");
 
   if (m == "system.listMethods") {
     std::vector<V> v;
@@ -79,13 +137,58 @@ xmlrpc::Value FldigiRpc::call(const std::string& m, const std::vector<xmlrpc::Va
   }
   if (m == "fldigi.terminate") return V::nil();
   if (m == "gtty.get_contest_clicks") return V::string(h.contestClicks(arg(0).asString()));
-  if (m == "gtty.transmit_text") {
+  if (m == "gtty.transmit_text" || m == "gtty.live_start" || m == "gtty.live_append") {
     if (p.size() != 1 || arg(0).type != V::Type::String || arg(0).s.empty())
       throw std::runtime_error("Expected non-empty transmit text");
     if (arg(0).s.find('\0') != std::string::npos) throw std::runtime_error("Text contains a NUL byte");
     if (h.mode() != ModemMode::Rtty) throw std::runtime_error("Modem is not in RTTY mode");
-    if (h.transmitting() || h.hasUnsentTx()) throw std::runtime_error("Transmitter or TX buffer is busy");
-    h.transmitContestText(arg(0).s);
+    // The logger owns CAT in a live session only. gtty.transmit_text keeps what it had
+    // when it was released: gtty may hold the rig, and PTT may be the rig's or VOX.
+    if (m != "gtty.transmit_text") {
+      const auto inhibited = h.loggerTxInhibitReason();
+      if (!inhibited.empty()) throw std::runtime_error(inhibited);
+    }
+    if (m == "gtty.live_append") {
+      if (live_ != Live::Sending || !h.transmitting() || h.txStopping())
+        throw std::runtime_error("No active live RTTY transmission");
+      h.appendLiveText(arg(0).s);
+      liveEmptySince_.reset();
+      return V::nil();
+    }
+    if (live_ != Live::None || h.transmitting() || h.hasUnsentTx())
+      throw std::runtime_error("Transmitter or TX buffer is busy");
+    if (m == "gtty.live_start") {
+      liveStarted_ = now_();
+      liveEmptySince_.reset();
+      liveContext_ = h.loggerTxContext();
+      try {
+        h.startLiveText(arg(0).s);
+        if (!h.transmitting() || h.txStopping())
+          throw std::runtime_error("Could not start live transmitter; do not retry automatically");
+        live_ = Live::Sending;
+      } catch (...) {
+        releaseLive();
+        h.abortTx();
+        throw;
+      }
+    } else {
+      try {
+        h.transmitContestText(arg(0).s);
+        if (!h.transmitting() || h.txStopping())
+          throw std::runtime_error("Could not start transmitter; do not retry automatically");
+      } catch (...) {
+        h.abortTx();
+        throw;
+      }
+    }
+    return V::nil();
+  }
+  if (m == "gtty.live_end") {
+    if (!p.empty()) throw std::runtime_error("Expected no arguments");
+    if (live_ != Live::Sending || !h.transmitting() || h.txStopping())
+      throw std::runtime_error("No active live RTTY transmission");
+    h.endLiveText();
+    live_ = Live::Draining;
     return V::nil();
   }
 
@@ -124,8 +227,8 @@ xmlrpc::Value FldigiRpc::call(const std::string& m, const std::vector<xmlrpc::Va
   if (m == "main.get_trx_status") return V::string(h.transmitting() ? "tx" : "rx");
   if (m == "main.get_trx_state") return V::string(h.transmitting() ? "TX" : "RX");
   if (m == "main.tx") { h.startTx(); return V::nil(); }
-  if (m == "main.rx") { h.stopTx(); return V::nil(); }
-  if (m == "main.abort") { h.abortTx(); return V::nil(); }
+  if (m == "main.rx") { releaseLive(); h.stopTx(); return V::nil(); }
+  if (m == "main.abort") { releaseLive(); h.abortTx(); return V::nil(); }
   if (m == "main.tune") return V::nil();
   if (m == "main.get_afc") return V::boolean(h.afc());
   if (m == "main.set_afc" || m == "main.toggle_afc") {

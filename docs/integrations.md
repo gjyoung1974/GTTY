@@ -106,6 +106,105 @@ After every answer the next cursor is `SESSION:HEAD` of that answer. Each client
 
 Takes one non-empty string, starts an RTTY transmission of it and returns to receive when the text has gone out. The text is sent as it is: fldigi's `^r` is not acted on, and none is needed. The call is refused when the modem is not in RTTY, while gtty is transmitting, and while unsent text is waiting in the TX pane. The answer acknowledges the request; it does not say that the text went out on the air.
 
+#### Live RTTY from a logger
+
+These methods use the **existing XML-RPC server**, not a separate protocol. The logger
+owns CAT frequency and mode; gtty owns the modem and PTT:
+
+| Method | Contract |
+| --- | --- |
+| `gtty.live_start(text)` | Exactly one non-empty string, RTTY, RX and an empty unsent TX buffer required. Starts once, queues literal text and holds TX even when the text runs out. |
+| `gtty.live_append(text)` | Exactly one non-empty string; appends only to a live session still sending in RTTY/TX. Flushes partial words immediately, regardless of word mode. Never starts or restarts TX. |
+| `gtty.live_end()` | No arguments; requires a sending live session. Requests asynchronous drain of all queued text, then PTT off. Does not wait for RX or truncate text. Further append/end calls are refused. |
+| `main.abort()` | Invalidates the live session and requests immediate abort, dropping queued text. Also works without a live session. |
+
+All successful calls return XML-RPC `nil`; refusals return an XML-RPC fault with a
+readable reason. Start/append and `gtty.transmit_text` reject NUL bytes, empty text,
+incorrect types and extra arguments. Macro-looking text (`^r`, `<TX>`) stays literal.
+`gtty.transmit_text` and live sessions cannot overlap. During a live session, legacy
+`main.tx`, `main.run_macro`, `text.add_tx`, `text.add_tx_bytes` and `text.clear_tx` are
+refused to protect its buffer; `main.rx` invalidates live and retains its existing
+finish-current-character/drop-pending semantics. Local GUI controls are not leased
+by this interface: do not mix local operation, profiles/settings changes or competing
+clients with live operation. There are no client/session IDs; any trusted client can
+append/end the one current live session.
+
+`live_start` and `live_append` refuse **enabled/configured GTTY
+rig control or an actually open CAT backend**, independently of the PTT method.
+Disabling the setting alone is insufficient while the backend remains open, and
+an enabled setting is refused even if opening CAT failed. They also refuse any
+non-empty **Rig mode on TX**, **CAT text keying**, or possible rig/CAT PTT.
+Configure a **separate DTR/RTS PTT
+port owned by gtty**, or **TinyFSK with hardware PTT**, instead. DTR/RTS on the rig's
+shared port is conservatively refused too. VOX/external PTT without a gtty-owned
+line is refused. AFSK requires an open audio output. These restrictions apply only
+to the live methods, not to `gtty.transmit_text`, standalone gtty or the fldigi commands:
+`gtty.transmit_text` still works with gtty controlling the rig and with rig or VOX PTT.
+They do not change CAT frequency/mode or silently rewrite the TX configuration.
+The start checks the transmitter state and, for dedicated serial PTT, the reported
+PTT state; failures abort/clear the attempted transmission without retrying.
+TinyFSK readiness/failure handling remains in the existing transmitter. A success
+is **not** proof of physical PTT, RF output, or reception.
+
+Live safety limits use a monotonic clock: **10 seconds continuously empty**, and
+**120 seconds from start**, never extended by append. Inactivity starts only when
+the monitor observes `tx_.pending() == 0` (no queued/in-flight modem text) and no
+unsent text in the TX pane. A nonempty queue clears the idle timer, so a long paste
+is not cut off just because its last append was over 10 seconds ago. A successful
+append resets the empty interval; queries and rejected calls do not. The first
+observation of the newly empty queue starts a fresh 10-second interval.
+The inactivity limit is disabled during requested drain, but the 120-second cap
+still applies and may truncate an overlong message/drain. Limits abort and
+invalidate the session, rather than gracefully drain it. RX, modem changes and
+unsafe configuration changes detected by the live monitor also invalidate it.
+Auto RX is not acted on during a live session; the setting itself is left as it is.
+The live session is fenced by its starting profile: a different current profile
+invalidates it before an append/end can act, including when the new profile is
+already transmitting. Profile changes are still local GTK actions, not
+transactions owned by this API: this monitor cannot prevent a profile from opening
+CAT before the next check. Do not switch profiles/settings while operating live.
+
+A high-priority GTK timer checks every 100 ms and every RPC also checks limits.
+This is a **best-effort in-process limiter, not an independent hardware watchdog**:
+a blocked GTK loop, blocked backend, suspended or dead process can delay or prevent
+PTT release. Physical unkeying also depends on the serial device/adapter and the
+existing transmitter/backend. Configure the radio's own TX timeout for an
+independent safeguard. Neither the timer nor the XML-RPC reply guarantees that PTT
+has already been released; observe `main.get_trx_state` for software RX.
+
+If a request times out before GTK starts it, it is cancelled rather than executed
+late. If it has already started, its outcome is unknown. **Never automatically
+retry TX** after a timeout, connection loss, malformed reply or fault; obtain state
+and use `main.abort` to recover deliberately. This API has no replay/deduplication
+contract. Check each reply before sending the next operation.
+
+Deterministic no-RF tests: `test_fldigi_rpc` uses a fake host and injected clock for
+start/append/drain/abort, mutual exclusion, failed starts, CAT/PTT policy, profile
+fencing, queued/in-flight text and exact empty-idle/maximum deadlines.
+`test_xmlrpc` covers the shared XML-RPC encoding.
+With an existing configured build and dependencies:
+
+```sh
+cmake --build build --target test_fldigi_rpc test_xmlrpc gtty -j 2
+ctest --test-dir build -R '^test_(fldigi_rpc|xmlrpc)$' --output-on-failure
+```
+
+For a logger's end-to-end XML-RPC interoperability check without RF, the same test
+executable has an opt-in server mode:
+
+```sh
+build/tests/test_fldigi_rpc --interop-server 17363
+```
+
+It prints `READY`, binds **127.0.0.1 only**, and serves the real XML-RPC method table
+against a fake host. It never opens audio, serial/PTT devices or CAT. The fake
+modem consumes one queued byte per approximately 25 ms; live holds software TX
+after the queue empties, while `live_end` and `transmit_text` simulate drain to RX.
+Use `main.get_trx_state` and check each XML-RPC reply/fault. Stop with Ctrl+C or
+SIGTERM. Choose an unused port (1..65535), not the running GUI's port. This mode
+tests wire compatibility and RPC state transitions, **not GTK dispatch, actual
+PTT/keyer timing, modem output or hardware failure handling**.
+
 The XML-RPC server has no authentication; bind it only to a trusted interface.
 
 ## Using gtty with TLF
@@ -206,7 +305,7 @@ gtty answers the fldigi methods loggers use:
 | Frequency and TX | `main.get_frequency`, `main.set_frequency`, `main.inc_frequency`, `main.tx`, `main.rx`, `main.abort`, `main.get_trx_status`, `main.get_trx_state`, `main.get_sideband` |
 | Decoder | `main.get_afc`, `main.set_afc`, `main.toggle_afc`, `main.get_squelch`, `main.set_squelch`, `main.toggle_squelch`, `main.get_squelch_level`, `main.set_squelch_level`, `main.get_reverse`, `main.set_reverse`, `main.toggle_reverse` |
 | Text | `text.get_rx_length`, `text.get_rx`, `text.clear_rx`, `text.add_tx`, `text.add_tx_bytes`, `text.clear_tx` |
-| gtty's own | `gtty.get_contest_clicks`, `gtty.transmit_text` (see [Contest Logger](#contest-logger-click-feed-and-literal-transmit)) |
+| gtty's own | `gtty.get_contest_clicks`, `gtty.transmit_text`, `gtty.live_start`, `gtty.live_append`, `gtty.live_end` (see [Contest Logger](#contest-logger-click-feed-and-literal-transmit)) |
 | Macros | `main.run_macro` (0-based), `main.get_max_macro_id` |
 | Log fields | `log.get_call`, `log.set_call`, `log.get_name`, `log.set_name`, `log.get_rst_in`, `log.set_rst_in`, `log.get_rst_out`, `log.set_rst_out`, `log.get_exchange`, `log.set_exchange`, `log.get_serial_number`, `log.set_serial_number`, `log.get_serial_number_sent`, `log.get_frequency`, `log.get_date_on`, `log.get_time_on`, `log.get_time_off`, `log.get_band`, `log.get_locator`, `log.set_locator`, `log.get_qth`, `log.set_qth`, `log.clear` |
 | Rig | `rig.get_name`, `rig.set_name`, `rig.get_frequency`, `rig.set_frequency`, `rig.get_mode`, `rig.set_mode`, `rig.get_modes`, `rig.get_notch`, `rig.set_notch` |

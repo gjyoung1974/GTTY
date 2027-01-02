@@ -2,12 +2,16 @@
 // Copyright (C) 2026 gtty contributors
 // The fldigi XML-RPC methods against a stand-in for the window: what each returns, what
 // it asks of the host, and that every method system.listMethods names is answered.
+#include <csignal>
+#include <mutex>
 #include <set>
 #include <string>
+#include <thread>
 #include <vector>
 
 #include "core/net/fldigi_rpc.h"
 #include "core/net/contest_clicks.h"
+#include "core/transmitter.h"
 #include "check.h"
 
 using namespace gtty;
@@ -23,6 +27,12 @@ struct FakeHost : FldigiHost {
   std::string fields[7];
   int serialNo = 1, macro = -1, logCleared = 0, aborted = 0;
   ContestClicks clicks;
+  std::string inhibit;
+  std::string profile = "Default";
+  bool catEnabled = false, catOpen = false;
+  bool stopping = false, hold = false, failStart = false, throwStart = false;
+  int starts = 0, ends = 0, dialChanges = 0, modeChanges = 0;
+  size_t pendingChars = 0;
 
   ModemMode mode() const override { return mode_; }
   bool setMode(ModemMode m) override { mode_ = m; return true; }
@@ -37,18 +47,18 @@ struct FakeHost : FldigiHost {
   bool reverse() const override { return rev; }
   void setReverse(bool on) override { rev = on; }
   double dialHz() const override { return dial; }
-  void setDial(double hz) override { dial = hz; }
+  void setDial(double hz) override { dial = hz; ++dialChanges; }
   bool upperSideband() const override { return usb; }
   std::string rigName() const override { return haveRig ? "Yaesu FT-710" : "none"; }
   std::string rigMode() const override { return rigModeName; }
-  void setRigMode(const std::string& m) override { rigModeName = m; }
+  void setRigMode(const std::string& m) override { rigModeName = m; ++modeChanges; }
   int rigBandwidthHz() const override { return haveRig ? 500 : 0; }
   double notchHz() const override { return notch; }
   void setNotch(double hz) override { notch = hz; }
   bool transmitting() const override { return tx; }
   void startTx() override { tx = true; }
   void stopTx() override { tx = false; }
-  void abortTx() override { tx = false; ++aborted; }
+  void abortTx() override { tx = false; stopping = false; txText.clear(); pendingChars = 0; ++aborted; }
   void runMacro(int index) override { macro = index; }
   int macroCount() const override { return 12; }
   const std::string& rxText() const override { return rx; }
@@ -56,7 +66,22 @@ struct FakeHost : FldigiHost {
   void addTx(const std::string& text) override { txText += text; }
   void clearTx() override { txText.clear(); }
   bool hasUnsentTx() const override { return !txText.empty(); }
-  void transmitContestText(const std::string& text) override { txText = text; tx = true; }
+  void transmitContestText(const std::string& text) override {
+    ++starts;
+    if (throwStart) throw std::runtime_error("start failed");
+    if (!failStart) { txText = text; tx = true; }
+  }
+  std::string loggerTxInhibitReason() const override {
+    if (!inhibit.empty()) return inhibit;
+    return gtty::loggerTxInhibitReason(TxConfig{}, true, true, catEnabled, catOpen);
+  }
+  std::string loggerTxContext() const override { return profile; }
+  bool txStopping() const override { return stopping; }
+  size_t pendingTx() const override { return pendingChars + txText.size(); }
+  void startLiveText(const std::string& text) override { hold = true; transmitContestText(text); }
+  void appendLiveText(const std::string& text) override { txText += text; }
+  void endLiveText() override { stopping = true; ++ends; }
+  void releaseLiveHold() override { hold = false; }
   std::string contestClicks(const std::string& cursor) const override { return clicks.read(cursor); }
   std::string field(Field f) const override { return fields[static_cast<int>(f)]; }
   void setField(Field f, const std::string& v) override { fields[static_cast<int>(f)] = v; }
@@ -71,9 +96,86 @@ bool throws(FldigiRpc& rpc, const std::string& m, const std::vector<V>& p = {}) 
   return false;
 }
 
+struct InteropHost : FakeHost {
+  bool returningToRx = false;
+  FldigiRpc::Clock::time_point consumed{};
+  std::string receivedText;
+
+  void transmitContestText(const std::string& text) override {
+    FakeHost::transmitContestText(text);
+    receivedText += text;
+    returningToRx = true;
+  }
+  void startLiveText(const std::string& text) override {
+    FakeHost::startLiveText(text);
+    returningToRx = false;
+  }
+  void appendLiveText(const std::string& text) override {
+    FakeHost::appendLiveText(text);
+    receivedText += text;
+  }
+  void endLiveText() override {
+    FakeHost::endLiveText();
+    returningToRx = true;
+  }
+  void tick() {
+    if (!tx) return;
+    const auto now = FldigiRpc::Clock::now();
+    if (now - consumed < std::chrono::milliseconds(25)) return;
+    consumed = now;
+    if (!txText.empty()) txText.erase(0, 1);
+    if (returningToRx && txText.empty()) { tx = false; stopping = false; }
+  }
+};
+
+volatile std::sig_atomic_t interopStopped = 0;
+
+int interopServer(const std::string& portText) {
+  size_t used = 0;
+  int port = 0;
+  try { port = std::stoi(portText, &used); } catch (...) {}
+  if (used != portText.size() || port < 1 || port > 65535) {
+    std::fprintf(stderr, "Expected TCP port 1..65535\n");
+    return 2;
+  }
+  InteropHost host;
+  FldigiRpc rpc(host);
+  std::mutex mutex;
+  xmlrpc::Server server;
+  server.setHandler([&](const std::string& method, const std::vector<V>& params) {
+    std::lock_guard<std::mutex> lock(mutex);
+    if (method == "test.received_text") return V::string(host.receivedText);
+    return rpc.call(method, params);
+  });
+  std::string error;
+  if (!server.start("127.0.0.1", static_cast<uint16_t>(port), error)) {
+    std::fprintf(stderr, "XML-RPC: %s\n", error.c_str());
+    return 1;
+  }
+  std::signal(SIGINT, +[](int) { interopStopped = 1; });
+  std::signal(SIGTERM, +[](int) { interopStopped = 1; });
+  std::printf("READY 127.0.0.1:%d (fake modem/PTT, no RF)\n", port);
+  std::fflush(stdout);
+  while (!interopStopped) {
+    {
+      std::lock_guard<std::mutex> lock(mutex);
+      host.tick();
+      rpc.pollLive();
+    }
+    std::this_thread::sleep_for(std::chrono::milliseconds(10));
+  }
+  server.stop();
+  return 0;
+}
+
 }  // namespace
 
-int main() {
+int main(int argc, char** argv) {
+  if (argc == 3 && std::string(argv[1]) == "--interop-server") return interopServer(argv[2]);
+  if (argc != 1) {
+    std::fprintf(stderr, "Usage: %s [--interop-server PORT]\n", argv[0]);
+    return 2;
+  }
   FakeHost h;
   FldigiRpc rpc(h);
   auto S = [&](const std::string& m, const std::vector<V>& p = {}) { return rpc.call(m, p).asString(); };
@@ -100,6 +202,297 @@ int main() {
   CHECK(h.tx);
   h.tx = false;
   h.txText.clear();
+
+  // No devices, PTT or RF: the owner loop and deadlines use a virtual clock.
+  {
+    FakeHost live;
+    auto now = FldigiRpc::Clock::time_point{};
+    FldigiRpc r(live, [&] { return now; });
+    const std::vector<V> text{V::string("CQ ^r <TX>")};
+    for (const auto& method : {"gtty.live_start", "gtty.live_append"}) {
+      CHECK(throws(r, method));
+      CHECK(throws(r, method, {V::string("")}));
+      CHECK(throws(r, method, {V::integer(1)}));
+      CHECK(throws(r, method, {V::string("A"), V::string("B")}));
+      CHECK(throws(r, method, {V::string(std::string("A\0B", 3))}));
+    }
+    CHECK(throws(r, "gtty.live_append", text));
+    CHECK(throws(r, "gtty.live_end"));
+    CHECK(throws(r, "gtty.live_end", {V::string("")}));
+    live.mode_ = ModemMode::Psk31;
+    CHECK(throws(r, "gtty.live_start", text));
+    live.mode_ = ModemMode::Rtty;
+    live.txText = "unsent";
+    CHECK(throws(r, "gtty.live_start", text));
+    CHECK_EQ(live.txText, std::string("unsent"));
+    live.txText.clear();
+    live.tx = true;
+    CHECK(throws(r, "gtty.live_start", text));
+    live.tx = false;
+    live.inhibit = "CAT is owned by logger";
+    try { r.call("gtty.live_start", text); CHECK(false); }
+    catch (const std::runtime_error& e) { CHECK_EQ(std::string(e.what()), live.inhibit); }
+    CHECK_EQ(live.starts, 0);
+    live.inhibit.clear();
+    CHECK(r.call("gtty.live_start", text).type == V::Type::Nil);
+    CHECK(live.tx && live.hold);
+    CHECK_EQ(live.txText, text[0].s);
+    CHECK(throws(r, "gtty.live_start", text));
+    CHECK(throws(r, "gtty.transmit_text", text));
+    for (const auto& method : {"main.tx", "main.run_macro", "text.add_tx", "text.add_tx_bytes", "text.clear_tx"})
+      CHECK(throws(r, method, text));
+    live.txText.clear();  // modem has consumed everything; TX must remain held
+    r.pollLive();
+    CHECK(live.tx && live.hold);
+    now += std::chrono::seconds(9);
+    CHECK(r.call("gtty.live_append", {V::string(" A")}).type == V::Type::Nil);
+    CHECK_EQ(live.txText, std::string(" A"));
+    CHECK_EQ(live.starts, 1);  // append never restarts TX
+    CHECK(throws(r, "gtty.live_append", {V::string("")}));
+    CHECK(throws(r, "gtty.live_end", text));
+    CHECK(r.call("gtty.live_end", {}).type == V::Type::Nil);
+    CHECK(live.tx && live.stopping && live.hold);
+    CHECK_EQ(live.ends, 1);
+    CHECK_EQ(live.txText, std::string(" A"));  // no truncation while draining
+    CHECK(throws(r, "gtty.live_append", text));
+    CHECK(throws(r, "gtty.live_end"));
+    CHECK(throws(r, "gtty.transmit_text", text));
+    now += std::chrono::seconds(11);
+    r.pollLive();  // idle limit does not interrupt a requested drain
+    CHECK(live.tx);
+    live.tx = false; live.stopping = false; live.txText.clear();
+    r.pollLive();
+    CHECK(!live.hold);
+
+    r.call("gtty.live_start", text);
+    r.call("main.abort", {});
+    CHECK(!live.tx && !live.hold && live.txText.empty());
+    CHECK(throws(r, "gtty.live_append", text));
+    r.call("gtty.transmit_text", text);
+    CHECK(throws(r, "gtty.live_start", text));
+    r.call("main.abort", {});
+
+    r.call("gtty.live_start", text);
+    live.txText.clear();
+    r.pollLive();  // start inactivity only once the modem queue is empty
+    now += std::chrono::seconds(9);
+    r.call("main.get_trx_state", {});
+    CHECK(throws(r, "gtty.live_append", {V::string("")}));
+    now += std::chrono::seconds(1);  // queries/rejected append do not renew inactivity
+    r.pollLive();
+    CHECK(!live.tx && !live.hold);
+    CHECK(throws(r, "gtty.live_append", text));
+    const int aborts = live.aborted;
+    r.pollLive();
+    CHECK_EQ(live.aborted, aborts);
+
+    r.call("gtty.live_start", text);
+    for (int i = 0; i < 13; ++i) {
+      now += std::chrono::seconds(9);
+      r.call("gtty.live_append", {V::string("A")});
+    }
+    now += std::chrono::seconds(3);
+    CHECK(throws(r, "gtty.live_append", text));  // hard cap, not extended by appends
+    CHECK(!live.tx && !live.hold);
+    r.call("gtty.live_start", text);
+    r.call("gtty.live_end", {});
+    now += FldigiRpc::liveTxLimit;
+    r.pollLive();
+    CHECK(!live.tx && !live.hold);  // cap also bounds a stalled drain
+
+    r.call("gtty.live_start", text);
+    live.tx = false; live.txText.clear();
+    r.pollLive();
+    CHECK(!live.hold);
+    CHECK(throws(r, "gtty.live_append", text));
+    r.call("gtty.live_start", text);
+    live.stopping = true;
+    CHECK(throws(r, "gtty.live_append", text));
+    CHECK(!live.hold);
+    r.call("main.abort", {});
+
+    r.call("gtty.live_start", text);
+    live.mode_ = ModemMode::Psk31;
+    CHECK(throws(r, "gtty.live_append", text));
+    CHECK(!live.tx && !live.hold);
+    live.mode_ = ModemMode::Rtty;
+    r.call("gtty.live_start", text);
+    live.inhibit = "unsafe settings changed";
+    r.pollLive();
+    CHECK(!live.tx && !live.hold);
+    live.inhibit.clear();
+    r.call("gtty.live_start", text);
+    r.call("main.rx", {});
+    CHECK(throws(r, "gtty.live_append", text));
+    CHECK(!live.hold);
+    r.call("text.clear_tx", {});
+
+    for (const bool exception : {false, true}) {
+      live.failStart = !exception;
+      live.throwStart = exception;
+      for (const auto& method : {"gtty.live_start", "gtty.transmit_text"}) {
+        const int starts = live.starts;
+        CHECK(throws(r, method, text));
+        CHECK_EQ(live.starts, starts + 1);
+        CHECK(!live.tx && !live.hold && live.txText.empty());
+        CHECK(throws(r, "gtty.live_append", text));
+      }
+    }
+    CHECK_EQ(live.dialChanges, 0);
+    CHECK_EQ(live.modeChanges, 0);
+  }
+
+  // Pasted text is already handed to the modem: the unsent pane is empty,
+  // but actual queued/in-flight characters must suppress the idle timer.
+  {
+    FakeHost queued;
+    auto now = FldigiRpc::Clock::time_point{};
+    FldigiRpc r(queued, [&] { return now; });
+    r.call("gtty.live_start", {V::string(std::string(600, 'A'))});
+    queued.pendingChars = 600;
+    queued.txText.clear();
+    r.pollLive();
+    now += std::chrono::seconds(30);
+    queued.pendingChars = 300;
+    r.pollLive();
+    CHECK(queued.tx && queued.hold);
+    CHECK_EQ(queued.aborted, 0);
+    queued.pendingChars = 0;
+    r.pollLive();  // empty is observed now, not at the previous append/start
+    now += std::chrono::seconds(9);
+    r.pollLive();
+    CHECK(queued.tx);
+    r.call("gtty.live_append", {V::string("B")});
+    now += std::chrono::seconds(15);
+    r.pollLive();
+    CHECK(queued.tx);
+    queued.txText.clear();
+    r.pollLive();  // a fresh empty interval after the second queue drains
+    now += std::chrono::seconds(9);
+    r.pollLive();
+    CHECK(queued.tx && queued.hold);
+    now += std::chrono::seconds(1);
+    r.pollLive();
+    CHECK(!queued.tx && !queued.hold);
+    CHECK_EQ(queued.starts, 1);
+    CHECK_EQ(queued.aborted, 1);
+  }
+
+  // The hard deadline is unconditional, including nonempty queues and drains.
+  for (const bool draining : {false, true}) {
+    FakeHost queued;
+    auto now = FldigiRpc::Clock::time_point{};
+    FldigiRpc r(queued, [&] { return now; });
+    r.call("gtty.live_start", {V::string(std::string(600, 'A'))});
+    queued.pendingChars = 600;
+    queued.txText.clear();
+    if (draining) r.call("gtty.live_end", {});
+    now += std::chrono::seconds(30);
+    queued.pendingChars = 300;
+    r.pollLive();
+    CHECK(queued.tx && queued.hold);
+    CHECK_EQ(queued.pendingChars, size_t(300));
+    now += std::chrono::seconds(89);
+    queued.pendingChars = 1;  // includes a final character still being sent
+    r.pollLive();
+    CHECK(queued.tx && queued.hold);
+    CHECK_EQ(queued.aborted, 0);
+    now += std::chrono::seconds(1);
+    r.pollLive();
+    CHECK(!queued.tx && !queued.hold);
+    CHECK_EQ(queued.pendingChars, size_t(0));
+    CHECK_EQ(queued.aborted, 1);
+    CHECK(throws(r, "gtty.live_append", {V::string("STALE")}));
+  }
+
+  // Actual policy used by RpcHost, not just a simulated refusal.
+  {
+    TxConfig tx;
+    CHECK(!loggerTxInhibitReason(tx, false, true, false, false).empty());  // default CAT PTT
+    CHECK(loggerTxInhibitReason(tx, true, true, false, false).empty());   // dedicated serial PTT
+    for (const auto& cat : {std::pair<bool, bool>{true, false}, {false, true}, {true, true}}) {
+      CHECK(!loggerTxInhibitReason(tx, true, true, cat.first, cat.second).empty());
+    }
+    tx.txMode = "RTTY";
+    CHECK(!loggerTxInhibitReason(tx, true, true, false, false).empty());
+    tx.txMode.clear();
+    tx.method = TxConfig::Method::CatText;
+    CHECK(!loggerTxInhibitReason(tx, true, true, false, false).empty());
+    tx.method = TxConfig::Method::Afsk;
+    CHECK(!loggerTxInhibitReason(tx, true, false, false, false).empty());
+    tx.pttViaRig = false;
+    CHECK(!loggerTxInhibitReason(tx, false, true, false, false).empty());  // no external/VOX PTT
+    tx.method = TxConfig::Method::TinyFsk;
+    tx.tinyfskPtt = true;
+    CHECK(loggerTxInhibitReason(tx, false, false, false, false).empty());
+    tx.pttViaRig = true;
+    CHECK(loggerTxInhibitReason(tx, false, false, false, false).empty());
+    CHECK(!loggerTxInhibitReason(tx, false, false, true, false).empty());
+    CHECK(!loggerTxInhibitReason(tx, false, false, false, true).empty());
+    tx.txMode = "RTTY";
+    CHECK(!loggerTxInhibitReason(tx, false, false, false, false).empty()); // mode even with TinyFSK PTT
+  }
+
+  // CAT ownership is independent of the modem's keying/PTT configuration.
+  {
+    FakeHost cat;
+    FldigiRpc r(cat);
+    const std::vector<V> text{V::string("CQ")};
+    for (const auto& state : {std::pair<bool, bool>{true, false}, {false, true}, {true, true}}) {
+      cat.catEnabled = state.first;
+      cat.catOpen = state.second;
+      try { r.call("gtty.live_start", text); CHECK(false); }
+      catch (const std::runtime_error& e) {
+        CHECK(std::string(e.what()).find("only CAT owner") != std::string::npos);
+      }
+      CHECK_EQ(cat.starts, 0);
+      CHECK(!cat.tx && !cat.hold && cat.txText.empty());
+    }
+    // gtty.transmit_text is as it was released: it goes out with gtty holding the rig.
+    CHECK(r.call("gtty.transmit_text", text).type == V::Type::Nil);
+    CHECK(cat.tx && !cat.hold);
+    CHECK_EQ(cat.txText, std::string("CQ"));
+    r.call("main.abort", {});
+    cat.starts = 0;
+    cat.catEnabled = cat.catOpen = false;
+    r.call("gtty.live_start", text);
+    cat.catEnabled = true;  // enabled after start, even if open failed
+    CHECK(throws(r, "gtty.live_append", text));
+    CHECK(!cat.tx && !cat.hold && cat.txText.empty());
+    CHECK_EQ(cat.starts, 1);
+    cat.catEnabled = false;
+    r.call("gtty.live_start", text);
+    cat.catOpen = true;  // stale open backend after settings disabled CAT
+    r.pollLive();
+    CHECK(!cat.tx && !cat.hold);
+    CHECK_EQ(cat.starts, 2);
+    CHECK_EQ(cat.dialChanges, 0);
+    CHECK_EQ(cat.modeChanges, 0);
+  }
+
+  // A changed profile fences the old live session, even before the next timer
+  // and even if some other operation has already put the new profile in TX.
+  for (const bool draining : {false, true}) {
+    FakeHost changed;
+    FldigiRpc r(changed);
+    const std::vector<V> text{V::string("OLD")};
+    r.call("gtty.live_start", text);
+    if (draining) r.call("gtty.live_end", {});
+    changed.profile = "Contest";
+    changed.txText = "NEW LOCAL TX";
+    changed.tx = true;
+    changed.stopping = false;
+    CHECK(throws(r, "gtty.live_append", {V::string("STALE")}));
+    CHECK(!changed.tx && !changed.hold && changed.txText.empty());
+    CHECK_EQ(changed.starts, 1);
+    CHECK_EQ(changed.aborted, 1);
+    CHECK(throws(r, "gtty.live_end"));
+    r.call("gtty.live_start", {V::string("NEW")});
+    CHECK(changed.tx && changed.hold);
+    CHECK_EQ(changed.txText, std::string("NEW"));
+    CHECK_EQ(changed.starts, 2);
+    r.call("main.abort", {});
+  }
 
   // Double-click event stream: independent readers, repetition, restart and overflow.
   {

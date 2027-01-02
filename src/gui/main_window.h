@@ -505,6 +505,7 @@ class MainWindow {
   int64_t txEmptySince_ = 0;   // monotonic µs when the TX buffer last became empty (0 = not empty)
   bool txSentAny_ = false;     // something was sent in this transmission (arms Auto RX)
   bool rxWhenTxEmpty_ = false; // a logger sent "^r": return to receive once the TX text has gone out
+  bool liveTxHold_ = false;    // a logger's live session holds TX: Auto RX does not end it
   GtkWidget* squelchScale_ = nullptr;
   GtkWidget* modemDrop_ = nullptr;       // RTTY, PSK31, PSK63, Olivia ...
   GtkWidget* rttyControls_ = nullptr;    // Baud, Shift and Tones: hidden in PSK and Olivia

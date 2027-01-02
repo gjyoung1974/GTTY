@@ -3,17 +3,23 @@
 // MainWindow: the fldigi-compatible XML-RPC server.
 #include "main_window_impl.h"
 
+#include <atomic>
+#include <memory>
+
 namespace gtty {
 
 // ------------------------------------------------- fldigi-compatible XML-RPC
 
 namespace {
 struct RpcCall {
+  enum class State { Pending, Running, Cancelled };
   MainWindow* self;
   std::string method;
   std::vector<xmlrpc::Value> params;
   std::promise<xmlrpc::Value> promise;
   xmlrpc::Value (MainWindow::*dispatch)(const std::string&, const std::vector<xmlrpc::Value>&);
+  std::shared_ptr<std::atomic<State>> state =
+      std::make_shared<std::atomic<State>>(State::Pending);
 };
 }  // namespace
 
@@ -70,9 +76,15 @@ xmlrpc::Value MainWindow::rpcHandler(const std::string& method, const std::vecto
   // Runs on the server thread: hop to the GTK main loop and wait for the answer.
   auto* call = new RpcCall{this, method, params, {}, &MainWindow::rpcDispatch};
   auto fut = call->promise.get_future();
+  auto state = call->state;
   g_idle_add_full(G_PRIORITY_DEFAULT, +[](gpointer p) -> gboolean {
     auto* c = static_cast<RpcCall*>(p);
     try {
+      auto pending = RpcCall::State::Pending;
+      if (!c->state->compare_exchange_strong(pending, RpcCall::State::Running)) {
+        delete c;
+        return G_SOURCE_REMOVE;
+      }
       // A logger's request that arrives while the window is closing must not touch widgets.
       if (c->self->closing_) throw std::runtime_error("gtty is closing");
       c->promise.set_value((c->self->*(c->dispatch))(c->method, c->params));
@@ -81,14 +93,26 @@ xmlrpc::Value MainWindow::rpcHandler(const std::string& method, const std::vecto
     delete c;
     return G_SOURCE_REMOVE;
   }, call, nullptr);
-  if (fut.wait_for(std::chrono::seconds(3)) != std::future_status::ready) throw std::runtime_error("gtty did not respond");
+  if (fut.wait_for(std::chrono::seconds(3)) != std::future_status::ready) {
+    auto pending = RpcCall::State::Pending;
+    if (state->compare_exchange_strong(pending, RpcCall::State::Cancelled))
+      throw std::runtime_error("gtty did not respond; queued request cancelled");
+    throw std::runtime_error("gtty did not respond; request outcome unknown, do not retry TX");
+  }
   return fut.get();
 }
 
 // What the fldigi methods (core/net/fldigi_rpc) read and act on, in terms of the window.
 class MainWindow::RpcHost : public FldigiHost {
  public:
-  explicit RpcHost(MainWindow& w) : w_(w) {}
+  explicit RpcHost(MainWindow& w) : w_(w) {
+    liveTimer_ = g_timeout_add_full(G_PRIORITY_HIGH, 100, +[](gpointer p) -> gboolean {
+      auto& self = *static_cast<RpcHost*>(p);
+      if (!self.w_.closing_ && self.w_.fldigi_) self.w_.fldigi_->pollLive();
+      return G_SOURCE_CONTINUE;
+    }, this, nullptr);
+  }
+  ~RpcHost() override { g_source_remove(liveTimer_); }
 
   ModemMode mode() const override { return w_.settings_.rxMode; }
   bool setMode(ModemMode m) override { return w_.setModem(m); }
@@ -147,12 +171,31 @@ class MainWindow::RpcHost : public FldigiHost {
   void clearTx() override { w_.clearUnsentTx(); }
   bool hasUnsentTx() const override { return !w_.unsentTxText().empty(); }
   void transmitContestText(const std::string& text) override {
-    w_.startTx();
-    if (!w_.tx_.transmitting()) throw std::runtime_error("Could not start transmitter");
-    w_.insertTxText(text);
-    w_.sendPendingTxText(true);
+    transmitText(text);
     w_.rxWhenTxEmpty_ = true;
   }
+  std::string loggerTxInhibitReason() const override {
+    return gtty::loggerTxInhibitReason(w_.tx_.config(), w_.rig_.ownsPttLine(), w_.engine_.outputOpen(),
+                                      w_.settings_.rig.enabled, w_.rig_.isOpen());
+  }
+  std::string loggerTxContext() const override { return w_.settings_.profile; }
+  bool txStopping() const override { return w_.tx_.stopping(); }
+  size_t pendingTx() const override { return w_.tx_.pending(); }
+  void startLiveText(const std::string& text) override {
+    const auto inhibited = loggerTxInhibitReason();
+    if (!inhibited.empty()) throw std::runtime_error(inhibited);
+    w_.liveTxHold_ = true;   // Auto RX stays as it is set, and is not acted on (see poll())
+    transmitText(text);
+  }
+  void appendLiveText(const std::string& text) override {
+    w_.insertTxText(text);
+    w_.sendPendingTxText(true);
+  }
+  void endLiveText() override {
+    w_.sendPendingTxText(true);
+    w_.tx_.stopTx();  // finish queued text; the transmitter's tick releases PTT
+  }
+  void releaseLiveHold() override { w_.liveTxHold_ = false; }
   std::string contestClicks(const std::string& cursor) const override { return w_.contestClicks_.read(cursor); }
 
   std::string field(Field f) const override {
@@ -175,6 +218,19 @@ class MainWindow::RpcHost : public FldigiHost {
   void clearLog() override { w_.clearQsoFields(); }
 
  private:
+  void transmitText(const std::string& text) {
+    w_.rxWhenTxEmpty_ = false;
+    w_.startTx();
+    if (!w_.tx_.transmitting() || w_.tx_.stopping())
+      throw std::runtime_error("Could not start transmitter; do not retry automatically");
+    const auto& tx = w_.tx_.config();
+    if (w_.rig_.ownsPttLine() && !(tx.method == TxConfig::Method::TinyFsk && tx.tinyfskPtt)) {
+      const auto ptt = w_.rig_.state();
+      if (!ptt.ptt) throw std::runtime_error("Could not assert GTTY PTT: " + ptt.error);
+    }
+    w_.insertTxText(text);
+    w_.sendPendingTxText(true);
+  }
   GtkWidget* entry(Field f) const {
     switch (f) {
       case Field::Name: return w_.nameEntry_;
@@ -185,6 +241,7 @@ class MainWindow::RpcHost : public FldigiHost {
     }
   }
   MainWindow& w_;
+  guint liveTimer_ = 0;
 };
 
 xmlrpc::Value MainWindow::rpcDispatch(const std::string& m, const std::vector<xmlrpc::Value>& p) {
