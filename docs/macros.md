@@ -8,6 +8,7 @@ nav_order: 10
 The twelve macro buttons, tied to **F1–F12**, send canned messages. A macro is text with tags in angle brackets that are replaced or acted on when the macro runs. The tags are the ones fldigi uses, so fldigi macros can be pasted in.
 
 **Right-click a button** to edit its label and text. Changes are saved to the active configuration at once.
+The same fields are also available together under **Preferences → Macros**, in three groups: RTTY, PSK/Olivia/Contestia and CW.
 
 There are three sets of twelve. RTTY has one, in capitals, each transmission ending on a line of its own. PSK, Olivia and Contestia share another, in upper and lower case and without the line breaks. CW has its own, for contesting (below). The buttons, the F keys and Auto CQ use the set of the mode in use, and a right-click edits that set.
 
